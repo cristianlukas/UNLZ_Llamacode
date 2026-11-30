@@ -34,10 +34,7 @@
     {%- endif -%}
 {%- endmacro %}
 
-{%- for message in messages %}
-{%- if message.role == 'system' %}
-<|im_start|>system
-{{ render_content(message.content, true) }}
+{%- macro render_tools() -%}
 {%- if tools is defined and tools %}
 
 # Tools
@@ -49,7 +46,20 @@ Tool calls MUST use exactly:
 <parameter=name>value</parameter>
 </function>
 </tool_call>
-{%- endif %}<|im_end|>
+{%- endif %}
+{%- endmacro %}
+{#- Sin mensaje de sistema las tools igual tienen que llegar al prompt: antes
+    sólo se renderizaban dentro del system, y llama.cpp (que sondea sin system)
+    marcaba el template con supports_tools=false. #}
+{%- if tools is defined and tools and (messages | length == 0 or messages[0].role != 'system') %}
+<|im_start|>system
+{{- render_tools() }}<|im_end|>
+{%- endif %}
+{%- for message in messages %}
+{%- if message.role == 'system' %}
+<|im_start|>system
+{{ render_content(message.content, true) }}
+{{- render_tools() }}<|im_end|>
 {%- elif message.role == 'user' %}
 <|im_start|>user
 {{ render_content(message.content) }}<|im_end|>

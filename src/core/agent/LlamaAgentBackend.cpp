@@ -947,6 +947,247 @@ int LlamaAgentBackend::pruneWorkingContext()
     return changed;
 }
 
+namespace {
+
+// Encabezado de la nota que deja applyCompaction. compactionNoteState lo usa para
+// reconocer un resumen anterior dentro del tramo que se vuelve a compactar.
+const QString kCompactionNotePrefix = QStringLiteral("[Resumen del contexto previo (");
+constexpr int kMaxCarriedRequestChars = 2000;
+constexpr int kMaxCarriedRequests = 20;
+
+QString plainMessageText(const QJsonObject &m)
+{
+    const QJsonValue c = m.value(QStringLiteral("content"));
+    if (c.isString()) return c.toString();
+    QStringList parts;
+    for (const QJsonValue &v : c.toArray()) {
+        const QJsonObject part = v.toObject();
+        if (part.value(QStringLiteral("type")).toString() == QLatin1String("text"))
+            parts << part.value(QStringLiteral("text")).toString();
+    }
+    return parts.join(QLatin1Char('\n'));
+}
+
+// JSON de una nota de compactación previa ({} si el mensaje no es una o si su
+// cuerpo no era JSON).
+QJsonObject compactionNoteState(const QJsonObject &m)
+{
+    if (!m.value(QStringLiteral("_lc_protected")).toBool()) return {};
+    const QString content = m.value(QStringLiteral("content")).toString();
+    if (!content.startsWith(kCompactionNotePrefix)) return {};
+    const int sep = content.indexOf(QStringLiteral("]:\n"));
+    if (sep < 0) return {};
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(content.mid(sep + 3).toUtf8(), &error);
+    return (error.error == QJsonParseError::NoError && doc.isObject()) ? doc.object()
+                                                                       : QJsonObject{};
+}
+
+void appendUnique(QJsonArray &dst, QSet<QString> &seen, const QString &value)
+{
+    const QString t = value.trimmed();
+    if (t.isEmpty() || seen.contains(t)) return;
+    seen.insert(t);
+    dst.append(t);
+}
+
+void appendUniqueAll(QJsonArray &dst, QSet<QString> &seen, const QJsonValue &values)
+{
+    for (const QJsonValue &v : values.toArray())
+        appendUnique(dst, seen, v.toString());
+}
+
+// Claves que identifican una subtarea: ids tipo TASK-12 / PR-3 y rutas o
+// archivos (docs/a.md, calc.py). Sirven para saber si el resumen nuevo ya
+// cerró (completed) o ya repite (pending) una pendiente anterior.
+QStringList pendingKeys(const QString &item)
+{
+    static const QRegularExpression re(QStringLiteral(
+        "\\b[A-Za-z]+-\\d+\\b|[\\w.\\-]*/[\\w./\\-]+|\\b[\\w\\-]+\\.[A-Za-z][A-Za-z0-9]{0,4}\\b"));
+    QStringList keys;
+    auto it = re.globalMatch(item);
+    while (it.hasNext()) {
+        const QString k = it.next().captured(0).toLower();
+        if (!keys.contains(k)) keys << k;
+    }
+    return keys;
+}
+
+QSet<QString> significantWords(const QString &text)
+{
+    QSet<QString> words;
+    static const QRegularExpression split(QStringLiteral("[^\\w]+"));
+    for (const QString &w : text.toLower().split(split, Qt::SkipEmptyParts))
+        if (w.size() > 3) words.insert(w);
+    return words;
+}
+
+// ¿La pendiente anterior `item` ya aparece (cerrada o repetida) en `entries`?
+bool pendingCovered(const QString &item, const QStringList &entries)
+{
+    const QStringList keys = pendingKeys(item);
+    if (!keys.isEmpty()) {
+        // Con borde: TASK-1 no debe "cubrir" TASK-12.
+        for (const QString &k : keys) {
+            const QRegularExpression bounded(
+                QStringLiteral("(?<![\\w./\\-])") + QRegularExpression::escape(k)
+                    + QStringLiteral("(?![\\w/\\-])"),
+                QRegularExpression::CaseInsensitiveOption);
+            for (const QString &e : entries)
+                if (bounded.match(e).hasMatch()) return true;
+        }
+        return false;
+    }
+    const QSet<QString> mine = significantWords(item);
+    for (const QString &e : entries) {
+        if (e.trimmed().compare(item.trimmed(), Qt::CaseInsensitive) == 0) return true;
+        if (mine.isEmpty()) continue;
+        const QSet<QString> theirs = significantWords(e);
+        const int inter = QSet<QString>(mine).intersect(theirs).size();
+        const int uni = QSet<QString>(mine).unite(theirs).size();
+        if (uni > 0 && inter * 10 >= uni * 6) return true;
+    }
+    return false;
+}
+
+QStringList stringsOf(const QJsonValue &values)
+{
+    QStringList out;
+    for (const QJsonValue &v : values.toArray()) {
+        const QString t = v.isString() ? v.toString()
+                                       : QString::fromUtf8(QJsonDocument(v.toObject()).toJson(
+                                             QJsonDocument::Compact));
+        if (!t.trimmed().isEmpty()) out << t;
+    }
+    return out;
+}
+
+} // namespace
+
+// El modelo que resume puede olvidarse de un pedido del usuario o de una subtarea
+// (en el bench de compactación de OpenCode, preservar checklist + pedido subió la
+// cobertura de requisitos de 57% a 94%). Lo que no puede perderse se arrastra acá
+// sin pasar por el modelo:
+//  - user_requests: el texto de cada turno real del usuario que cae en el tramo
+//    (los que entran DESPUÉS del objetivo inicial; el inicial vive en el head).
+//  - requirements: unión con los de la compactación anterior (sólo crecen).
+//  - pending: una pendiente anterior sólo se va si el resumen nuevo la marca en
+//    completed Y el tramo tiene evidencia de ella (turno del usuario o argumentos
+//    de una tool call); si no, se arrastra. Medido con Qwen3.5-4B
+//    (tools/compaction_quality_matrix.py --hard): el modelo reescribe pending
+//    entero y deja caer subtareas abiertas que nadie cerró.
+// Sin nada que arrastrar, devuelve el resumen tal cual (comportamiento previo).
+QString LlamaAgentBackend::mergeCompactionCarry(const QString &normalizedSummary,
+                                                const QJsonArray &range, int dropped)
+{
+    QJsonArray requests, requirements, prevPending;
+    QSet<QString> seenRequests, seenRequirements;
+    bool havePrevPending = false;
+    // Evidencia de que una subtarea se tocó: lo que dijo el usuario y los
+    // argumentos de las tool calls. NO la prosa del asistente ni los resultados
+    // de lectura: ahí es donde el modelo se autodeclara "verificado".
+    QString evidence;
+    for (const QJsonValue &v : range) {
+        const QJsonObject m = v.toObject();
+        if (m.value(QStringLiteral("_lc_user_turn")).toBool())
+            evidence += plainMessageText(m) + QLatin1Char('\n');
+        for (const QJsonValue &tc : m.value(QStringLiteral("tool_calls")).toArray())
+            evidence += tc.toObject().value(QStringLiteral("function")).toObject()
+                            .value(QStringLiteral("arguments")).toString() + QLatin1Char('\n');
+    }
+    for (const QJsonValue &v : range) {
+        const QJsonObject m = v.toObject();
+        const QJsonObject prev = compactionNoteState(m);
+        if (!prev.isEmpty()) {
+            appendUniqueAll(requests, seenRequests, prev.value(QStringLiteral("user_requests")));
+            appendUniqueAll(requirements, seenRequirements,
+                            prev.value(QStringLiteral("requirements")));
+            if (prev.contains(QStringLiteral("pending"))) {
+                prevPending = prev.value(QStringLiteral("pending")).toArray();
+                havePrevPending = true;
+            }
+            continue;
+        }
+        if (m.value(QStringLiteral("_lc_user_turn")).toBool())
+            appendUnique(requests, seenRequests,
+                         plainMessageText(m).left(kMaxCarriedRequestChars));
+    }
+    if (requests.isEmpty() && requirements.isEmpty() && !havePrevPending)
+        return normalizedSummary;
+
+    QJsonObject out;
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(normalizedSummary.toUtf8(), &error);
+    if (error.error == QJsonParseError::NoError && doc.isObject()) {
+        out = doc.object();
+    } else if (!normalizedSummary.isEmpty()) {
+        out.insert(QStringLiteral("summary"), normalizedSummary.left(12000));
+    } else {
+        out.insert(QStringLiteral("summary"),
+                   QStringLiteral("[Se omitieron %1 mensajes intermedios para no exceder el "
+                                  "contexto (resumen no disponible).]").arg(dropped));
+    }
+
+    appendUniqueAll(requirements, seenRequirements, out.value(QStringLiteral("requirements")));
+    if (!requirements.isEmpty()) out.insert(QStringLiteral("requirements"), requirements);
+    if (havePrevPending) {
+        QJsonArray pending = out.value(QStringLiteral("pending")).toArray();
+        QStringList stillPending = stringsOf(pending);
+        QStringList reopened;
+        const QStringList completed = stringsOf(out.value(QStringLiteral("completed")));
+        for (const QJsonValue &v : std::as_const(prevPending)) {
+            const QString item = v.toString().trimmed();
+            if (item.isEmpty() || pendingCovered(item, stillPending)) continue;
+            // Cerrada sólo si el resumen la da por hecha Y el tramo tiene rastro
+            // de ella. Sin claves (texto libre) no hay cómo chequear: se respeta.
+            const bool closed = pendingCovered(item, completed)
+                && (pendingKeys(item).isEmpty() || pendingCovered(item, {evidence}));
+            if (closed) continue;
+            pending.append(item);
+            stillPending << item;
+            reopened << item;
+        }
+        out.insert(QStringLiteral("pending"), pending);
+        // Un "completed" sin evidencia que contradice una pendiente reabierta se
+        // saca: si queda, el modelo siguiente le cree al completed (medido).
+        if (!reopened.isEmpty()) {
+            QJsonArray keptCompleted;
+            for (const QJsonValue &v : out.value(QStringLiteral("completed")).toArray()) {
+                const QString text = v.isString() ? v.toString()
+                    : QString::fromUtf8(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact));
+                bool contradicts = false;
+                for (const QString &item : std::as_const(reopened)) {
+                    if (!pendingKeys(item).isEmpty() && pendingCovered(item, {text})) {
+                        contradicts = true;
+                        break;
+                    }
+                }
+                if (!contradicts) keptCompleted.append(v);
+            }
+            out.insert(QStringLiteral("completed"), keptCompleted);
+        }
+    }
+    while (requests.size() > kMaxCarriedRequests) requests.removeFirst();
+    if (!requests.isEmpty()) out.insert(QStringLiteral("user_requests"), requests);
+    return QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact));
+}
+
+// Prefijo que nunca se compacta: system[0] + el primer pedido real del usuario.
+// Con preflight de contexto (o la nota de computer use) el pedido NO está en [1]:
+// antes el head fijo de 2 dejaba el objetivo dentro del tramo resumido.
+int LlamaAgentBackend::compactionHead() const
+{
+    const int n = m_apiMessages.size();
+    int head = qMin(2, n);
+    for (int i = 0; i < n; ++i) {
+        if (m_apiMessages.at(i).toObject().value(QStringLiteral("_lc_user_turn")).toBool()) {
+            head = qMax(head, i + 1);
+            break;
+        }
+    }
+    return head;
+}
+
 QString LlamaAgentBackend::normalizeCompactionSummary(const QString &summary) const
 {
     QString cleaned = stripThinkForContext(summary).trimmed();
@@ -1004,7 +1245,7 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
 
     if (estimateApiTokens() <= budget) return false;
 
-    head = qMin(2, n);                           // system[0] + objetivo[1]
+    head = compactionHead();                     // system[0] + primer pedido del usuario
     const int tailBudget = int(budget * m_contextPolicy.tailRatio);  // margen de crecimiento
     int acc = 0; keepFrom = n;
     for (int i = n - 1; i >= head; --i) {
@@ -1044,10 +1285,13 @@ void LlamaAgentBackend::applyCompaction(int head, int keepFrom, const QString &s
     const int before = estimateApiTokens();
     ++m_compactionCount;
 
-    QString body = normalizeCompactionSummary(summary);
-    const bool summarized = !body.isEmpty();
-    if (!summarized) {
-        ++m_compactionFallbacks;
+    QJsonArray range;
+    for (int i = head; i < keepFrom; ++i) range.append(m_apiMessages.at(i));
+    const QString normalized = normalizeCompactionSummary(summary);
+    const bool summarized = !normalized.isEmpty();
+    if (!summarized) ++m_compactionFallbacks;
+    QString body = mergeCompactionCarry(normalized, range, dropped);
+    if (body.isEmpty()) {
         body = QStringLiteral("[Se omitieron %1 mensajes intermedios para no exceder el "
                               "contexto (resumen no disponible).]").arg(dropped);
     }
@@ -1096,10 +1340,16 @@ void LlamaAgentBackend::startCompaction(int head, int keepFrom)
 
     const QString sys = QStringLiteral(
         "Sos un compactador de memoria de trabajo. Convertí el tramo en UN objeto JSON "
-        "válido y compacto con estas claves: goal:string, completed:string[], "
+        "válido y compacto con estas claves: goal:string, requirements:string[], "
+        "pending:string[], completed:string[], "
         "decisions:string[], artifacts:[{path:string,change:string,verified:bool}], "
         "failed_approaches:string[], open_questions:string[], next_action:string, "
-        "evidence:string[]. Preservá restricciones del usuario, rutas, cambios no "
+        "evidence:string[]. requirements = TODOS los requisitos y restricciones que "
+        "pidió el usuario, con sus palabras, también los que agregó después del "
+        "pedido inicial. pending = TODAS las subtareas pedidas que todavía no están "
+        "hechas y verificadas; no omitas ninguna aunque parezca menor y no la pases a "
+        "completed sin evidencia. Si el tramo trae un resumen anterior, conservá sus "
+        "requirements y sus pending abiertos. Preservá rutas, cambios no "
         "verificados, resultados de tests/build y errores todavía relevantes. Omití "
         "salidas repetidas y detalles ya cerrados. No inventes. Respondé sólo JSON.");
 
@@ -2864,7 +3114,8 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     if (attachments.isEmpty()) {
         appendApiMessage(QJsonObject{
             {QStringLiteral("role"), QStringLiteral("user")},
-            {QStringLiteral("content"), apiText}});
+            {QStringLiteral("content"), apiText},
+            {QStringLiteral("_lc_user_turn"), true}});
     } else {
         QString textPart = apiText;
         QJsonArray images;
@@ -2891,7 +3142,8 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
         for (const QJsonValue &iv : images) parts.append(iv);
         appendApiMessage(QJsonObject{
             {QStringLiteral("role"), QStringLiteral("user")},
-            {QStringLiteral("content"), parts}});
+            {QStringLiteral("content"), parts},
+            {QStringLiteral("_lc_user_turn"), true}});
     }
 
     m_messages.append(QVariantMap{
@@ -3330,8 +3582,7 @@ QJsonObject LlamaAgentBackend::buildWarmupPayload(const QJsonArray &wireMessages
         {QStringLiteral("cache_prompt"), true}
     };
     if (temperature >= 0.0) payload.insert(QStringLiteral("temperature"), temperature);
-    payload.insert(QStringLiteral("reasoning_budget"),
-                   thinkingEnabled ? qMax(-1, reasoningBudget) : 0);
+    ReasoningWire::insertBudget(payload, thinkingEnabled ? qMax(-1, reasoningBudget) : 0);
     payload.insert(QStringLiteral("chat_template_kwargs"),
                    ReasoningWire::templateKwargs(thinkingEnabled, false,
                                                  reasoningEffort));
@@ -3585,8 +3836,7 @@ void LlamaAgentBackend::runCompletion()
     if (m_temperature >= 0.0) payload.insert(QStringLiteral("temperature"), m_temperature);
     if (m_seed >= 0) payload.insert(QStringLiteral("seed"), m_seed);
     // Razonamiento controlado por el toggle global de la app, no por el perfil.
-    payload.insert(QStringLiteral("reasoning_budget"),
-                   m_thinkingEnabled ? m_reasoningBudget : 0);
+    ReasoningWire::insertBudget(payload, m_thinkingEnabled ? m_reasoningBudget : 0);
     payload.insert(QStringLiteral("chat_template_kwargs"),
                    thinkingTemplateKwargs(m_thinkingEnabled, m_thinkingLeakGuard,
                                           m_reasoningEffort));
@@ -3695,6 +3945,7 @@ QJsonObject LlamaAgentBackend::buildTextToolPayload(const QJsonObject &nativePay
     // recibía "Pensar" apagado (enable_thinking/reasoning_budget) y un template que
     // razona por defecto (Qwen3) razonaba igual.
     for (const QString &key : {QStringLiteral("reasoning_budget"),
+                               QStringLiteral("reasoning_budget_tokens"),
                                QStringLiteral("chat_template_kwargs")}) {
         if (nativePayload.contains(key)) payload.insert(key, nativePayload.value(key));
     }
@@ -3716,6 +3967,7 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
         payload.remove(QStringLiteral("stream_options"));
         payload.remove(QStringLiteral("cache_prompt"));
         payload.remove(QStringLiteral("reasoning_budget"));
+        payload.remove(QStringLiteral("reasoning_budget_tokens"));
         payload.remove(QStringLiteral("chat_template_kwargs"));
     }
 
@@ -3916,16 +4168,58 @@ void LlamaAgentBackend::mergeToolCallDelta(QHash<int, QJsonObject> &acc,
     }
 }
 
+bool LlamaAgentBackend::isBatchSafeReadTool(const QString &name)
+{
+    // Lista explícita (no toolKind, que cae en "read" por defecto para nombres
+    // desconocidos). Sólo observación sin efectos; el escritorio queda afuera
+    // porque su observación tiene que ir DESPUÉS de cada acción.
+    static const QSet<QString> reads{
+        QStringLiteral("read_file"), QStringLiteral("grep"), QStringLiteral("glob"),
+        QStringLiteral("list_dir"), QStringLiteral("hybrid_search"),
+        QStringLiteral("semantic_search"), QStringLiteral("search_docs"),
+        QStringLiteral("repo_slice"), QStringLiteral("graph"),
+        QStringLiteral("code_hotspots"), QStringLiteral("context_fetch"),
+        QStringLiteral("context_scout"), QStringLiteral("context_status"),
+        QStringLiteral("project_brain"), QStringLiteral("recent_actions"),
+        QStringLiteral("work_status"), QStringLiteral("skill_list"),
+        QStringLiteral("web_search"), QStringLiteral("web_fetch"),
+        QStringLiteral("email_accounts"), QStringLiteral("email_list"),
+        QStringLiteral("email_read"), QStringLiteral("google_gmail_search"),
+        QStringLiteral("google_gmail_read"), QStringLiteral("google_calendar_events"),
+        QStringLiteral("google_calendar_freebusy"), QStringLiteral("google_tasks_list"),
+        QStringLiteral("google_tasks_lists"), QStringLiteral("local_reminder_list"),
+        QStringLiteral("browser_skill_list"), QStringLiteral("verify_claims")};
+    return reads.contains(name);
+}
+
+// Una tanda que agrupa acciones se corta para que el modelo decida la siguiente
+// con el resultado a la vista (TC-74: mandar el mail antes de ver si el evento se
+// creó). Pero leer tres archivos juntos no tiene ese riesgo, y cortarla costaba
+// una vuelta completa del modelo por lectura. Regla:
+//   - sólo `task`, o sólo lecturas → se ejecuta entera (-1);
+//   - lecturas y después una acción → corren las lecturas iniciales y se corta
+//     ANTES de la primera acción;
+//   - empieza con una acción → corre esa sola (comportamiento anterior).
+int LlamaAgentBackend::toolBatchReplanCutIndex(const QJsonArray &toolCalls)
+{
+    if (toolCalls.size() < 2) return -1;
+    auto nameAt = [&](int i) {
+        return toolCalls.at(i).toObject().value(QStringLiteral("function")).toObject()
+            .value(QStringLiteral("name")).toString();
+    };
+    bool allTasks = true;
+    for (int i = 0; i < toolCalls.size(); ++i)
+        if (nameAt(i) != QLatin1String("task")) { allTasks = false; break; }
+    if (allTasks) return -1;
+    int reads = 0;
+    while (reads < toolCalls.size() && isBatchSafeReadTool(nameAt(reads))) ++reads;
+    if (reads == toolCalls.size()) return -1;
+    return reads == 0 ? 0 : reads - 1;
+}
+
 bool LlamaAgentBackend::toolBatchRequiresReplan(const QJsonArray &toolCalls)
 {
-    if (toolCalls.size() < 2) return false;
-    for (const QJsonValue &value : toolCalls) {
-        const QString name = value.toObject()
-                                 .value(QStringLiteral("function")).toObject()
-                                 .value(QStringLiteral("name")).toString();
-        if (name != QLatin1String("task")) return true;
-    }
-    return false;
+    return toolBatchReplanCutIndex(toolCalls) >= 0;
 }
 
 // Une los deltas incrementales de tool_calls (patrón OpenAI streaming): por
@@ -4519,9 +4813,10 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
     }
     m_pendingCalls = toolCalls;
     resetPendingBatchReplan();
-    if (toolBatchRequiresReplan(toolCalls)) {
+    const int cut = toolBatchReplanCutIndex(toolCalls);
+    if (cut >= 0) {
         m_pendingBatchRequiresReplan = true;
-        m_pendingBatchFirstCallId = toolCalls.first().toObject()
+        m_pendingBatchFirstCallId = toolCalls.at(cut).toObject()
                                         .value(QStringLiteral("id")).toString();
     }
     processPendingCalls();
@@ -5009,7 +5304,7 @@ void LlamaAgentBackend::processPendingCalls()
             processPendingCalls();
             return;
         }
-        const int head = qMin(2, int(m_apiMessages.size()));
+        const int head = compactionHead();
         const int keepFrom = qMax(head, int(m_apiMessages.size()) - 4);
         int removable = 0;
         for (int i = head; i < keepFrom; ++i)
@@ -7468,7 +7763,8 @@ QString LlamaAgentBackend::toolKind(const QString &name)
         return QStringLiteral("write");
     if (name == QLatin1String("worker_call")) return QStringLiteral("external");
     if (name == QLatin1String("email_send")) return QStringLiteral("email");
-    if (name == QLatin1String("google_gmail_create_draft")) return QStringLiteral("write");
+    if (name == QLatin1String("google_gmail_create_draft")
+        || name == QLatin1String("google_calendar_create_event")) return QStringLiteral("write");
     if (name == QLatin1String("google_tasks_create")) return QStringLiteral("write");
     if (name == QLatin1String("google_tasks_update")
         || name == QLatin1String("google_tasks_complete")
@@ -7903,8 +8199,9 @@ QJsonArray LlamaAgentBackend::toolSchemas()
            QStringLiteral("Cierra una fase terminada. Compacta sólo si ahorra >=30%; "
                           "nunca con acciones pendientes. Conserva el transcript."),
            QJsonObject{{QStringLiteral("summary"), strProp(
-               QStringLiteral("JSON compacto: goal, completed[], decisions[], artifacts[], "
-                              "open_questions[], next_action."))}},
+               QStringLiteral("JSON compacto: goal, requirements[], pending[], completed[], "
+                              "decisions[], artifacts[], open_questions[], next_action. "
+                              "pending lista TODAS las subtareas pedidas sin terminar."))}},
            QJsonArray{QStringLiteral("summary")}),
         fn(QStringLiteral("memory"),
            QStringLiteral("Memoria PERSISTENTE por CAPAS (sobrevive entre sesiones). "

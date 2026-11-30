@@ -109,10 +109,10 @@ QJsonObject SubAgentRunner::buildCompletionPayload(const QJsonArray &messages,
         {QStringLiteral("max_tokens"), qBound(256, maxOutputTokens, 32768)},
         {QStringLiteral("stream"), true},
         {QStringLiteral("cache_prompt"), true},
-        {QStringLiteral("reasoning_budget"), budget},
         {QStringLiteral("chat_template_kwargs"),
          ReasoningWire::templateKwargs(budget != 0, false, reasoningEffort)}
     };
+    ReasoningWire::insertBudget(payload, budget);
     if (temperature >= 0.0) payload.insert(QStringLiteral("temperature"), temperature);
     return payload;
 }

@@ -555,7 +555,7 @@ void RawChatBackend::sendMessage(const QString &text)
     // Control de thinking (llama.cpp).
     //  - reasoning_budget: per-request, NO depende del chat template. 0 = sin thinking, -1 = ilimitado.
     //  - chat_template_kwargs.enable_thinking: switch oficial Qwen3 (requiere --jinja + template que lo soporte).
-    payload.insert(QStringLiteral("reasoning_budget"), m_thinkingEnabled ? -1 : 0);
+    ReasoningWire::insertBudget(payload, m_thinkingEnabled ? -1 : 0);
     payload.insert(QStringLiteral("chat_template_kwargs"),
                    ReasoningWire::templateKwargs(m_thinkingEnabled, false,
                                                  m_reasoningEffort));

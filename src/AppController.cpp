@@ -5,6 +5,7 @@
 #include "core/profiles/ManagedServerCapabilities.h"
 #include "core/profiles/MtpDetection.h"
 #include "core/profiles/SystemProfileVariants.h"
+#include "core/agent/ReasoningWire.h"
 #include "core/agent/BrowserTeach.h"
 #include "core/agent/PortableSkillStore.h"
 #include "core/automation/AutomationArtifactStore.h"
@@ -26594,7 +26595,7 @@ void AppController::startResearch(const QString &topic, const QString &mode, int
             {QStringLiteral("max_tokens"), 6500},
             {QStringLiteral("cache_prompt"), true}
         };
-        payload.insert(QStringLiteral("reasoning_budget"), m_agentThinkingEnabled ? -1 : 0);
+        ReasoningWire::insertBudget(payload, m_agentThinkingEnabled ? -1 : 0);
         payload.insert(QStringLiteral("chat_template_kwargs"),
                        QJsonObject{{QStringLiteral("enable_thinking"), m_agentThinkingEnabled}});
 
@@ -26669,6 +26670,7 @@ void AppController::startResearch(const QString &topic, const QString &mode, int
                 {QStringLiteral("temperature"), 0.0},
                 {QStringLiteral("max_tokens"), 7500},
                 {QStringLiteral("reasoning_budget"), 0},
+                {QStringLiteral("reasoning_budget_tokens"), 0},
                 {QStringLiteral("chat_template_kwargs"),
                  QJsonObject{{QStringLiteral("enable_thinking"), false}}}
             };
@@ -27029,6 +27031,7 @@ void AppController::startResearch(const QString &topic, const QString &mode, int
             {QStringLiteral("temperature"), 0.15},
             {QStringLiteral("max_tokens"), 1400},
             {QStringLiteral("reasoning_budget"), 0},
+            {QStringLiteral("reasoning_budget_tokens"), 0},
             {QStringLiteral("chat_template_kwargs"),
              QJsonObject{{QStringLiteral("enable_thinking"), false}}}
         };
@@ -27107,6 +27110,7 @@ void AppController::startResearch(const QString &topic, const QString &mode, int
             {QStringLiteral("temperature"), 0.1},
             {QStringLiteral("max_tokens"), 400},
             {QStringLiteral("reasoning_budget"), 0},
+            {QStringLiteral("reasoning_budget_tokens"), 0},
             {QStringLiteral("chat_template_kwargs"),
              QJsonObject{{QStringLiteral("enable_thinking"), false}}}
         };

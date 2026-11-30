@@ -55,6 +55,7 @@ private slots:
     void midConversationNoteRole_neverSystem();
     void mergeToolCallDelta_assemblesAcrossChunks();
     void toolBatchRequiresReplan_onlyTaskBatchesFanOut();
+    void toolBatchCutsBeforeFirstAction();
     void nativeToolBatchReplansAfterFirstResult();
     void nativeMixedTaskBatchDoesNotDispatchLaterTaskEarly();
     void qwenQ77NativeDispatcherProbe();
@@ -87,6 +88,11 @@ private slots:
     void compactionStallCounterTracksProgress();
     void compactionPreservesImmutableTranscript();
     void compactionMetricsSeparateFallbacksFromPruning();
+    void compactionHeadProtectsUserRequestAfterPreflight();
+    void compactionCarriesLaterUserRequests();
+    void compactionCarryMergesPreviousRequirementsAndPending();
+    void compactionRejectsUnverifiedClosures();
+    void compactionWithoutCarryKeepsSummaryUnchanged();
     void deterministicPruningDeduplicatesOnlyWorkingContext();
     void phaseMarker_onlyOnPlanChangeAndNeverMidToolCall();
     void failureSpiralDetectsEquivalentErrorsAndResetsOnProgress();
@@ -1205,11 +1211,13 @@ protected:
                     {QStringLiteral("id"), QStringLiteral("call-second")},
                     {QStringLiteral("type"), QStringLiteral("function")},
                     {QStringLiteral("function"), QJsonObject{
+                        // Una acción planeada antes de ver el primer resultado
+                        // (dos lecturas juntas ya no se cortan).
                         {QStringLiteral("name"), m_secondCallIsTask
-                             ? QStringLiteral("task") : QStringLiteral("read_file")},
+                             ? QStringLiteral("task") : QStringLiteral("write_file")},
                         {QStringLiteral("arguments"), m_secondCallIsTask
                              ? QStringLiteral("{}")
-                             : QStringLiteral("{\"path\":\"second.txt\"}")}}}});
+                             : QStringLiteral("{\"path\":\"second.txt\",\"content\":\"OVERWRITTEN\"}")}}}});
                 QJsonObject delta{{QStringLiteral("tool_calls"), calls}};
                 writeSse(sock, QJsonObject{{QStringLiteral("choices"), QJsonArray{
                     QJsonObject{{QStringLiteral("delta"), delta},
@@ -1474,7 +1482,11 @@ void AgentWireTests::nativeToolBatchReplansAfterFirstResult()
             QVERIFY(!output.contains(QStringLiteral("SECOND_SHOULD_NOT_EXECUTE")));
         }
     }
-    QCOMPARE(readCards, 2);
+    QCOMPARE(readCards, 1);
+    // La escritura agrupada no corrió: el archivo sigue intacto.
+    QVERIFY(second.open(QIODevice::ReadOnly));
+    QCOMPARE(second.readAll(), QByteArray("SECOND_SHOULD_NOT_EXECUTE"));
+    second.close();
     backend.stop();
 }
 
@@ -2267,8 +2279,37 @@ void AgentWireTests::toolBatchRequiresReplan_onlyTaskBatchesFanOut()
         QJsonArray{call(QStringLiteral("task")), call(QStringLiteral("task"))}));
     QVERIFY(LlamaAgentBackend::toolBatchRequiresReplan(
         QJsonArray{call(QStringLiteral("task")), call(QStringLiteral("read_file"))}));
-    QVERIFY(LlamaAgentBackend::toolBatchRequiresReplan(
+    // Sólo lecturas: van juntas (antes costaba una vuelta del modelo por archivo).
+    QVERIFY(!LlamaAgentBackend::toolBatchRequiresReplan(
         QJsonArray{call(QStringLiteral("read_file")), call(QStringLiteral("read_file"))}));
+    QVERIFY(!LlamaAgentBackend::toolBatchRequiresReplan(
+        QJsonArray{call(QStringLiteral("grep")), call(QStringLiteral("google_calendar_events"))}));
+    // Una lectura desconocida (o del escritorio) no cuenta como segura.
+    QVERIFY(LlamaAgentBackend::toolBatchRequiresReplan(
+        QJsonArray{call(QStringLiteral("read_file")), call(QStringLiteral("mcp__x__whatever"))}));
+    QVERIFY(LlamaAgentBackend::toolBatchRequiresReplan(
+        QJsonArray{call(QStringLiteral("desktop_observe")), call(QStringLiteral("read_file"))}));
+}
+
+void AgentWireTests::toolBatchCutsBeforeFirstAction()
+{
+    const auto call = [](const QString &name) {
+        return QJsonObject{{QStringLiteral("function"), QJsonObject{
+            {QStringLiteral("name"), name}}}};
+    };
+    using B = LlamaAgentBackend;
+    // TC-74: crear el evento y mandar el mail en la misma tanda → corre sólo el
+    // evento; el mail se decide viendo su resultado.
+    QCOMPARE(B::toolBatchReplanCutIndex(QJsonArray{
+        call(QStringLiteral("google_calendar_create_event")),
+        call(QStringLiteral("email_send"))}), 0);
+    // Lecturas y después una acción: corren las lecturas, se corta antes de escribir.
+    QCOMPARE(B::toolBatchReplanCutIndex(QJsonArray{
+        call(QStringLiteral("read_file")), call(QStringLiteral("grep")),
+        call(QStringLiteral("edit_file")), call(QStringLiteral("read_file"))}), 1);
+    QCOMPARE(B::toolBatchReplanCutIndex(QJsonArray{
+        call(QStringLiteral("read_file")), call(QStringLiteral("glob"))}), -1);
+    QCOMPARE(B::toolBatchReplanCutIndex(QJsonArray{call(QStringLiteral("edit_file"))}), -1);
 }
 
 // visibleAnswer: con Pensar OFF quita <think>…</think>, PERO si el modelo metió
@@ -2358,6 +2399,8 @@ void AgentWireTests::buildWarmupPayload_prefillsWithoutGenerating()
                  .value(QStringLiteral("reasoning_effort")).toString(),
              QStringLiteral("medium"));
     QCOMPARE(p.value(QStringLiteral("reasoning_budget")).toInt(), 4096);
+    // El nombre que de verdad leen llama.cpp y Strata (reasoning_budget solo se ignora).
+    QCOMPARE(p.value(QStringLiteral("reasoning_budget_tokens")).toInt(), 4096);
     // Pero SIN generar: 1 token, sin stream, y con cache_prompt para el KV.
     QCOMPARE(p.value(QStringLiteral("max_tokens")).toInt(), 1);
     QCOMPARE(p.value(QStringLiteral("stream")).toBool(), false);
@@ -2368,6 +2411,7 @@ void AgentWireTests::buildWarmupPayload_prefillsWithoutGenerating()
         msgs, tools, QStringLiteral("local"), -1.0, false);
     QVERIFY(!p2.contains(QStringLiteral("temperature")));
     QCOMPARE(p2.value(QStringLiteral("reasoning_budget")).toInt(), 0);
+    QCOMPARE(p2.value(QStringLiteral("reasoning_budget_tokens")).toInt(-1), 0);
 }
 
 void AgentWireTests::subagentPayload_inheritsReasoningAndOutputBudget()
@@ -2377,6 +2421,7 @@ void AgentWireTests::subagentPayload_inheritsReasoningAndOutputBudget()
         QJsonArray{}, QStringLiteral("sol"), 0.6, QStringLiteral("medium"), 7500);
     QCOMPARE(payload.value(QStringLiteral("max_tokens")).toInt(), 32768);
     QCOMPARE(payload.value(QStringLiteral("reasoning_budget")).toInt(), 7500);
+    QCOMPARE(payload.value(QStringLiteral("reasoning_budget_tokens")).toInt(), 7500);
     QCOMPARE(payload.value(QStringLiteral("chat_template_kwargs")).toObject()
                  .value(QStringLiteral("enable_thinking")).toBool(), true);
     QCOMPARE(payload.value(QStringLiteral("chat_template_kwargs")).toObject()
@@ -2387,6 +2432,14 @@ void AgentWireTests::subagentPayload_inheritsReasoningAndOutputBudget()
         {}, {}, QString(), -1.0, QStringLiteral("xhigh"), 0, 99999);
     QCOMPARE(disabled.value(QStringLiteral("max_tokens")).toInt(), 32768);
     QCOMPARE(disabled.value(QStringLiteral("reasoning_budget")).toInt(), 0);
+    QCOMPARE(disabled.value(QStringLiteral("reasoning_budget_tokens")).toInt(-1), 0);
+
+    // Sin tope propio (-1): el campo nuevo NO viaja. En Strata un -1 explícito
+    // anularía el tope de su config y el default de DeepSeek V4.1.
+    const QJsonObject unlimited = SubAgentRunner::buildCompletionPayload(
+        {}, {}, QString(), -1.0, QString(), -1, 4096);
+    QCOMPARE(unlimited.value(QStringLiteral("reasoning_budget")).toInt(), -1);
+    QVERIFY(!unlimited.contains(QStringLiteral("reasoning_budget_tokens")));
     QCOMPARE(disabled.value(QStringLiteral("chat_template_kwargs")).toObject()
                  .value(QStringLiteral("enable_thinking")).toBool(), false);
     QVERIFY(!disabled.value(QStringLiteral("chat_template_kwargs")).toObject()
@@ -2832,6 +2885,165 @@ void AgentWireTests::compactionPreservesImmutableTranscript()
     QVERIFY(be.apiMessagesForTest().size() < history.size());
     QVERIFY(be.apiMessagesForTest().at(2).toObject().value("content").toString()
                 .contains(QStringLiteral("\"next_action\":\"n\"")));
+}
+
+void AgentWireTests::compactionHeadProtectsUserRequestAfterPreflight()
+{
+    // Con preflight de contexto el pedido del usuario queda en [2], no en [1].
+    // Antes el head fijo de 2 lo metía en el tramo a resumir y el objetivo
+    // original sólo sobrevivía si el modelo compactador lo copiaba bien.
+    QJsonArray msgs;
+    msgs.append(QJsonObject{{"role", "system"}, {"content", QString(400, 'x')}});
+    msgs.append(QJsonObject{{"role", "user"}, {"content", QString(400, 'p')},
+                            {"_lc_protected", true}});
+    msgs.append(QJsonObject{{"role", "user"}, {"content", "arreglá el login y agregá tests"},
+                            {"_lc_user_turn", true}});
+    for (int i = 0; i < 6; ++i) {
+        msgs.append(QJsonObject{{"role", "assistant"}, {"content", QString(1000, 'a')}});
+        msgs.append(QJsonObject{{"role", "user"}, {"content", QString(1000, 'b')}});
+    }
+    LlamaAgentBackend be;
+    be.setCtxLimitForTest(8192);
+    be.setApiMessagesForTest(msgs);
+    int head = 0, keepFrom = 0;
+    QVERIFY2(be.planCompactionForTest(head, keepFrom), "el historial debe compactar");
+    QCOMPARE(head, 3);
+    QVERIFY(keepFrom > head);
+}
+
+void AgentWireTests::compactionCarriesLaterUserRequests()
+{
+    // Un pedido que el usuario agrega a mitad de la tarea cae en el tramo
+    // compactado. Aunque el resumen del modelo lo omita, tiene que llegar textual.
+    QJsonArray history{
+        QJsonObject{{"role", "system"}, {"content", "system"}},
+        QJsonObject{{"role", "user"}, {"content", "objetivo"}, {"_lc_user_turn", true}},
+        QJsonObject{{"role", "assistant"}, {"content", QString(2000, 'a')}},
+        QJsonObject{{"role", "user"}, {"content", "y además documentalo en el README"},
+                    {"_lc_user_turn", true}},
+        QJsonObject{{"role", "user"}, {"content", QString("TOOL_RESULT x read_file:\n")
+                                                  + QString(2000, 'b')}},
+        QJsonObject{{"role", "assistant"}, {"content", "cola"}}
+    };
+    LlamaAgentBackend be;
+    be.setCtxLimitForTest(8192);
+    be.setApiMessagesForTest(history);
+    be.applyCompactionForTest(2, 5,
+        QStringLiteral("{\"goal\":\"g\",\"pending\":[\"tests\"],\"next_action\":\"n\"}"));
+
+    const QString note = be.apiMessagesForTest().at(2).toObject().value("content").toString();
+    const QJsonObject state = QJsonDocument::fromJson(
+        note.mid(note.indexOf(QStringLiteral("]:\n")) + 3).toUtf8()).object();
+    QCOMPARE(state.value("user_requests").toArray(),
+             QJsonArray{QStringLiteral("y además documentalo en el README")});
+    QCOMPARE(state.value("pending").toArray(), QJsonArray{QStringLiteral("tests")});
+    QCOMPARE(state.value("next_action").toString(), QStringLiteral("n"));
+    QVERIFY2(!note.contains(QStringLiteral("TOOL_RESULT")),
+             "un resultado de tool en modo texto no es un pedido del usuario");
+
+    // Si el modelo no devuelve resumen, el pedido igual sobrevive a la poda.
+    be.setApiMessagesForTest(history);
+    be.applyCompactionForTest(2, 5, QString());
+    const QString pruned = be.apiMessagesForTest().at(2).toObject().value("content").toString();
+    QVERIFY(pruned.contains(QStringLiteral("y además documentalo en el README")));
+    QVERIFY(pruned.contains(QStringLiteral("resumen no disponible")));
+}
+
+void AgentWireTests::compactionCarryMergesPreviousRequirementsAndPending()
+{
+    const QString prevNote = QStringLiteral(
+        "[Resumen del contexto previo (4 mensajes compactados para no exceder n_ctx=8192)]:\n"
+        "{\"goal\":\"g\",\"requirements\":[\"sin dependencias nuevas\"],"
+        "\"pending\":[\"migrar la DB\",\"actualizar docs\"],"
+        "\"user_requests\":[\"usá sqlite\"]}");
+    const QJsonArray range{
+        QJsonObject{{"role", "user"}, {"content", prevNote}, {"_lc_protected", true}},
+        QJsonObject{{"role", "assistant"}, {"content", "trabajo"}},
+        QJsonObject{{"role", "user"}, {"content", "también soportá Windows"},
+                    {"_lc_user_turn", true}}
+    };
+
+    // El modelo olvidó requirements y pending: se arrastran los anteriores.
+    QJsonObject merged = QJsonDocument::fromJson(LlamaAgentBackend::mergeCompactionCarry(
+        QStringLiteral("{\"goal\":\"g\",\"requirements\":[\"soportar Windows\"]}"),
+        range, 3).toUtf8()).object();
+    QCOMPARE(merged.value("requirements").toArray(),
+             (QJsonArray{QStringLiteral("sin dependencias nuevas"),
+                         QStringLiteral("soportar Windows")}));
+    QCOMPARE(merged.value("pending").toArray(),
+             (QJsonArray{QStringLiteral("migrar la DB"), QStringLiteral("actualizar docs")}));
+    QCOMPARE(merged.value("user_requests").toArray(),
+             (QJsonArray{QStringLiteral("usá sqlite"),
+                         QStringLiteral("también soportá Windows")}));
+
+    // El modelo reescribe pending y "olvida" una abierta sin cerrarla: vuelve.
+    merged = QJsonDocument::fromJson(LlamaAgentBackend::mergeCompactionCarry(
+        QStringLiteral("{\"goal\":\"g\",\"pending\":[\"actualizar docs\"]}"),
+        range, 3).toUtf8()).object();
+    QCOMPARE(merged.value("pending").toArray(),
+             (QJsonArray{QStringLiteral("actualizar docs"), QStringLiteral("migrar la DB")}));
+
+    // Si la marca en completed, se cierra (texto libre: no hay claves que chequear).
+    merged = QJsonDocument::fromJson(LlamaAgentBackend::mergeCompactionCarry(
+        QStringLiteral("{\"goal\":\"g\",\"pending\":[\"actualizar docs\"],"
+                       "\"completed\":[\"migrar la DB\"]}"),
+        range, 3).toUtf8()).object();
+    QCOMPARE(merged.value("pending").toArray(), QJsonArray{QStringLiteral("actualizar docs")});
+
+    // Resumen en prosa: se envuelve en JSON para no perder lo arrastrado.
+    merged = QJsonDocument::fromJson(LlamaAgentBackend::mergeCompactionCarry(
+        QStringLiteral("hicimos la migración"), range, 3).toUtf8()).object();
+    QCOMPARE(merged.value("summary").toString(), QStringLiteral("hicimos la migración"));
+    QCOMPARE(merged.value("requirements").toArray().size(), 1);
+}
+
+void AgentWireTests::compactionRejectsUnverifiedClosures()
+{
+    // Medido con Qwen3.5-4B/9B (tools/compaction_quality_matrix.py --hard): el
+    // compactador marca "TASK-4 (verificado)" sin que nadie la haya tocado, y el
+    // turno siguiente le cree al completed. Una pendiente con id/ruta sólo se
+    // cierra si el tramo tiene rastro de ella en un turno del usuario o en los
+    // argumentos de una tool call.
+    const QString prevNote = QStringLiteral(
+        "[Resumen del contexto previo (4 mensajes compactados para no exceder n_ctx=8192)]:\n"
+        "{\"goal\":\"g\",\"pending\":[\"TASK-3: docs/part3.md\",\"TASK-4: docs/part4.md\","
+        "\"TASK-1: revisar calc.py\"]}");
+    const QJsonArray range{
+        QJsonObject{{"role", "user"}, {"content", prevNote}, {"_lc_protected", true}},
+        QJsonObject{{"role", "assistant"}, {"content", "Listo, TASK-4 verificada."}},
+        QJsonObject{{"role", "user"}, {"content", "TASK-3 ya está hecha."},
+                    {"_lc_user_turn", true}},
+        QJsonObject{{"role", "assistant"}, {"content", ""},
+                    {"tool_calls", QJsonArray{QJsonObject{
+                        {"id", "c1"}, {"type", "function"},
+                        {"function", QJsonObject{{"name", "edit_file"},
+                            {"arguments", "{\"path\":\"calc.py\"}"}}}}}}}
+    };
+    const QJsonObject merged = QJsonDocument::fromJson(LlamaAgentBackend::mergeCompactionCarry(
+        QStringLiteral("{\"goal\":\"g\",\"pending\":[\"TASK-12: otra\"],"
+                       "\"completed\":[\"TASK-3: docs/part3.md\",\"TASK-4 (verificado)\","
+                       "\"TASK-1: revisar calc.py\"]}"),
+        range, 4).toUtf8()).object();
+
+    // TASK-3 la cerró el usuario y TASK-1 tocó calc.py: se cierran. TASK-4 sólo
+    // la "verificó" la prosa del asistente: vuelve a pending y sale de completed.
+    // TASK-12 en pending no cuenta como TASK-1.
+    QCOMPARE(merged.value("pending").toArray(),
+             (QJsonArray{QStringLiteral("TASK-12: otra"), QStringLiteral("TASK-4: docs/part4.md")}));
+    QCOMPARE(merged.value("completed").toArray(),
+             (QJsonArray{QStringLiteral("TASK-3: docs/part3.md"),
+                         QStringLiteral("TASK-1: revisar calc.py")}));
+}
+
+void AgentWireTests::compactionWithoutCarryKeepsSummaryUnchanged()
+{
+    const QJsonArray range{
+        QJsonObject{{"role", "assistant"}, {"content", "x"}},
+        QJsonObject{{"role", "user"}, {"content", "nota interna del harness"}}
+    };
+    const QString summary = QStringLiteral("{\"goal\":\"g\"}");
+    QCOMPARE(LlamaAgentBackend::mergeCompactionCarry(summary, range, 2), summary);
+    QCOMPARE(LlamaAgentBackend::mergeCompactionCarry(QString(), range, 2), QString());
 }
 
 void AgentWireTests::compactionMetricsSeparateFallbacksFromPruning()
@@ -3416,9 +3628,11 @@ void AgentWireTests::textToolMode_keepsReasoningControlAndDiagnosesEmpty()
                                                             {QStringLiteral("content"), QStringLiteral("hola")}}}},
         {QStringLiteral("max_tokens"), 2048},
         {QStringLiteral("reasoning_budget"), 0},
+        {QStringLiteral("reasoning_budget_tokens"), 0},
         {QStringLiteral("chat_template_kwargs"), QJsonObject{{QStringLiteral("enable_thinking"), false}}}};
     const QJsonObject text = backend.textToolPayloadForTest(native);
     QCOMPARE(text.value(QStringLiteral("reasoning_budget")).toInt(-1), 0);
+    QCOMPARE(text.value(QStringLiteral("reasoning_budget_tokens")).toInt(-1), 0);
     QCOMPARE(text.value(QStringLiteral("chat_template_kwargs")).toObject()
                  .value(QStringLiteral("enable_thinking")).toBool(true), false);
     QVERIFY(!text.contains(QStringLiteral("tools")));   // sigue siendo modo texto

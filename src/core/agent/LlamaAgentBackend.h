@@ -373,6 +373,10 @@ public:
         applyCompaction(head, keepFrom, summary);
     }
     int compactStallForTest() const { return m_compactStall; }
+    // Arrastre determinista de pedidos/requisitos/pendientes entre compactaciones
+    // (pura: no toca estado). Ver el comentario en LlamaAgentBackend.cpp.
+    static QString mergeCompactionCarry(const QString &normalizedSummary,
+                                        const QJsonArray &range, int dropped);
     QVariantMap contextCompactionSummaryForTest() const {
         return {{QStringLiteral("compactions"), m_compactionCount},
                 {QStringLiteral("fallbacks"), m_compactionFallbacks},
@@ -440,6 +444,11 @@ public:
     // Las demás se replanifican tras el primer resultado para no ejecutar
     // argumentos preparados antes de observar la evidencia intermedia.
     static bool toolBatchRequiresReplan(const QJsonArray &toolCalls);
+    // Índice de la última tool que se ejecuta antes de cortar la tanda para
+    // replanificar (-1 = se ejecuta entera). Ver el .cpp.
+    static int toolBatchReplanCutIndex(const QJsonArray &toolCalls);
+    // Tools de pura observación (sin efectos) que pueden ir juntas en una tanda.
+    static bool isBatchSafeReadTool(const QString &name);
 
     // Arma el mensaje user multimodal con las capturas observadas por las tools
     // (data-URIs ya codificadas). Devuelve un QJsonObject role=user con content =
@@ -711,6 +720,7 @@ private:
     bool planCompaction(int &head, int &keepFrom) const;  // ¿hay tramo a compactar?
     void startCompaction(int head, int keepFrom);         // dispara resumen (async)
     void applyCompaction(int head, int keepFrom, const QString &summary); // reemplaza tramo
+    int compactionHead() const;    // system + primer pedido real del usuario (no se compacta)
     void appendApiMessage(const QJsonObject &message);
     void replaceSystemMessage(const QJsonObject &message);
     // Reconstruye el system prompt cuando cambió el contexto (cwd, modo). Sin
@@ -962,7 +972,7 @@ private:
     QJsonArray m_transcriptMessages;
     QJsonArray m_apiMessages;
     QJsonArray m_pendingCalls;      // tool_calls restantes del turno actual
-    QString m_pendingBatchFirstCallId;
+    QString m_pendingBatchFirstCallId;   // última tool que corre antes del corte
     bool m_pendingBatchRequiresReplan = false;
     bool m_pendingBatchFirstResultSeen = false;
     QSet<QString> m_alwaysAllowed;  // kinds aprobados con "Siempre"

@@ -1284,6 +1284,7 @@ void StudiaController::generar(const QString &promptSistema, const QString &prom
         {QStringLiteral("temperature"), 0.3},
         // Sin razonamiento interno: queremos la respuesta directa.
         {QStringLiteral("reasoning_budget"), 0},
+        {QStringLiteral("reasoning_budget_tokens"), 0},
         {QStringLiteral("chat_template_kwargs"),
          QJsonObject{{QStringLiteral("enable_thinking"), false}}},
     };

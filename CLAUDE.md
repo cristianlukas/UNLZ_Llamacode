@@ -68,6 +68,9 @@ necesitan numpy/matplotlib se saltean solos con `skipUnless`.
 | `modelLoadStatus` de AppController (conectando LAN / carga local / remota) | `tests/test_appcontroller.cpp` |
 | AgentToolRunner (tools nativas) | `tests/test_agent_tools.cpp` |
 | LlamaAgentBackend (system prompt: discipline/test-net/contexto) | `tests/test_agent_wire.cpp` |
+| Compactación: head protege el primer pedido real del usuario (`_lc_user_turn`, también con preflight), `requirements`/`pending` en el resumen y arrastre determinista `mergeCompactionCarry` (pedidos textuales, requisitos que sólo crecen, pendientes que sólo se cierran con evidencia en un turno del usuario o en args de una tool call). Medido con `tools/compaction_quality_matrix.py --hard --contracts v1,v2` (Qwen3.5-9B: final 0%→67%, restricciones 0%→100%) | `tests/test_agent_wire.cpp` |
+| Tandas de tools: sólo lecturas (`isBatchSafeReadTool`) van juntas; con acciones se corta antes de la primera (`toolBatchReplanCutIndex`, TC-74/TC-84). Q172 "con harness": `tools/harness_policy_proxy.py` entre tool-eval-bench y el modelo | `tests/test_agent_wire.cpp` |
+| Presupuesto de razonamiento por pedido: `ReasoningWire::insertBudget` manda `reasoning_budget_tokens` (lo que leen llama.cpp y Strata; `reasoning_budget` solo se ignoraba) | `tests/test_agent_wire.cpp` |
 | HotspotAnalyzer (archivos riesgosos: churn+autores+sin test) | `tests/test_hotspots.cpp` |
 | MasterCli | `tests/test_master_cli.cpp` |
 | RawChatBackend (sesiones/persistencia) | `tests/test_backends_net.cpp` |

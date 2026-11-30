@@ -220,10 +220,13 @@ Puntos que importan:
   `mergeToolCallDelta()` (pura, testeada) mergea `id`/`name` y concatena
   `arguments` hasta el final del stream.
 - **Replanificación de tandas normales**. Si una respuesta agrupa dos o más
-  herramientas y alguna no es `task`, se ejecuta sólo la primera llamada y se
+  herramientas y alguna es una acción, se ejecutan las lecturas iniciales (o sólo
+  la primera llamada si empieza con una acción) y se
   devuelve un resultado explícito de omisión para las demás; después el modelo
   recibe el resultado real y decide qué hacer. Las tandas compuestas sólo por
-  `task` conservan su fan-out paralelo. Esto evita ejecutar argumentos antiguos
+  `task` conservan su fan-out paralelo, y las compuestas sólo por lecturas
+  (`isBatchSafeReadTool`: read_file, grep, búsquedas, leer mail/calendario…) se
+  ejecutan enteras: cortarlas costaba una vuelta del modelo por lectura. Esto evita ejecutar argumentos antiguos
   después de que una herramienta cambie la evidencia y añade una completion para
   continuar esas tandas normales.
 - **Watchdog de inactividad de stream**, no de duración total: `m_streamIdleTimer`
