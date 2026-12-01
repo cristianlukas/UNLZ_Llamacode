@@ -40,7 +40,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 Mismo criterio: primero lo que hace al agente más inteligente, más rápido y mejor con tools, y a Ingi-Charla; después el resto. Dentro de cada bloque, primero lo que toca a TERRA (el agente en producción).
 
 1. **Receta de TERRA** (en curso): base sin razonamiento vs MTP (49,8 vs 27 tok/s) vs KV f16 — filas 45, 65. Decide si MTP pasa a producción.
-2. **Velocidad del agente sobre el mismo modelo**: 109 DFlash2 vs MTP, 129 llamAmpere, 128 RidgeFill (prefill), 146 Lamina (drafter MTP), 168 DFly2/AngelSpec.
+2. **Velocidad e inteligencia sobre el mismo modelo**: 175 Looped Flash-Next (adapter de alesha-pro, sumado el 01/12), 109 DFlash2 vs MTP, 129 llamAmpere, 128 RidgeFill (prefill), 146 Lamina (drafter MTP), 168 DFly2/AngelSpec.
 3. **Uso de tools y agente**: 52 agentes colaborativos + diario, 80 Unsloth Browser Use, 135 Open WebUI computer use, 136 pi-agent-computer-use, 172 REA.
 4. **Modelos 27B candidatos a agente** (Q172 con y sin razonamiento + LHA-1 si superan a TERRA): 50 Katy Swift 1.5, 49 BaseQuant, 108 DR quantizer, 40 IsValorum APEX, 23 Recursive Flint, 20 Tiel/Ornith, 22 AbliteratedOutTheBox.
 5. **Modelos Flash-Next/MoE candidatos**: 157 Gyro-S, 133 Unsloth V3.1, 21 Swift Heretic, 9 GSQ-RCO Coder, 140 DR-V2-Q2_0, 138/139 ATX (llamAmpere), 91 Swift INT8 (vLLM), 76 DeepSeek V4 0731.
@@ -131,6 +131,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 151 | tandem.cpp — ewhacc | ✅ hecho | 30/11: tandem sin ganancia con el modelo entero en VRAM (decode −2 a −10%) |
 | 173 | Sneo — Oscar Santana | ⬜ pendiente | Auditoría + A/B mismo GGUF |
 | 174 | Xyntetik Runner — Joakimpalm-Zen | ⬜ pendiente | Auditoría + A/B |
+| 175 | Looped Qwen3.8-Flash-Next — alesha-pro (adapter 268 MB, MIT) | ⏳ en curso | 01/12 sumado por pedido: compilar el fork Strata `feat/looped-qwen4exp`, Q172 con `--loop-passes 2` vs la receta IQ3_S (85,7/81,7) y velocidad; sin el refusal vector |
 | 104 | Bonsai 2 PQ2_0 en ik_llama.cpp | ⬜ pendiente | Bonsai PQ2_0 en ik_llama (build en disco) |
 | 120 | Bonsai ADA surgery — PTQ1_0 long context | ⬜ pendiente | PTQ1_0 contexto largo |
 | 118 | moex — Qwen3.6-35B-A3B on 6GB RTX | ⬜ pendiente | Qwen3.6-35B-A3B en una GPU |
