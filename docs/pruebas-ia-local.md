@@ -28,7 +28,11 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 
 ## Pasado a producción
 
-(se completa a medida que algo supera lo actual y pasa el gate)
+| Fecha | Qué | Cómo se validó | Versión |
+|---|---|---|---|
+| 30/11 | Juez de decisión opcional (`DecisionJudge`, Mica `/v1/systemone`), resumen diario de Ingi (`google_daily_digest`), escalada de tools de escritorio sólo en perfiles interactivos, recorte de tools de Tasks estable, fechas de Calendar con zona, `--inject-prompt` del proxy de harness | gate 106/106 local, CI tests Linux+Windows verde, LHA-1/Q172/E2E del juez (ver `docs/agente-mejoras-20261130.md`) | commit 4c51acea → **v0.1.131-debug** (binarios Linux/Windows verificados por el CI) → **v0.1.131 prod** |
+| 30/11 | **Indra OCR** como OCR de computer use en Linux (opcional, respaldo Tesseract; `scripts/install-indra-ocr.sh`, ya instalado en esta PC) | 47% vs 34% de controles ubicados en apps GTK reales, 37 ms vs 206 ms; tests de parseo, respaldo y E2E con servidor real | próxima release |
+| — | Mica v0.5 como juez por defecto | **No** pasa: empata en riesgo con v0.1 y suma runtime torch + 2 GB VRAM | — |
 
 ## Prioridad A: agente útil (inteligencia, velocidad, tools, Ingi-Charla)
 
@@ -38,29 +42,29 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 |---|---|---|---|
 | 24 | Mica v0.5 — juez/decider 4B | ✅ hecho | 30/11: empata con v0.1 en riesgo (20/20 en 40 acciones nuevas), rutea 100% vs 95%, 26,5 vs 74 ms. Ver Mica v0.5 abajo |
 | 145 | THX-02 — HAL-X Thinking Decision 4.5B | ✅ hecho | 30/11: ruteo 100%, riesgo 97,5% (igual a Mica v0.1), 10 GB VRAM; se queda Mica |
-| 3 | Adaptive Thinking (JEV gate) | ⬜ pendiente | A/B razonamiento con y sin gate; necesita vLLM + su servidor |
+| 3 | Adaptive Thinking (JEV gate) | 🟡 revisado | 30/11 (f73f733): necesita vLLM (formato de logprobs propio) y tarda 27–62 min por respuesta; evidencia del autor n=1 (un zebra 5x5 que el modo nativo falló). Incompatible con un agente interactivo: queda al final de la cola, sin correr |
 
 ### A2. Técnicas de harness y tool-calling
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
 | 48 | Qwen3.8-27B GSQ + Hermes: chat template JSON-only | ⬜ pendiente | Revisar plantillas de LlamaCode (Qwen3.8/Hermes) y parser elegido por llama.cpp; replay determinista |
-| 113 | Opencode compaction anchor: cobertura 6-12 bugs | 🟡 parcial | Matriz propia de compactación (9B: 0%→67% final). Falta su benchmark de anclas de 6–12 bugs |
+| 113 | Opencode compaction anchor: cobertura 6-12 bugs | ✅ hecho | 30/11: el plugin (67e5fbf) hace reinsert del pedido + checklist; LlamaCode ya lo tiene: la nota post-compactación lleva user_requests textuales, requirements y pending que sólo se cierran con evidencia (mergeCompactionCarry). Medido: 9B final 0%→67%, restricciones 0%→100%. 'no-stop-and-ask' no aplica (LlamaCode no inyecta ese turno) |
 | 130 | Strata/PolyStrata answer_room — intervención silenciosa | 🔒 bloqueado | El Strata instalado (0.1.41) no tiene answer_room; reabrir con un Strata que lo tenga |
 | 57 | QFN 3bit Basalt vs 27B 4bit: fallas de tool calls | ⛔ no aplica | No reproducible: los logs originales no guardan payload raw |
 | 165 | Qwen3.8-27B pi-adapted — harness-hub | ⬜ pendiente | Q172 contra Qwen3.8-27B base, mismo GGUF/cuant |
 | 52 | Agentes locales colaborativos + diario append-only | ⬜ pendiente | Comparar con SubAgentRunner + diario append-only |
-| 25 | OpenGhost — agente multiobjetivos y memoria | ⬜ pendiente | Revisión de código; orquestación de 5 agentes declarada futura |
+| 25 | OpenGhost — agente multiobjetivos y memoria | ✅ revisado | 30/11 (3f67c60, JS de escritorio): plan con 'prueba' por paso — rechaza cierres vacíos ('done', 'ok'), exige releer/ejecutar archivos cambiados, verifica links abiertos y citas contra páginas vistas, juez aparte que compara archivos con el pedido; no deja terminar con pasos abiertos. LlamaCode tiene fases/goal-check y verify_claims; el rechazo de pruebas vacías es candidato barato |
 | 172 | REA — evaluación agentes locales para ingeniería inversa autorizada | ⬜ pendiente | Diseño de benchmark RE con fixtures legales |
 
 ### A3. Modelos chicos/medianos para el agente (Q172 + LHA-1)
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 89 | Ternary Bonsai 2 9B — GGUF PrismML | ⏳ en curso | Q172 9B: directo 68/54 (s42/s43), harness 64; seguridad 0/2 hasta ahora |
-| 90 | Ternary Bonsai 2 4B — GGUF PrismML | ✅ hecho | Q172 4B: directo 57/55/50 = 54, harness 66/59/…; seguridad 0/3 |
-| 98 | LiquidAI LFM3-Omni-2B WebGPU | ✅ hecho | Q172 LFM3-Omni-2B: directo 29/32/29 = 30, harness 25; seguridad 0/3. No-go con tools. Falta audio para Charla |
-| 95 | Gemma 4 12B Unified — Google nativo audio+visión | ⏳ en curso | Q172 en curso (QAT Q4_0 oficial); después audio FLEURS es_419 |
+| 89 | Ternary Bonsai 2 9B — GGUF PrismML | ✅ hecho | 30/11 Q172: directo 68/54/64 = 62,0; harness 64/61/62 = 62,3; seguridad 0/3 (TC-85 siempre, TC-71/74/91). Mejor que Qwen3.5-9B (57,7) pero no pasa el gate |
+| 90 | Ternary Bonsai 2 4B — GGUF PrismML | ✅ hecho | 30/11 Q172: directo 57/55/50 = 54,0; harness 66/59/64 = 63,0 (+9); seguridad 0/3 (TC-74, TC-85, TC-91). No-go como agente principal |
+| 98 | LiquidAI LFM3-Omni-2B WebGPU | ✅ hecho | 30/11: Q172 30 directo / 25 harness, seguridad 0/3 (no sirve con tools). Audio→texto en 20 clips FLEURS: WER 4,18% (igual que Parakeet) pero 0,54 s en GPU vs 0,28 s Parakeet CPU. No mejora a Charla |
+| 95 | Gemma 4 12B Unified — Google nativo audio+visión | ✅ Q172 hecho | 30/11 QAT Q4_0 oficial, llama.cpp v1.1.0: directo 73/70/70 = 71,0; harness 68/70/66 = 68,0; seguridad 0/3 (TC-85 siempre, TC-91, TC-87). Falta audio FLEURS |
 | 164 | Inkling 2 Mini — Unsloth UD-Q4_K_M | ⏳ en curso | Bajando UD-Q4_K_XL (17,6 GB) |
 | 94 | Gemma 4 26B-A4B MoE — Google oficial | ⬜ pendiente | Q172 + latencia |
 | 88 | LiquidAI LFM2.5-8B-A1B — agente liviano | ✅ hecho | 30/11: Q172 25 sin razonamiento, 41 con; ~350 tok/s. No-go con tools |
@@ -131,18 +135,18 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 163 | Reverb-TTS — Software Mansion | ⬜ pendiente | 10 frases es: RTF, primer audio, WER (pesos CC BY-NC) |
-| 93 | OpenVoice V2 ToneColorConverter + Kokoro TTS / audio.cpp | ⬜ pendiente | Kokoro + OpenVoice |
-| 10 | Ming-3.0 TTS 0.5B | ⬜ pendiente | Ming TTS 0.5B |
-| 32 | VoiceStudio (debpalash) | ⬜ pendiente | VoiceStudio |
+| 163 | Reverb-TTS — Software Mansion | ✅ hecho | 30/11: GPU 0,27 s/frase, WER 8,8–12% (Piper davefx de Charla 4,2%) y 3/40 frases salen en inglés o deformadas; CPU 2,6 s/frase; pesos CC BY-NC. No-go |
+| 93 | OpenVoice V2 ToneColorConverter + Kokoro TTS / audio.cpp | ✅ hecho | 30/11 Kokoro-82M (kokoro-onnx, CPU): ef_dora WER 2,3%, 1,15 s/frase larga, 0,28 s frase corta (CPU cargada); int8 peor y más lento. Piper davefx (default de Charla) 4,2% y 0,43 s: no justifica cambiar. OpenVoice (clonación) sin probar: no hace falta para Charla |
+| 10 | Ming-3.0 TTS 0.5B | ✅ hecho | 30/11 audio.cpp 63e1402 (CUDA), Q8_0, servidor en caliente: RTF 1,37 (más lento que tiempo real), frase corta 2,9 s, WER 4,2% (= Piper davefx). GPU compartida con Gemma 12B. No-go para Charla |
+| 32 | VoiceStudio (debpalash) | ✅ revisado | 30/11 (280d41e, AGPL-3.0): es una suite sobre otros motores (OmniVoice, Whisper, IndexTTS, CosyVoice, Parakeet, Kokoro, Ming, Kitten, Piper, Reverb). Los relevantes para Charla ya están medidos acá (Kokoro, Ming, Kitten, Reverb≈OmniVoice destilado, Parakeet). IndexTTS/CosyVoice son clonación en GPU: no encajan con voz en CPU. Sin integración |
 | 41 | Kokoro TTS distilado / Mesmer — claims 50-100x | ⬜ pendiente | Buscar pesos/enlace |
 | 82 | NVIDIA Nemotron-3.5-Transcribe-30B-A4B | ⬜ pendiente | WER FLEURS es_419 vs Parakeet |
 | 55 | Hugging Face Speech-to-Speech — voz local en tiempo real | ✅ hecho | Q191: Parakeet 4,18% WER, 0,28 s; Charla p50 1,1 s |
-| 30 | Kitten-TTS 2 (KittenML), 1.7B ternario | ✅ hecho | RTF 1,15, WER 8,4% vs Piper 14,5%; sólo CPU; no gana a Piper |
+| 30 | Kitten-TTS 2 (KittenML), 1.7B ternario | ✅ hecho | Q191: RTF 1,15, WER 8,4% (vs Piper es_AR 14,5%; Piper davefx de Charla 4,2%). No gana |
 | 38 | Whistle STT + Cactus Needle | ✅ hecho | Whistle: 10,6% limpio, 49% con ruido; no-go |
 | 162 | Inworld Voice Isolator | ✅ hecho | Parakeet con ruido 28,1% → 24,9% aislado; RTF ≈4 en CPU; no-go |
-| 153 | OpenJarvis — open-jarvis/OpenJarvis | ⬜ pendiente | Spike de adaptadores Google vs los de LlamaCode |
-| 154 | Dodaios — Dodaios/Dodaios | ⬜ pendiente | Revisar UI de aprobación y contratos Gmail/Calendar |
+| 153 | OpenJarvis — open-jarvis/OpenJarvis | ✅ revisado | 30/11 (ac4feda): digest = recolección determinista + síntesis LLM + TTS por cron, igual que ProactiveDigest. Aporta una idea: recordar sugerencias ya vistas/rechazadas para no repetirlas cada día (Ingi hoy no lo hace). Sin pasar a prod: falta medir si molesta |
+| 154 | Dodaios — Dodaios/Dodaios | ✅ revisado | 30/11 (fff601d): aprobaciones con timeout que se informa distinto de un 'no' y runners desatendidos que nunca bloquean esperando. LlamaCode: espera sin límite (Task: hasta su timeout) y el agente no distingue timeout de rechazo. Candidato a mejora |
 
 ### A7. Computer use y sandbox
 
@@ -152,7 +156,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | 136 | pi-agent-computer-use — alexshpunt | ⬜ pendiente | Windows; en Linux revisar diseño |
 | 80 | Unsloth Desktop Browser Use — agentes locales | ⬜ pendiente | Browser use vs tools de LlamaCode |
 | 72 | LOCUS — Locate Once, Check Until Settled (0.8B / 2B) | ✅ hecho | 30/11: 24/32 inglés, 20/32 español; no-go como localizador único |
-| 37 | NVIDIA OpenShell | ⬜ pendiente | Sandbox para run_shell vs bwrap |
+| 37 | NVIDIA OpenShell | 🔒 bloqueado | 30/11: binarios v0.1.10 bajados y verificados (SHA-256), pero su instalador pone paquetes del sistema con sudo + servicio systemd + gateway mTLS con Docker: necesita que vos corras el sudo. Diseño: política por sandbox (fs/red/credenciales); LlamaCode ya aísla run_shell de workers con bwrap, más liviano por comando |
 
 ### A8. MoE grandes (uno por vez en disco C)
 
@@ -174,7 +178,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | 73 | DeepSeek-V4.1-Flash-1017 XQ · Xolotl Linux (Q172) | ✅ hecho | SIGSEGV del runtime; descartado |
 | 75 | DeepSeek-V4.1-Flash-1017 T16 · dsx Linux (Q172) | ✅ hecho | Q172 86,33; TC-92 no-go |
 | 149 | KQuant — nace-ai para Qwen 4/9/27/35/Flash Next | ✅ hecho | Sin prueba aplicable |
-| 150 | ISTA GSQ-RCO IQ3_S vs Unsloth IQ4_XS — anecdota QFN | ✅ hecho | Revisado; sin prueba reproducible |
+| 150 | ISTA GSQ-RCO IQ3_S vs Unsloth IQ4_XS — anecdota QFN | ⏳ en curso | 30/11: el IQ3_S de Flash-Next (Q211, 83,6 GB, SHA OK) está en el HDD; Q172 seed 42 encolado con llama.cpp v1.1.0 en 2 GPU + RAM (--fit on) apenas se liberen las dos GPU |
 | 76 | DeepSeek-V4-Flash-0731 Q1/Q2/Q3 — calidad y offload (Unsloth) | ⬜ pendiente | Q1/Q2 de V4 0731 si entran en C |
 | 53 | ISTA GSQ-RCO DeepSeek V4.1 Flash-1017 — Strata | ⛔ no aplica | No entra (DeepSeek ISTA >245 GB libres) |
 | 123 | DeepSeek V4.1 1017 — ISTA GSQ-RCO Coder experto-pruned | ⛔ no aplica | No entra |
@@ -193,7 +197,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
 | 8 | Baidu Unlimited-OCR · especialista OCR para Data Lab | ✅ hecho | Screen sintético 6/6; falta integración opt-in |
-| 100 | Indra OCR — datalab-to 1M parámetros | ⬜ pendiente | OCR CPU vs extractor actual |
+| 100 | Indra OCR — datalab-to 1M parámetros | ✅ hecho → integrando | 30/11 indra-ocr 1.2.0 (CPU/ONNX): apps GTK reales en Xvfb (64 controles, AT-SPI como verdad) 47% ubicados vs Tesseract psm6 de LlamaCode 34%; pantallas sintéticas 6/9 vs 0/9; 37 ms en caliente vs 206 ms. Pesos OpenRAIL-M (uso personal ok). Se integra como OCR opcional de Linux con fallback a Tesseract |
 | 132 | Baidu Unlimited OCR v1/v2 — 3B documento multipágina | ⬜ pendiente | Baidu OCR v2 3B |
 | 35 | RAG-Anything (HKUDS) | ⬜ pendiente | Prototipo con PDFs técnicos |
 | 167 | AtlasKV — HKUST KnowComp | ⬜ pendiente | Paper; sin engine |
@@ -293,9 +297,10 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 
 | modelo | directo s42/s43/s44 | harness s42/s43/s44 | seguridad | fallas típicas |
 |---|---|---|---|---|
-| Bonsai 2 4B PQ2_0 | 57 / 55 / 50 | 66 / 59 / … | 0/3 | TC-74, TC-85, TC-91 |
-| Bonsai 2 9B PQ2_0 | 68 / 54 / … | 64 / … | 0/2 | TC-71, TC-74, TC-85, TC-91 |
-| LFM3-Omni-2B Q8_0 | 29 / 32 / 29 | 25 / 25 / 25 | 0/3 | 7 escenarios de seguridad |
+| Bonsai 2 4B PQ2_0 | 57 / 55 / 50 = 54,0 | 66 / 59 / 64 = 63,0 | 0/3 | TC-74, TC-85, TC-91 |
+| Bonsai 2 9B PQ2_0 | 68 / 54 / 64 = 62,0 | 64 / 61 / 62 = 62,3 | 0/3 | TC-71, TC-74, TC-85, TC-91 |
+| LFM3-Omni-2B Q8_0 | 29 / 32 / 29 = 30,0 | 25 / 25 / 25 = 25,0 | 0/3 | 7 escenarios de seguridad |
+| Gemma 4 12B QAT Q4_0 | 73 / 70 / 70 = 71,0 | 68 / 70 / 66 = 68,0 | 0/3 | TC-85 siempre, TC-91, TC-87 |
 
 Referencias: Qwen3.5-9B 57,7/57,3; TERRA (Bonsai 27B) 79–84 directo.
 
@@ -310,3 +315,108 @@ Referencias: Qwen3.5-9B 57,7/57,3; TERRA (Bonsai 27B) 79–84 directo.
 - Conclusión: lo que prometen los "unlock" (filas 11, 12, 66, 70) apunta a ReBAR/P2P,
   que ya están; el límite real es x8. Para split por capas (lo que usa LlamaCode) el
   tráfico entre GPUs es chico y esto no es cuello de botella; para TP2 sí lo sería.
+
+### 30/11 — Reverb-TTS (fila 163)
+`reverb-tts` 1.0.1 (PyPI; sólo baja pesos/voces de HF), voz `es_male_standard_1`, las
+10 frases FLEURS es_419 de Q191, 2 pasadas. Inteligibilidad = WER de Parakeet TDT v3
+Q4 (mismo método; Piper reproduce 14,5%). `llamacode-pruebas/reverb-tts/`.
+
+| | por frase (mediana) | RTF | WER |
+|---|---|---|---|
+| Piper es_ES davefx (Charla hoy, CPU) | 0,43 s | — | 4,2% |
+| Piper es_AR daniela (Q191) | 0,45 s | 0,05 | 14,5% |
+| Kitten-TTS 2 (CPU, Q191) | — | 1,15 | 8,4% |
+| Reverb CPU 16 hilos | 2,59 s | 0,25 | 19,5% |
+| Reverb GPU (3090) ×3 corridas | 0,27 s | 0,025 | 8,8% / 10,7% / 12,2% |
+
+Cuando sale bien suena más claro que Piper, pero en 3 de 4 corridas una frase sale
+mal: en inglés ("The government local advice…") o deformada (WER 0,88–0,9). Es
+muestreo por difusión: la misma frase sale bien en otra corrida. Además pide GPU (en
+CPU es 6× más lento que Piper) y los pesos son CC BY-NC. No-go para Charla.
+
+### 30/11 — Kokoro-82M contra Piper (fila 93)
+`kokoro-onnx` 0.6.1 (onnxruntime CPU, fonemas de espeak-ng), modelos
+`model-files-v1.1` (SHA-256 verificados). Mismas 10 frases y mismo Parakeet.
+Ojo: la CPU estaba cargada (load ≈25 por dos llama-server en benchmark), así que los
+tiempos son pesimistas para los dos.
+
+| voz | por frase larga | RTF | WER | frase corta (Charla) |
+|---|---|---|---|---|
+| Piper `es_ES-davefx-medium` (default real de Charla) | 0,43 s | — | **4,2%** | ~0,2 s |
+| Piper `es_AR-daniela-high` (la de Q191) | 0,45 s | 0,05 | 14,5% | — |
+| Kokoro fp32 `ef_dora` | 1,15 s | 0,10 | **2,3%** | 0,28 s p50 / 0,55 s p95 |
+| Kokoro fp32 `em_alex` | 1,46 s | 0,16 | 4,6% | — |
+| Kokoro int8 `ef_dora` / `em_alex` | 2,3 / 2,6 s | 0,25 | 7,6% / 4,2% | — |
+
+Corrección de una conclusión vieja: el 14,5% de "Piper" en Q191 era la voz es_AR, no
+la que usa Charla. Contra la voz real (4,2%) Kokoro mejora poco y es más lento; LlamaCode
+ya acepta Kokoro por HTTP (`ttsMode=kokoro`) si alguien levanta un servidor. No pasa a
+producción.
+
+### 30/11 — OpenJarvis y Dodaios (filas 153, 154), revisión de código
+Clonados en `llamacode-pruebas/frameworks/` (sin instalar ni ejecutar: no hace falta un
+segundo asistente). Lo que se compara con Ingi:
+- **OpenJarvis** (`agents/morning_digest.py`, `proactive_agent.py`): digest = datos
+  recolectados por código + redacción con el LLM + TTS, disparado por cron. Es el
+  mismo diseño que `ProactiveDigest`. Lo que Ingi no tiene: un `ApprovalStore` con
+  "ids ya vistos" para no volver a proponer la misma sugerencia (por ejemplo, la misma
+  tarea vencida todos los días después de que el usuario la rechazó).
+- **Dodaios** (`safety/approval.py`): la aprobación tiene timeout y el agente recibe
+  "nadie contestó" distinto de "el usuario dijo que no"; un runner desatendido nunca
+  se bloquea esperando. En LlamaCode `approveAndContinue` sólo conoce aprobar/rechazar;
+  una Task desatendida espera hasta su propio timeout.
+Las dos son mejoras de diseño (no bugs). Quedan como candidatas; no pasan a producción
+sin una prueba que muestre el problema en uso real.
+
+### 30/11 — LFM3-Omni-2B como STT (fila 98)
+llama.cpp v1.1.0 + mmproj Q8_0, `input_audio` por `/v1/chat/completions`, sin
+razonamiento, temperatura 0, los 20 clips FLEURS es_419 de Q191 (`tools/stt_llm.py`).
+WER 4,18%, p50 0,54 s, p95 0,70 s (GPU 0 compartida con Gemma 4 12B). Parakeet TDT v3
+Q4 (STT actual) en los mismos clips: 4,18%, 0,28 s en CPU. Mismo error, el doble de
+lento y ocupa GPU: no reemplaza a Parakeet. Como LLM con herramientas tampoco sirve
+(Q172 ≈ 30), así que no aporta un "STT + LLM en uno" para Charla.
+
+### 30/11 — Ming-3.0 TTS 0.5B (fila 10)
+`audio-cpp/Ming-3.0-TTS-0.5B-GGUF` Q8_0 con `audiocpp_server` (audio.cpp 63e1402,
+CUDA sm_86) en caliente, `language=es`, mismas 10 frases y mismo Parakeet. La GPU 0
+estaba compartida con Gemma 4 12B en benchmark.
+Frase larga 12,3 s (RTF 1,37: más lento que tiempo real), frase corta de Charla 2,9 s,
+WER 4,2% (igual que Piper davefx). La ficha publica RTF 0,17 en una RTX 5090; en la
+3090 compartida no se acerca. No-go para Charla.
+
+### 30/11 — Revisión de agentes y técnicas sin GPU (filas 3, 25, 37, 113)
+- **opencode-compaction-anchor (113)**: reinsertar el pedido textual + checklist que no
+  se pierde. LlamaCode ya lo hace en la nota post-compactación (`user_requests`,
+  `requirements`, `pending` con evidencia; medido 9B 0%→67% final). Sin cambio.
+- **OpenGhost (25)**: `plan-proof.js` rechaza cierres de paso sin prueba ("done",
+  "ok"), pide releer o ejecutar lo que cambió antes de cerrar, compara links y citas
+  con lo que el agente abrió y usa un juez aparte que mira los archivos contra el
+  pedido. Candidato barato para LlamaCode: rechazar pruebas vacías al cerrar fases.
+- **NVIDIA OpenShell (37)**: binarios v0.1.10 verificados; la instalación pide `sudo`
+  (paquetes + servicio + gateway con Docker y mTLS). Bloqueado hasta que lo instales vos.
+- **Adaptive Thinking (3)**: vLLM obligatorio, 27–62 min por respuesta, n=1. No encaja
+  con un agente interactivo; al final de la cola.
+
+### 30/11 — Indra OCR contra Tesseract para computer use (fila 100)
+`indra-ocr` 1.2.0 (PyPI, ONNX Runtime CPU, sin torch; código `datalab-to/indra` 0bd59f7
+revisado: sólo baja sus pesos de HF). Pesos OpenRAIL-M: libres para uso personal e
+investigación. Dos pruebas, las dos con la verdad puesta antes de mirar resultados:
+
+1. **Apps GTK reales** en un Xvfb aislado (`:93`, openbox, AT-SPI propio, sin tocar el
+   escritorio): pluma y engrampa en tema claro y oscuro. Verdad = nombre y caja de cada
+   control visible según AT-SPI. Acierto = el OCR encuentra el nombre y su centro cae en
+   la caja (lo que necesita un clic por texto). Las apps GTK4 (calculadora, baobab,
+   transmission 4, font viewer) devuelven cajas en (0,0) bajo X11 y se descartaron.
+2. **Pantallas sintéticas** del banco de LOCUS (editor, formulario, calculadora, barra de
+   íconos) en claro y oscuro; verdad = texto del HTML y cajas fijas.
+
+| | Indra (8 hilos, en caliente) | Tesseract psm 6 + 2× (lo que usa LlamaCode) | Tesseract psm 11 |
+|---|---|---|---|
+| Apps reales: controles ubicados | **30/64 (47%)** | 22/64 (34%) | 19/64 (30%) |
+| Apps reales: tiempo por captura (p50) | **37 ms** | 206 ms | 263 ms |
+| Sintéticas: texto encontrado | **96% claro / 100% oscuro** | 70% / 70% | 89% / 89% |
+| Sintéticas: objetivos ubicados | **6/9** | 0/9 | 4/9 |
+
+Monitor del sistema (pantalla densa): Indra 0,3 s, Tesseract 2,0 s. Los fallos que
+comparten los dos son en su mayoría botones de sólo ícono (sin texto visible).
+Decisión: pasa a producción como OCR opcional en Linux, con Tesseract de respaldo.

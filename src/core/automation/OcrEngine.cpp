@@ -216,12 +216,27 @@ QList<OcrLine> recognize(const QImage &image, QString *error)
 
 #else   // !Q_OS_WIN
 
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalSocket>
+#include <QMutex>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QThread>
+
+#include <atomic>
+#include <signal.h>
+#include <unistd.h>
 
 namespace OcrEngine {
 
@@ -258,15 +273,167 @@ const Probe &currentProbe()
 
 } // namespace
 
-bool available() { return currentProbe().ok; }
+namespace {
+
+// --- Indra OCR residente --------------------------------------------------
+// Tras una falla (no arrancó, no contestó, respuesta rota) no se vuelve a probar
+// por kIndraBackoffMs: cada desktop_read_text pagaría la espera del arranque.
+constexpr qint64 kIndraBackoffMs = 5 * 60 * 1000;
+constexpr int kIndraStartWaitMs = 20000;   // import + carga del modelo en frío
+constexpr int kIndraReplyWaitMs = 10000;
+std::atomic<qint64> g_indraFailedAt{0};
+QMutex g_indraStartMutex;
+
+// Uno por usuario y por venv: cambiar de Python nunca habla con un servidor viejo.
+QString indraSocketPath(const QString &python)
+{
+    const QByteArray tag = QCryptographicHash::hash(python.toUtf8(), QCryptographicHash::Sha1)
+                               .toHex().left(10);
+    return QDir::tempPath() + QStringLiteral("/llamacode-indra-%1-%2.sock")
+                                  .arg(::getuid()).arg(QString::fromLatin1(tag));
+}
+
+// El script va en el qrc (instalaciones binarias): se escribe a AppLocalData y se
+// reescribe si cambió, así una actualización de la app actualiza el servidor.
+QString indraServerScript(QString *error)
+{
+    QFile resource(QStringLiteral(":/tools/ocr/indra_ocr_server.py"));
+    if (!resource.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("falta indra_ocr_server.py en el binario");
+        return {};
+    }
+    const QByteArray data = resource.readAll();
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                        + QStringLiteral("/ocr");
+    const QString path = dir + QStringLiteral("/indra_ocr_server.py");
+    QFile current(path);
+    if (current.open(QIODevice::ReadOnly) && current.readAll() == data) return path;
+    current.close();
+    QDir().mkpath(dir);
+    QFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(data) != data.size()) {
+        if (error) *error = QStringLiteral("no se pudo escribir %1").arg(path);
+        return {};
+    }
+    return path;
+}
+
+bool connectIndra(QLocalSocket &socket, const QString &python, int timeoutMs)
+{
+    socket.connectToServer(indraSocketPath(python));
+    return socket.waitForConnected(timeoutMs);
+}
+
+// Conecta al servidor; si no está, lo arranca (desacoplado: sobrevive al hilo que
+// lo pidió y se apaga solo tras 15 min sin pedidos) y espera a que escuche.
+bool ensureIndraServer(QLocalSocket &socket, const QString &python, QString *error)
+{
+    if (connectIndra(socket, python, 300)) return true;
+    QMutexLocker lock(&g_indraStartMutex);
+    if (connectIndra(socket, python, 300)) return true;   // otro hilo ya lo levantó
+    const QString script = indraServerScript(error);
+    if (script.isEmpty()) return false;
+    QProcess process;
+    process.setProgram(python);
+    process.setArguments({QStringLiteral("-I"), script, QStringLiteral("--socket"),
+                          indraSocketPath(python)});
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("HF_HUB_OFFLINE"), QStringLiteral("1"));
+    // Pesos en la carpeta del instalador (scripts/install-indra-ocr.sh).
+    const QString root = QFileInfo(python).absoluteDir().absoluteFilePath(QStringLiteral("../.."));
+    if (QFileInfo::exists(root + QStringLiteral("/hf")))
+        env.insert(QStringLiteral("HF_HOME"), QDir::cleanPath(root + QStringLiteral("/hf")));
+    process.setProcessEnvironment(env);
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QDir::tempPath() + QStringLiteral("/llamacode-indra.log"));
+    qint64 pid = 0;
+    if (!process.startDetached(&pid)) {
+        if (error) *error = QStringLiteral("no se pudo iniciar Indra OCR");
+        return false;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < kIndraStartWaitMs) {
+        if (connectIndra(socket, python, 200)) return true;
+        if (::kill(pid_t(pid), 0) != 0) break;    // murió (p. ej. indra_ocr no instalado)
+        QThread::msleep(100);
+    }
+    if (error) *error = QStringLiteral("Indra OCR no arrancó (ver %1/llamacode-indra.log)")
+                            .arg(QDir::tempPath());
+    return false;
+}
+
+// {} con `error` vacío = leyó y no hay texto; `error` lleno = caer a Tesseract.
+QList<OcrLine> recognizeIndra(const QImage &image, const QString &python, QString *error)
+{
+    QTemporaryFile input(QDir::tempPath() + QStringLiteral("/llamacode-ocr-XXXXXX.png"));
+    input.setAutoRemove(true);
+    if (!input.open() || !opaqueForOcr(image).save(input.fileName(), "PNG")) {
+        *error = QStringLiteral("No se pudo preparar la captura para OCR.");
+        return {};
+    }
+    input.close();
+    QLocalSocket socket;
+    if (!ensureIndraServer(socket, python, error)) return {};
+    const QByteArray request = QJsonDocument(QJsonObject{{QStringLiteral("png"), input.fileName()}})
+                                   .toJson(QJsonDocument::Compact) + '\n';
+    socket.write(request);
+    if (!socket.waitForBytesWritten(2000)) {
+        *error = QStringLiteral("Indra OCR no aceptó el pedido");
+        return {};
+    }
+    QByteArray reply;
+    QElapsedTimer timer;
+    timer.start();
+    while (!reply.endsWith('\n') && timer.elapsed() < kIndraReplyWaitMs) {
+        if (!socket.waitForReadyRead(int(kIndraReplyWaitMs - timer.elapsed()))) break;
+        reply += socket.readAll();
+    }
+    if (!reply.endsWith('\n')) {
+        *error = QStringLiteral("Indra OCR no respondió a tiempo");
+        return {};
+    }
+    return parseIndraReply(reply.trimmed(), error);
+}
+
+} // namespace
+
+bool available() { return currentProbe().ok || !indraPythonPath().isEmpty(); }
 QString languageTag() { return currentProbe().tag; }
-QString languageName() { return currentProbe().name; }
+QString languageName()
+{
+    if (!indraPythonPath().isEmpty())
+        return currentProbe().ok ? QStringLiteral("Indra OCR (+ %1)").arg(currentProbe().name)
+                                 : QStringLiteral("Indra OCR");
+    return currentProbe().name;
+}
+
+QString indraPythonPath()
+{
+    const QByteArray forced = qgetenv("LLAMACODE_INDRA_PYTHON");
+    const QString candidate = qEnvironmentVariableIsSet("LLAMACODE_INDRA_PYTHON")
+        ? QString::fromLocal8Bit(forced).trimmed()
+        : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+              + QStringLiteral("/llamacode/indra-ocr/venv/bin/python");
+    if (candidate.isEmpty()) return {};
+    const QFileInfo info(candidate);
+    return info.exists() && info.isExecutable() ? info.absoluteFilePath() : QString();
+}
 
 QList<OcrLine> recognize(const QImage &image, QString *error)
 {
     if (error) error->clear();
     if (image.isNull()) { if (error) *error = QStringLiteral("Captura vacía."); return {}; }
-    if (!available()) {
+    const QString indra = indraPythonPath();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!indra.isEmpty() && now - g_indraFailedAt.load() > kIndraBackoffMs) {
+        QString indraError;
+        const QList<OcrLine> lines = recognizeIndra(image, indra, &indraError);
+        if (indraError.isEmpty()) return lines;
+        g_indraFailedAt.store(now);
+        qWarning().noquote() << QStringLiteral("[ocr] Indra falló, uso Tesseract: %1").arg(indraError);
+    }
+    if (!currentProbe().ok) {
         if (error) *error = QStringLiteral("OCR Linux requiere tesseract-ocr y un idioma instalado (spa o eng).");
         return {};
     }
@@ -322,6 +489,13 @@ QList<OcrLine> recognize(const QImage &image, QString *error)
 
 #endif
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+
+#include <cmath>
+
 namespace OcrEngine {
 
 int upscaleFactor(int width, int height, int maxDim)
@@ -355,6 +529,57 @@ QImage prepareForTesseract(const QImage &image, int *factor)
     if (f > 1)
         out = out.scaled(out.size() * f, Qt::IgnoreAspectRatio, Qt::FastTransformation);
     if (factor) *factor = f;
+    return out;
+}
+
+#ifdef Q_OS_WIN
+QString indraPythonPath() { return {}; }   // Windows usa Windows.Media.Ocr
+#endif
+
+QList<OcrLine> parseIndraReply(const QByteArray &json, QString *error)
+{
+    if (error) error->clear();
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (error) *error = QStringLiteral("respuesta de Indra inválida: %1").arg(parseError.errorString());
+        return {};
+    }
+    const QJsonObject root = doc.object();
+    if (!root.value(QStringLiteral("ok")).toBool()) {
+        if (error) {
+            *error = root.value(QStringLiteral("error")).toString();
+            if (error->isEmpty()) *error = QStringLiteral("Indra no pudo leer la captura");
+        }
+        return {};
+    }
+    QList<OcrLine> out;
+    for (const QJsonValue &lineValue : root.value(QStringLiteral("lines")).toArray()) {
+        const QJsonObject lineObj = lineValue.toObject();
+        OcrLine line;
+        for (const QJsonValue &wordValue : lineObj.value(QStringLiteral("words")).toArray()) {
+            const QJsonObject wordObj = wordValue.toObject();
+            const QString text = wordObj.value(QStringLiteral("text")).toString().trimmed();
+            const QJsonArray box = wordObj.value(QStringLiteral("box")).toArray();
+            if (text.isEmpty() || box.size() != 4) continue;
+            // Hacia afuera: x0/y0 abajo, x1/y1 arriba. Achicar la caja hace que
+            // el centro de un label corto caiga al borde del botón.
+            const int x0 = int(std::floor(box.at(0).toDouble()));
+            const int y0 = int(std::floor(box.at(1).toDouble()));
+            const int x1 = int(std::ceil(box.at(2).toDouble()));
+            const int y1 = int(std::ceil(box.at(3).toDouble()));
+            if (x1 <= x0 || y1 <= y0) continue;
+            line.words.append({text, QRect(QPoint(x0, y0), QSize(x1 - x0, y1 - y0))});
+        }
+        if (line.words.isEmpty()) continue;
+        line.text = lineObj.value(QStringLiteral("text")).toString().trimmed();
+        if (line.text.isEmpty()) {
+            QStringList parts;
+            for (const OcrWord &w : std::as_const(line.words)) parts << w.text;
+            line.text = parts.join(QLatin1Char(' '));
+        }
+        out.append(line);
+    }
     return out;
 }
 

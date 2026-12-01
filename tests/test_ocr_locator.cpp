@@ -11,6 +11,10 @@
 #include <QImage>
 #include <QPainter>
 #include <QFont>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 
 namespace {
 
@@ -36,6 +40,14 @@ class OcrLocatorTests : public QObject
 {
     Q_OBJECT
 private slots:
+    // Los tests de motor real usan Tesseract salvo que pidan Indra explícitamente:
+    // no dependen de que esta máquina tenga Indra instalado.
+    void initTestCase() { qputenv("LLAMACODE_INDRA_PYTHON", QByteArray()); }
+    void indraReply_parsesLinesAndWords();
+    void indraReply_reportsErrors();
+    void indraPythonPath_honorsEnvAndMissing();
+    void indra_realServerReadsText();
+    void indra_deadServerFallsBackFastAndBacksOff();
     void find_singleWordReturnsItsBox();
     void find_multiWordPhraseUnitesBoxes();
     void find_toleratesOcrNoiseAndVariants();
@@ -248,6 +260,125 @@ void OcrLocatorTests::prepareForTesseract_invertsDarkThemesAndUpscales()
 
     QVERIFY(OcrEngine::prepareForTesseract(QImage(), &factor).isNull());
     QCOMPARE(factor, 1);
+}
+
+// --- Indra OCR (Linux, opcional) -----------------------------------------------
+
+void OcrLocatorTests::indraReply_parsesLinesAndWords()
+{
+    const QByteArray json = R"({"ok":true,"lines":[
+        {"text":"Archivo Editar","words":[{"text":"Archivo","box":[9.8,27.7,60.2,43.9]},
+                                          {"text":"Editar","box":[72.8,27.7,114.2,43.9]}]},
+        {"text":"","words":[{"text":"Guardar","box":[1000,10,1060,30]}]},
+        {"text":"sin palabras","words":[]},
+        {"text":"caja rota","words":[{"text":"x","box":[5,5,5,9]},{"text":"y","box":[1,2]}]}]})";
+    QString err;
+    const QList<OcrLine> lines = OcrEngine::parseIndraReply(json, &err);
+    QVERIFY(err.isEmpty());
+    QCOMPARE(lines.size(), 2);                 // líneas sin palabras válidas se descartan
+    QCOMPARE(lines.at(0).text, QStringLiteral("Archivo Editar"));
+    QCOMPARE(lines.at(0).words.size(), 2);
+    // Hacia afuera: floor del origen, ceil del extremo.
+    QCOMPARE(lines.at(0).words.at(0).rect, QRect(QPoint(9, 27), QSize(52, 17)));
+    QCOMPARE(lines.at(1).text, QStringLiteral("Guardar"));   // texto vacío → de las palabras
+    // Lo que devuelve sirve al localizador tal cual.
+    const auto hit = OcrTextLocator::find(lines, QStringLiteral("Editar"));
+    QVERIFY(hit.ok());
+}
+
+void OcrLocatorTests::indraReply_reportsErrors()
+{
+    QString err;
+    QVERIFY(OcrEngine::parseIndraReply(R"({"ok":false,"error":"no se pudo leer"})", &err).isEmpty());
+    QCOMPARE(err, QStringLiteral("no se pudo leer"));
+    QVERIFY(OcrEngine::parseIndraReply("{roto", &err).isEmpty());
+    QVERIFY(!err.isEmpty());
+    QVERIFY(OcrEngine::parseIndraReply(R"({"ok":true,"lines":[]})", &err).isEmpty());
+    QVERIFY(err.isEmpty());                   // leyó bien y no hay texto: no es error
+}
+
+void OcrLocatorTests::indraPythonPath_honorsEnvAndMissing()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Indra es sólo Linux");
+#else
+    QTemporaryDir dir;
+    const QString fake = dir.filePath(QStringLiteral("python"));
+    { QFile f(fake); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("#!/bin/sh\nexit 1\n"); }
+    QFile::setPermissions(fake, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    qputenv("LLAMACODE_INDRA_PYTHON", fake.toUtf8());
+    QCOMPARE(OcrEngine::indraPythonPath(), QFileInfo(fake).absoluteFilePath());
+    QVERIFY(OcrEngine::available());
+    qputenv("LLAMACODE_INDRA_PYTHON", dir.filePath(QStringLiteral("no-existe")).toUtf8());
+    QVERIFY(OcrEngine::indraPythonPath().isEmpty());
+    qputenv("LLAMACODE_INDRA_PYTHON", QByteArray());   // vacío = desactivado
+    QVERIFY(OcrEngine::indraPythonPath().isEmpty());
+#endif
+}
+
+static QImage guardarImage()
+{
+    QImage img(640, 160, QImage::Format_RGB32);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    QFont f(QStringLiteral("DejaVu Sans"));
+    f.setPixelSize(48);
+    p.setFont(f);
+    p.setPen(Qt::black);
+    p.drawText(img.rect(), Qt::AlignCenter, QStringLiteral("Guardar cambios"));
+    return img;
+}
+
+// Punta a punta con el servidor real. Sólo si LC_INDRA_E2E_PYTHON apunta al venv
+// de Indra (scripts/install-indra-ocr.sh): arranca el servidor residente, lee y
+// mide la segunda lectura en caliente.
+void OcrLocatorTests::indra_realServerReadsText()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Indra es sólo Linux");
+#else
+    const QByteArray python = qgetenv("LC_INDRA_E2E_PYTHON");
+    if (python.isEmpty()) QSKIP("LC_INDRA_E2E_PYTHON no definido");
+    qputenv("LLAMACODE_INDRA_PYTHON", python);
+    QString err;
+    QList<OcrLine> lines = OcrEngine::recognize(guardarImage(), &err);
+    QVERIFY2(err.isEmpty(), qPrintable(err));
+    QVERIFY(OcrTextLocator::find(lines, QStringLiteral("Guardar")).ok());
+    QElapsedTimer t;
+    t.start();
+    lines = OcrEngine::recognize(guardarImage(), &err);
+    QVERIFY(OcrTextLocator::find(lines, QStringLiteral("cambios")).ok());
+    QVERIFY2(t.elapsed() < 1500, qPrintable(QString::number(t.elapsed())));
+    qputenv("LLAMACODE_INDRA_PYTHON", QByteArray());
+#endif
+}
+
+// Un "Python" que muere al arrancar (Indra mal instalado) no puede colgar el
+// computer use 20 s por lectura: se detecta la muerte, se lee con Tesseract y la
+// siguiente lectura ni lo intenta (backoff).
+void OcrLocatorTests::indra_deadServerFallsBackFastAndBacksOff()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Indra es sólo Linux");
+#else
+    QTemporaryDir dir;
+    const QString fake = dir.filePath(QStringLiteral("python"));
+    { QFile f(fake); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("#!/bin/sh\nexit 1\n"); }
+    QFile::setPermissions(fake, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    qputenv("LLAMACODE_INDRA_PYTHON", fake.toUtf8());
+    QElapsedTimer t;
+    t.start();
+    QString err;
+    QList<OcrLine> lines = OcrEngine::recognize(guardarImage(), &err);
+    QVERIFY2(t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
+    const bool tesseract = !OcrEngine::languageTag().isEmpty();
+    if (tesseract) QVERIFY(OcrTextLocator::find(lines, QStringLiteral("Guardar")).ok());
+    else QVERIFY(!err.isEmpty());
+    t.restart();
+    OcrEngine::recognize(guardarImage(), &err);
+    QVERIFY2(t.elapsed() < 3000, qPrintable(QString::number(t.elapsed())));   // backoff
+    qputenv("LLAMACODE_INDRA_PYTHON", QByteArray());
+#endif
 }
 
 QTEST_MAIN(OcrLocatorTests)

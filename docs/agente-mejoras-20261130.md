@@ -132,15 +132,17 @@ del modelo, no de orden de tools: el harness no los toca.
   con herramientas; posible sólo para charla sin tools enrutada por el juez.
 - **Strata / answer_room (punto 3)**: el Strata instalado (0.1.41) no tiene
   `answer_room` y respeta `reasoning_budget_tokens`. El A/B en vivo quedó bloqueado:
-  **los shards de SOL (Flash-Next IQ2_XS) y de ASTRA IQ3_S ya no están en ningún
-  disco** (carpetas vacías desde el 30/10), así que esos perfiles no arrancan.
+  **los packs de Strata de SOL (Flash-Next IQ2_XS) ya no están** (carpetas vacías desde
+  el 30/10), así que ese perfil no arranca. Corrección (30/11 noche): el GGUF
+  **IQ3_S de Flash-Next sí está completo** en `HDD extra/LlamaCode-evals/Q211-qwen38-iq3s-mtp/`
+  (2 shards, SHA-256 verificados en Q211, + drafter MTP); corre con llama.cpp en 2 GPU + RAM.
 
 ## Pendiente de decisión del usuario
 
 - **P2.1, autorización por tenant**: el orden de tools y los commit gates están; la
   regla de aislamiento vive en el prompt. Un principal autenticado propagado a MCP
   con política por recurso es diseño nuevo (host + servidores MCP), no un ajuste.
-- **SOL / ASTRA IQ3_S**: faltan los shards en disco.
+- **SOL**: faltan los packs de Strata. ASTRA IQ3_S (GGUF) sí está: Q172 encolado en llama.cpp 2 GPU.
 - **Ingi con la cuenta real**: en este Linux LlamaCode no tiene Google conectado.
 
 ## Bonsai/TERRA en LHA-1 (v2, agent-chat, 5 semillas, dentro de LlamaCode)

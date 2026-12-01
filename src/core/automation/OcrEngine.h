@@ -6,7 +6,8 @@
 #include <QList>
 #include <QString>
 
-// OCR local vía Windows.Media.Ocr (WinRT) en Windows o Tesseract en Linux.
+// OCR local vía Windows.Media.Ocr (WinRT) en Windows o Tesseract en Linux (o
+// Indra OCR, si está instalado; ver indraPythonPath()).
 //
 // En Windows no agrega dependencias: usa el motor y los idiomas del sistema. En
 // Linux Tesseract es una dependencia pequeña del sistema y también corre en CPU;
@@ -58,5 +59,22 @@ int upscaleFactor(int width, int height, int maxDim);
 // cual leía "€ ( ) mod n / 7 E 9" y perdía el 3; así lee "7 8 9 / 4 5 6 / 1 2 3 / 0".
 // *factor recibe el agrandado para devolver los rects en la escala original. Pura.
 QImage prepareForTesseract(const QImage &image, int *factor);
+
+// --- Indra OCR (Linux, opcional) -------------------------------------------
+// Si está instalado (scripts/install-indra-ocr.sh), recognize() lo usa ANTES que
+// Tesseract: medido sobre apps GTK reales ubica 47% de los controles vs 34% y
+// tarda ~40 ms vs ~200 ms por captura (docs/pruebas-ia-local.md). Corre como un
+// servidor residente (tools/ocr/indra_ocr_server.py) en un socket Unix; ante
+// cualquier falla se cae a Tesseract y no se reintenta por unos minutos.
+
+// Python del venv de Indra, o "" si no está instalado. LLAMACODE_INDRA_PYTHON
+// lo fuerza (vacío o inexistente = desactivado); si no,
+// $XDG_DATA_HOME/llamacode/indra-ocr/venv/bin/python.
+QString indraPythonPath();
+
+// Respuesta del servidor ({"ok":true,"lines":[{"text","words":[{"text","box"}]}]})
+// → líneas con rects en píxeles de la imagen (x0/y0 hacia abajo, x1/y1 hacia
+// arriba, para no achicar la caja). `ok`=false o JSON roto: {} y `error`. Pura.
+QList<OcrLine> parseIndraReply(const QByteArray &json, QString *error = nullptr);
 
 }   // namespace OcrEngine
