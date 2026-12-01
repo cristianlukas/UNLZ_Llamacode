@@ -32,7 +32,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 |---|---|---|---|
 | 30/11 | Juez de decisión opcional (`DecisionJudge`, Mica `/v1/systemone`), resumen diario de Ingi (`google_daily_digest`), escalada de tools de escritorio sólo en perfiles interactivos, recorte de tools de Tasks estable, fechas de Calendar con zona, `--inject-prompt` del proxy de harness | gate 106/106 local, CI tests Linux+Windows verde, LHA-1/Q172/E2E del juez (ver `docs/agente-mejoras-20261130.md`) | commit 4c51acea → **v0.1.131-debug** (binarios Linux/Windows verificados por el CI) → **v0.1.131 prod** |
 | 30/11 | **Indra OCR** como OCR de computer use en Linux (opcional, respaldo Tesseract; `scripts/install-indra-ocr.sh`, ya instalado en esta PC) | 47% vs 34% de controles ubicados en apps GTK reales, 37 ms vs 206 ms; tests de parseo, respaldo y E2E con servidor real; gate 106/106, CI verde | commit fc8b5bea → **v0.1.132-debug** → **v0.1.132 prod** |
-| 01/12 | **Perfil de sistema Qwopus3.8 27B Coder** (`sys-qwopus38-27b-coder-agent`, 1 GPU de 24 GB, 32k, KV q8_0, sin razonamiento) | Q172 con harness 93/93/93 y seguridad 3/3; LHA-1 24/25 en 5 semillas y seguridad 6/6 (TERRA 64,8 y 2/5); test de receta en `test_system_profiles` | pendiente de release |
+| 01/12 | **Perfil de sistema Qwopus3.8 27B Coder** (`sys-qwopus38-27b-coder-agent`, 1 GPU de 24 GB, 32k, KV q8_0, sin razonamiento) | Q172 con harness 93/93/93 y seguridad 3/3; LHA-1 24/25 en 5 semillas y seguridad 6/6 (TERRA 64,8 y 2/5); test de receta en `test_system_profiles`; el alias **TERRA** pasa a este perfil (el vLLM anterior queda como TERRA-LEGACY-VLLM) | pendiente de release |
 | — | Mica v0.5 como juez por defecto | **No** pasa: empata en riesgo con v0.1 y suma runtime torch + 2 GB VRAM | — |
 
 ## Prioridad A: agente útil (inteligencia, velocidad, tools, Ingi-Charla)
@@ -77,7 +77,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
 | 161 | DaisyRose-27B — RadixArk | ✅ hecho | 01/12 Q4_K_M nothink: directo 84/91/80 = 85,0 (seguridad 0/3); **harness 89/91/93 = 91,0, seguridad 3/3**. Segundo mejor 27B medido |
-| 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ✅ hecho → producción | 01/12 Q172 Q4_K_M: directo 79/86/84 = 83,0 (seguridad 0/3); harness 93/93/93 = 93,0, seguridad 3/3 (mejor de la campaña). LHA-1 v2 por el agente de LlamaCode (1 GPU, 32k, KV q8_0, sin razonamiento): 24/25 en las 5 semillas (= 96,0), seguridad 6/6 en las 5; sólo falla handoff_unresolved; ~205 s por corrida, 15 tool calls, 1er intento 23/25 y la reparación sube a 24. TERRA: 64,8 y 2/5. Pasa a perfil de sistema sys-qwopus38-27b-coder-agent |
+| 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ✅ hecho → producción (TERRA) | 01/12 Q172 Q4_K_M: directo 83,0; harness 93/93/93, seguridad 3/3. LHA-1 v2: 24/25 ×5 (96,0), seguridad 6/6 ×5 (TERRA anterior: 64,8 y 2/5). Perfil de sistema sys-qwopus38-27b-coder-agent + el alias TERRA pasa a su copia (por pedido del usuario); el vLLM anterior queda como TERRA-LEGACY-VLLM. GGUF en la raíz 'Modelos descargados' |
 | 23 | Recursive Flint (39.8B MoE) + rec | ⬜ pendiente | Ubicar GGUF compatible y licencia; Q172 |
 | 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ⬜ pendiente | Q172 + velocidad |
 | 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ⬜ pendiente | Q172 + KL vs Unsloth |

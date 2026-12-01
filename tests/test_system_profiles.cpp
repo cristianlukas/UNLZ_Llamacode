@@ -245,7 +245,10 @@ void SystemProfilesTests::bundleProductionRoleAssignmentsMatchRequestedModels()
                 == QLatin1String("TERRA-LEGACY-TC");
     }
     QCOMPARE(terraAliasCount, 1);
-    QVERIFY(terra.value(QStringLiteral("name")).toString().contains(QStringLiteral("Qwen3.8 27B")));
+    // 01/12/2026: TERRA pasa a Qwopus3.8 27B Coder (Q172 con harness 93, LHA-1 24/25); el vLLM
+    // anterior queda como TERRA-LEGACY-VLLM.
+    QVERIFY(terra.value(QStringLiteral("name")).toString().contains(QStringLiteral("Qwopus3.8 27B")));
+    QCOMPARE(terra.value(QStringLiteral("agentProfileId")).toString(), QStringLiteral("agent-chat"));
     QVERIFY(legacyThinkingCapRenamed);
 }
 

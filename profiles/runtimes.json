@@ -4918,5 +4918,20 @@
         "parallelSlots": 1,
         "threads": -1,
         "ubatch": 512
+    },
+    {
+        "batch": 512,
+        "cacheType": "q8_0",
+        "contBatching": true,
+        "ctx": 32768,
+        "flashAttention": true,
+        "gpuLayers": 999,
+        "id": "eb39baf2-fa77-4c95-9482-f36ae9a82f3e",
+        "mlock": false,
+        "mmap": true,
+        "name": "[agente] 24GB · Qwopus3.8 27B Coder Q4_K_M (32k ctx) · rt",
+        "parallelSlots": 1,
+        "threads": -1,
+        "ubatch": 512
     }
 ]
