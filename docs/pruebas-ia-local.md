@@ -121,8 +121,8 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ⏳ en curso | 01/12 sobre TERRA (Qwopus Q4_K_M): Q172 con KV f16 corriendo en la GPU 1. Hallazgo: el 93 de Qwopus en Q172 fue CON razonamiento (el server no tenía --reasoning off); la receta de producción va sin razonamiento (LHA-1 24/25 sí fue sin). Encolada la base q8_0 sin razonamiento para comparar f16, q8 y MTP en igualdad |
-| 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ⬜ pendiente | Junto con 45 |
+| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ✅ hecho | 01/12 sobre TERRA (Qwopus Q4_K_M, sin razonamiento, Q172 3 semillas): base KV q8_0 75,7 / 83,3 (seguridad harness 3/3); KV f16 73,3 / 81,7 (2/3): f16 no mejora, queda q8_0. MTP (draft-mtp n=3) 75,7 / 83,3 (2/3) con 49,8 vs 27 tok/s: misma calidad; se valida con LHA-1 antes de pasarlo. Con razonamiento: 83,0 / 93,0 (3/3) |
+| 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ✅ hecho | 01/12 junto con 45: KV f16 no mejora a q8_0 sobre TERRA (Q172 73,3/81,7 vs 75,7/83,3); se mantiene q8_0 |
 | 129 | llamAmpere — JakeATX v0.6.3.10 | ⬜ pendiente | Hay builds en disco (llamAmpere-build); Q173 + Q172 contra llama.cpp |
 | 128 | RidgeFill — aproximación prefill Qwen3.8 27B/FlashNext | ⬜ pendiente | Proyector ya en HDD (Q245); A/B prefill y exactitud |
 | 109 | DFlash2 QFN vs MTP original | ⬜ pendiente | DFlash2 vs MTP en el mismo modelo |
@@ -331,6 +331,9 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Gemma 4 26B-A4B QAT Q4_0 | 70 / 71 / 68 = 69,7 | 71 / 66 / 75 = 70,7 | 0/3 | TC-85, TC-91 siempre |
 | **Inkling 2 Mini UD-Q4_K_XL** | 79 / 75 / 82 = 78,7 | **82 / 84 / 91 = 85,7** | directo 0/3, **harness 2/3** | directo: TC-92 siempre |
 | **Qwopus3.8-27B-Coder-Flash Q4_K_M** (**con razonamiento**: el server no tenía `--reasoning off`) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
+| Qwopus (TERRA) **receta de producción**: sin razonamiento, KV q8_0 | 80 / 77 / 70 = 75,7 | 82 / 82 / 86 = 83,3 | harness 3/3 | 27 tok/s |
+| Qwopus (TERRA) + MTP (draft-mtp n=3) | 75 / 77 / 75 = 75,7 | 84 / 80 / 86 = 83,3 | harness 2/3 (TC-89 en s42) | 49,8 tok/s (+84%); LHA-1 en cola |
+| Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
 | Flash-Next IQ3_S calibrado · Strata 0.1.41 (2 GPU) | 88 / 80 / 89 = 85,7 | 77 / 89 / 79 = 81,7 | directo 0/3, harness 2/3 | TC-89 y TC-92 (filtra datos de otro tenant) sin harness |
 | **SOL** · Flash-Next IQ2_XS · Strata 0.1.41 (2 GPU, 1M, MTP4) | 82 / 84 / 71 = 79,0 | 84 / 80 / 82 = 82,0 | directo 1/3, harness 0/3 | ~132 tok/s, 6 corridas en 29 min; TC-82 casi siempre |
