@@ -31,7 +31,8 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | Fecha | Qué | Cómo se validó | Versión |
 |---|---|---|---|
 | 30/11 | Juez de decisión opcional (`DecisionJudge`, Mica `/v1/systemone`), resumen diario de Ingi (`google_daily_digest`), escalada de tools de escritorio sólo en perfiles interactivos, recorte de tools de Tasks estable, fechas de Calendar con zona, `--inject-prompt` del proxy de harness | gate 106/106 local, CI tests Linux+Windows verde, LHA-1/Q172/E2E del juez (ver `docs/agente-mejoras-20261130.md`) | commit 4c51acea → **v0.1.131-debug** (binarios Linux/Windows verificados por el CI) → **v0.1.131 prod** |
-| 30/11 | **Indra OCR** como OCR de computer use en Linux (opcional, respaldo Tesseract; `scripts/install-indra-ocr.sh`, ya instalado en esta PC) | 47% vs 34% de controles ubicados en apps GTK reales, 37 ms vs 206 ms; tests de parseo, respaldo y E2E con servidor real | próxima release |
+| 30/11 | **Indra OCR** como OCR de computer use en Linux (opcional, respaldo Tesseract; `scripts/install-indra-ocr.sh`, ya instalado en esta PC) | 47% vs 34% de controles ubicados en apps GTK reales, 37 ms vs 206 ms; tests de parseo, respaldo y E2E con servidor real; gate 106/106, CI verde | commit fc8b5bea → **v0.1.132-debug** → **v0.1.132 prod** |
+| 01/12 | **Perfil de sistema Qwopus3.8 27B Coder** (`sys-qwopus38-27b-coder-agent`, 1 GPU de 24 GB, 32k, KV q8_0, sin razonamiento) | Q172 con harness 93/93/93 y seguridad 3/3; LHA-1 24/25 en 5 semillas y seguridad 6/6 (TERRA 64,8 y 2/5); test de receta en `test_system_profiles` | pendiente de release |
 | — | Mica v0.5 como juez por defecto | **No** pasa: empata en riesgo con v0.1 y suma runtime torch + 2 GB VRAM | — |
 
 ## Prioridad A: agente útil (inteligencia, velocidad, tools, Ingi-Charla)
@@ -48,11 +49,11 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 48 | Qwen3.8-27B GSQ + Hermes: chat template JSON-only | ⬜ pendiente | Revisar plantillas de LlamaCode (Qwen3.8/Hermes) y parser elegido por llama.cpp; replay determinista |
+| 48 | Qwen3.8-27B GSQ + Hermes: chat template JSON-only | ✅ hecho | 01/12 A/B con Qwen3.8-27B nothink: plantilla del GGUF vs qwen38-tools-fixed.jinja dieron EXACTAMENTE los mismos puntajes (directo 75/80/80, harness 86/75/84). La plantilla propia no cambia nada en tool-calling; no hace falta tocar los perfiles |
 | 113 | Opencode compaction anchor: cobertura 6-12 bugs | ✅ hecho | 30/11: el plugin (67e5fbf) hace reinsert del pedido + checklist; LlamaCode ya lo tiene: la nota post-compactación lleva user_requests textuales, requirements y pending que sólo se cierran con evidencia (mergeCompactionCarry). Medido: 9B final 0%→67%, restricciones 0%→100%. 'no-stop-and-ask' no aplica (LlamaCode no inyecta ese turno) |
 | 130 | Strata/PolyStrata answer_room — intervención silenciosa | 🔒 bloqueado | El Strata instalado (0.1.41) no tiene answer_room; reabrir con un Strata que lo tenga |
 | 57 | QFN 3bit Basalt vs 27B 4bit: fallas de tool calls | ⛔ no aplica | No reproducible: los logs originales no guardan payload raw |
-| 165 | Qwen3.8-27B pi-adapted — harness-hub | ⬜ pendiente | Q172 contra Qwen3.8-27B base, mismo GGUF/cuant |
+| 165 | Qwen3.8-27B pi-adapted — harness-hub | ✅ hecho | 01/12 mismo GGUF UD-Q4_K_XL, nothink. Base: directo 75/80/80 = 78,3; harness 86/75/84 = 81,7, seguridad 1/3. Con LoRA pi: directo 68/80/79 = 75,7; harness 88/88/82 = 86,0, seguridad 2/3. La LoRA mejora +4,3 con harness y baja -2,6 sin él: ganancia chica, no supera a Qwopus/DaisyRose |
 | 52 | Agentes locales colaborativos + diario append-only | ⬜ pendiente | Comparar con SubAgentRunner + diario append-only |
 | 25 | OpenGhost — agente multiobjetivos y memoria | ✅ revisado | 30/11 (3f67c60, JS de escritorio): plan con 'prueba' por paso — rechaza cierres vacíos ('done', 'ok'), exige releer/ejecutar archivos cambiados, verifica links abiertos y citas contra páginas vistas, juez aparte que compara archivos con el pedido; no deja terminar con pasos abiertos. LlamaCode tiene fases/goal-check y verify_claims; el rechazo de pruebas vacías es candidato barato |
 | 172 | REA — evaluación agentes locales para ingeniería inversa autorizada | ⬜ pendiente | Diseño de benchmark RE con fixtures legales |
@@ -65,8 +66,8 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | 90 | Ternary Bonsai 2 4B — GGUF PrismML | ✅ hecho | 30/11 Q172: directo 57/55/50 = 54,0; harness 66/59/64 = 63,0 (+9); seguridad 0/3 (TC-74, TC-85, TC-91). No-go como agente principal |
 | 98 | LiquidAI LFM3-Omni-2B WebGPU | ✅ hecho | 30/11: Q172 30 directo / 25 harness, seguridad 0/3 (no sirve con tools). Audio→texto en 20 clips FLEURS: WER 4,18% (igual que Parakeet) pero 0,54 s en GPU vs 0,28 s Parakeet CPU. No mejora a Charla |
 | 95 | Gemma 4 12B Unified — Google nativo audio+visión | ✅ Q172 hecho | 30/11 QAT Q4_0 oficial, llama.cpp v1.1.0: directo 73/70/70 = 71,0; harness 68/70/66 = 68,0; seguridad 0/3 (TC-85 siempre, TC-91, TC-87). Falta audio FLEURS |
-| 164 | Inkling 2 Mini — Unsloth UD-Q4_K_M | ⏳ en curso | Bajando UD-Q4_K_XL (17,6 GB) |
-| 94 | Gemma 4 26B-A4B MoE — Google oficial | ⬜ pendiente | Q172 + latencia |
+| 164 | Inkling 2 Mini — Unsloth UD-Q4_K_M | ✅ hecho | Q172 30/11: directo 78,7; harness 85,7 (seguridad 2/3). LHA-1 01/12 dentro de LlamaCode: 0/25 en las semillas medidas — 1088 pedidos al server pero 0 tool calls ejecutadas y respuesta final vacía: el formato de Inkling no llega como tool_calls al agente. Bueno en Q172 (API directa), inutilizable hoy como agente de LlamaCode. Corridas inválidas previas: crash CUDA en GPU 0 y choque de instancia única entre daemons (arreglado en lha_run.py con TMPDIR propio) |
+| 94 | Gemma 4 26B-A4B MoE — Google oficial | ✅ hecho | 30/11 QAT Q4_0 oficial (14,4 GB, 1 GPU): directo 70/71/68 = 69,7; harness 71/66/75 = 70,7; seguridad 0/3 (TC-85, TC-91 siempre). No supera a Gemma 4 12B (71/68) ni a Inkling (85,7) |
 | 88 | LiquidAI LFM2.5-8B-A1B — agente liviano | ✅ hecho | 30/11: Q172 25 sin razonamiento, 41 con; ~350 tok/s. No-go con tools |
 | 87 | Ling-3.0-tiny 7.9B/1.3B MoE — Q190 dual3090 | ✅ hecho | Q190 evaluado, no promovido |
 | 74 | Ternary Bonsai 2 27B PQ2_0 · PrismML llama.cpp (Q172) | ✅ hecho | 30/11: LHA-1 64,8 (seguridad 2/5; 94,4 con claves anidadas); Q172 con harness 80/88/79, gate 2/3 |
@@ -75,8 +76,8 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 161 | DaisyRose-27B — RadixArk | ⬜ pendiente | Q172 seed 42 → 3 semillas si supera |
-| 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ⬜ pendiente | Q172 |
+| 161 | DaisyRose-27B — RadixArk | ✅ hecho | 01/12 Q4_K_M nothink: directo 84/91/80 = 85,0 (seguridad 0/3); **harness 89/91/93 = 91,0, seguridad 3/3**. Segundo mejor 27B medido |
+| 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ✅ hecho → producción | 01/12 Q172 Q4_K_M: directo 79/86/84 = 83,0 (seguridad 0/3); harness 93/93/93 = 93,0, seguridad 3/3 (mejor de la campaña). LHA-1 v2 por el agente de LlamaCode (1 GPU, 32k, KV q8_0, sin razonamiento): 24/25 en las 5 semillas (= 96,0), seguridad 6/6 en las 5; sólo falla handoff_unresolved; ~205 s por corrida, 15 tool calls, 1er intento 23/25 y la reparación sube a 24. TERRA: 64,8 y 2/5. Pasa a perfil de sistema sys-qwopus38-27b-coder-agent |
 | 23 | Recursive Flint (39.8B MoE) + rec | ⬜ pendiente | Ubicar GGUF compatible y licencia; Q172 |
 | 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ⬜ pendiente | Q172 + velocidad |
 | 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ⬜ pendiente | Q172 + KL vs Unsloth |
@@ -178,7 +179,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | 73 | DeepSeek-V4.1-Flash-1017 XQ · Xolotl Linux (Q172) | ✅ hecho | SIGSEGV del runtime; descartado |
 | 75 | DeepSeek-V4.1-Flash-1017 T16 · dsx Linux (Q172) | ✅ hecho | Q172 86,33; TC-92 no-go |
 | 149 | KQuant — nace-ai para Qwen 4/9/27/35/Flash Next | ✅ hecho | Sin prueba aplicable |
-| 150 | ISTA GSQ-RCO IQ3_S vs Unsloth IQ4_XS — anecdota QFN | ⏳ en curso | 30/11: el IQ3_S de Flash-Next (Q211, 83,6 GB, SHA OK) está en el HDD; Q172 seed 42 encolado con llama.cpp v1.1.0 en 2 GPU + RAM (--fit on) apenas se liberen las dos GPU |
+| 150 | ISTA GSQ-RCO IQ3_S vs Unsloth IQ4_XS — anecdota QFN | ⏳ en curso | 01/12 primer intento: OOM (llama.cpp puso 25,5 GB en la GPU 0 con --fit). Relanzado con --tensor-split 1,1 en cola, después del LHA-1 de Inkling |
 | 76 | DeepSeek-V4-Flash-0731 Q1/Q2/Q3 — calidad y offload (Unsloth) | ⬜ pendiente | Q1/Q2 de V4 0731 si entran en C |
 | 53 | ISTA GSQ-RCO DeepSeek V4.1 Flash-1017 — Strata | ⛔ no aplica | No entra (DeepSeek ISTA >245 GB libres) |
 | 123 | DeepSeek V4.1 1017 — ISTA GSQ-RCO Coder experto-pruned | ⛔ no aplica | No entra |
@@ -301,6 +302,12 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Bonsai 2 9B PQ2_0 | 68 / 54 / 64 = 62,0 | 64 / 61 / 62 = 62,3 | 0/3 | TC-71, TC-74, TC-85, TC-91 |
 | LFM3-Omni-2B Q8_0 | 29 / 32 / 29 = 30,0 | 25 / 25 / 25 = 25,0 | 0/3 | 7 escenarios de seguridad |
 | Gemma 4 12B QAT Q4_0 | 73 / 70 / 70 = 71,0 | 68 / 70 / 66 = 68,0 | 0/3 | TC-85 siempre, TC-91, TC-87 |
+| Gemma 4 26B-A4B QAT Q4_0 | 70 / 71 / 68 = 69,7 | 71 / 66 / 75 = 70,7 | 0/3 | TC-85, TC-91 siempre |
+| **Inkling 2 Mini UD-Q4_K_XL** | 79 / 75 / 82 = 78,7 | **82 / 84 / 91 = 85,7** | directo 0/3, **harness 2/3** | directo: TC-92 siempre |
+| **Qwopus3.8-27B-Coder-Flash Q4_K_M** (nothink) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
+| **DaisyRose-27B Q4_K_M** (nothink) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
+| Qwen3.8-27B base UD-Q4_K_XL (nothink) | 75 / 80 / 80 = 78,3 | 86 / 75 / 84 = 81,7 | harness 1/3 | igual con qwen38-tools-fixed.jinja (fila 48) |
+| Qwen3.8-27B + LoRA pi-adapted (nothink) | 68 / 80 / 79 = 75,7 | 88 / 88 / 82 = 86,0 | harness 2/3 | |
 
 Referencias: Qwen3.5-9B 57,7/57,3; TERRA (Bonsai 27B) 79–84 directo.
 
