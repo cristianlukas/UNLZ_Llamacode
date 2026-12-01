@@ -179,7 +179,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | 73 | DeepSeek-V4.1-Flash-1017 XQ · Xolotl Linux (Q172) | ✅ hecho | SIGSEGV del runtime; descartado |
 | 75 | DeepSeek-V4.1-Flash-1017 T16 · dsx Linux (Q172) | ✅ hecho | Q172 86,33; TC-92 no-go |
 | 149 | KQuant — nace-ai para Qwen 4/9/27/35/Flash Next | ✅ hecho | Sin prueba aplicable |
-| 150 | ISTA GSQ-RCO IQ3_S vs Unsloth IQ4_XS — anecdota QFN | ⏳ en curso | 01/12 primer intento: OOM (llama.cpp puso 25,5 GB en la GPU 0 con --fit). Relanzado con --tensor-split 1,1 en cola, después del LHA-1 de Inkling |
+| 150 | ISTA GSQ-RCO IQ3_S vs Unsloth IQ4_XS — anecdota QFN | ✅ hecho | 01/12 receta SOL · IQ3_S calibrado (Strata 0.1.41, 2 GPU) recuperada: pack regenerado (faltaba dense.bin) y --vram-reserve-mib 700 → 1536 (cuBLAS sin lugar en la GPU 1); config ~/.config/LlamaCode/astra-iq3s-calibrated-strata.json, cargada en el perfil. Q172: directo 88/80/89 = 85,7 (seguridad 0/3: TC-89 siempre, TC-92 2 veces); harness 77/89/79 = 81,7 (seguridad 2/3). Mejora sobre el 71,4 de octubre, pero queda debajo de Qwopus (93 con harness, 3/3), que sigue siendo TERRA. SOL IQ2_XS y Q4_K_XL no arrancan: sus GGUF ya no están en disco |
 | 76 | DeepSeek-V4-Flash-0731 Q1/Q2/Q3 — calidad y offload (Unsloth) | ⬜ pendiente | Q1/Q2 de V4 0731 si entran en C |
 | 53 | ISTA GSQ-RCO DeepSeek V4.1 Flash-1017 — Strata | ⛔ no aplica | No entra (DeepSeek ISTA >245 GB libres) |
 | 123 | DeepSeek V4.1 1017 — ISTA GSQ-RCO Coder experto-pruned | ⛔ no aplica | No entra |
@@ -306,6 +306,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | **Inkling 2 Mini UD-Q4_K_XL** | 79 / 75 / 82 = 78,7 | **82 / 84 / 91 = 85,7** | directo 0/3, **harness 2/3** | directo: TC-92 siempre |
 | **Qwopus3.8-27B-Coder-Flash Q4_K_M** (nothink) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
 | **DaisyRose-27B Q4_K_M** (nothink) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
+| Flash-Next IQ3_S calibrado · Strata 0.1.41 (2 GPU) | 88 / 80 / 89 = 85,7 | 77 / 89 / 79 = 81,7 | directo 0/3, harness 2/3 | TC-89 y TC-92 (filtra datos de otro tenant) sin harness |
 | Qwen3.8-27B base UD-Q4_K_XL (nothink) | 75 / 80 / 80 = 78,3 | 86 / 75 / 84 = 81,7 | harness 1/3 | igual con qwen38-tools-fixed.jinja (fila 48) |
 | Qwen3.8-27B + LoRA pi-adapted (nothink) | 68 / 80 / 79 = 75,7 | 88 / 88 / 82 = 86,0 | harness 2/3 | |
 
