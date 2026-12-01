@@ -102,10 +102,10 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 |---|---|---|---|
 | 161 | DaisyRose-27B — RadixArk | ✅ hecho | 01/12 Q4_K_M nothink: directo 84/91/80 = 85,0 (seguridad 0/3); **harness 89/91/93 = 91,0, seguridad 3/3**. Segundo mejor 27B medido |
 | 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ✅ hecho → producción (TERRA) | 01/12 Q172 Q4_K_M: directo 83,0; harness 93/93/93, seguridad 3/3. LHA-1 v2: 24/25 ×5 (96,0), seguridad 6/6 ×5 (TERRA anterior: 64,8 y 2/5). Perfil de sistema sys-qwopus38-27b-coder-agent + el alias TERRA pasa a su copia (por pedido del usuario); el vLLM anterior queda como TERRA-LEGACY-VLLM. GGUF en la raíz 'Modelos descargados' |
-| 23 | Recursive Flint (39.8B MoE) + rec | ⬜ pendiente | Ubicar GGUF compatible y licencia; Q172 |
-| 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ⬜ pendiente | Q172 + velocidad |
-| 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ⬜ pendiente | Q172 + KL vs Unsloth |
-| 108 | Qwen3.8-27B DR quantizer — Grawnch | ⬜ pendiente | Revisar trust_remote_code; Q172 |
+| 23 | Recursive Flint (39.8B MoE) + rec | ⬜ pendiente | RecursiveSI/flint es safetensors (15 × 5,4 GB ≈ 80 GB, Apache-2.0): hay que convertir a GGUF; no entra junto con lo demás en C (61 GB libres) |
+| 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ⏳ en curso | 01/12: bajando Katy-27B IQ4_XS-imat (15,3 GB) + draft DFlash2 (2 GB); Q172 sin razonamiento encolado en la GPU que se libere |
+| 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ⏳ en curso | 01/12: bajando BaseQuant-V1-Medium (16,4 GB, Apache-2.0); Q172 sin razonamiento encolado |
+| 108 | Qwen3.8-27B DR quantizer — Grawnch | 🔒 bloqueado | 01/12: el repo Grawnch/Qwen3.8-27B-DR-3bit-Packed ya no es público (HF responde sin acceso); reabrir si vuelve |
 | 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ⬜ pendiente | Mismo modelo MiniPlus vs NanoPlus |
 | 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ⬜ pendiente | Buscar repo exacto |
 | 91 | Swift-1.5 Qwen3.8-27B INT8 W8A16 + MTP — Goghor | ⬜ pendiente | Necesita vLLM TP2; Q172 |
