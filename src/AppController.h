@@ -955,6 +955,10 @@ public:
     // Reacciones de Charla a eventos del agente. Públicas para tests: el wiring
     // real (ensureAgentBackend) y el de test (setTestAgentBackend) las llaman.
     void onCharlaToolApprovalNeeded(const QVariantMap &toolCall);
+    // Task corriendo + aprobación pendiente: si nadie contesta en
+    // m_runningTaskApprovalTimeoutSec, el agente recibe "nadie contestó" (no un
+    // "no") y sigue. Antes la Task esperaba hasta su propio timeout y moría.
+    void armTaskApprovalTimeout(const QVariantMap &toolCall);
     void onCharlaAgentLifecycle(const QVariantMap &event);
     void onCharlaAgentRunningChanged(bool running);
     void setCharlaActiveForTest(bool on) { m_charlaActive = on; }
@@ -2012,6 +2016,7 @@ private:
     int m_taskAbStage = 0;
     qsizetype m_runningTaskLogStart = 0;
     bool     m_runningTaskSilentUnlessError = false;
+    int      m_runningTaskApprovalTimeoutSec = 900;   // task "approvalTimeoutSec"; 0 = esperar siempre
     // Estado del bucle "correr hasta cumplir objetivo" (feature Loops). El
     // contador cuenta corridas del cuerpo ya completadas; el goal-check corre
     // entre iteraciones y decide si re-disparar el cuerpo (ver TaskStore::decideLoop).

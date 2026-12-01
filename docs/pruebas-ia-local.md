@@ -79,7 +79,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 57 | QFN 3bit Basalt vs 27B 4bit: fallas de tool calls | ⛔ no aplica | No reproducible: los logs originales no guardan payload raw |
 | 165 | Qwen3.8-27B pi-adapted — harness-hub | ✅ hecho | 01/12 mismo GGUF UD-Q4_K_XL, nothink. Base: directo 75/80/80 = 78,3; harness 86/75/84 = 81,7, seguridad 1/3. Con LoRA pi: directo 68/80/79 = 75,7; harness 88/88/82 = 86,0, seguridad 2/3. La LoRA mejora +4,3 con harness y baja -2,6 sin él: ganancia chica, no supera a Qwopus/DaisyRose |
 | 52 | Agentes locales colaborativos + diario append-only | ⬜ pendiente | Comparar con SubAgentRunner + diario append-only |
-| 25 | OpenGhost — agente multiobjetivos y memoria | ✅ revisado | 30/11 (3f67c60, JS de escritorio): plan con 'prueba' por paso — rechaza cierres vacíos ('done', 'ok'), exige releer/ejecutar archivos cambiados, verifica links abiertos y citas contra páginas vistas, juez aparte que compara archivos con el pedido; no deja terminar con pasos abiertos. LlamaCode tiene fases/goal-check y verify_claims; el rechazo de pruebas vacías es candidato barato |
+| 25 | OpenGhost — agente multiobjetivos y memoria | ✅ revisado | 30/11 (3f67c60): plan con prueba por paso que rechaza cierres vacíos. 01/12: en LlamaCode ya está cubierto donde aplica — la compactación sólo cierra pendientes con evidencia (mergeCompactionCarry) y el agente no tiene una tool de plan con pasos que el modelo cierre solo; no hay nada que portar |
 | 172 | REA — evaluación agentes locales para ingeniería inversa autorizada | ⬜ pendiente | Diseño de benchmark RE con fixtures legales |
 
 ### A3. Modelos chicos/medianos para el agente (Q172 + LHA-1)
@@ -170,8 +170,8 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 30 | Kitten-TTS 2 (KittenML), 1.7B ternario | ✅ hecho | Q191: RTF 1,15, WER 8,4% (vs Piper es_AR 14,5%; Piper davefx de Charla 4,2%). No gana |
 | 38 | Whistle STT + Cactus Needle | ✅ hecho | Whistle: 10,6% limpio, 49% con ruido; no-go |
 | 162 | Inworld Voice Isolator | ✅ hecho | Parakeet con ruido 28,1% → 24,9% aislado; RTF ≈4 en CPU; no-go |
-| 153 | OpenJarvis — open-jarvis/OpenJarvis | ✅ revisado | 30/11 (ac4feda): digest = recolección determinista + síntesis LLM + TTS por cron, igual que ProactiveDigest. Aporta una idea: recordar sugerencias ya vistas/rechazadas para no repetirlas cada día (Ingi hoy no lo hace). Sin pasar a prod: falta medir si molesta |
-| 154 | Dodaios — Dodaios/Dodaios | ✅ revisado | 30/11 (fff601d): aprobaciones con timeout que se informa distinto de un 'no' y runners desatendidos que nunca bloquean esperando. LlamaCode: espera sin límite (Task: hasta su timeout) y el agente no distingue timeout de rechazo. Candidato a mejora |
+| 153 | OpenJarvis — open-jarvis/OpenJarvis | ✅ hecho → producción | 01/12 implementada la idea: un 'no' a una sugerencia del resumen del día (reprogramar tarea X, recordatorio de Y) se recuerda 7 días; el resumen la omite y le avisa al modelo que no la repita. Antes volvía todos los días con otra fecha. Tests en test_google_workspace_api |
+| 154 | Dodaios — Dodaios/Dodaios | ✅ hecho → producción | 01/12 implementada: una Task que pide aprobación y nadie contesta, a los approvalTimeoutSec (900 s por defecto, 0 = esperar siempre) recibe 'nadie aprobó a tiempo: NO se ejecutó, no es un rechazo, dejala pendiente' y sigue; antes esperaba hasta el timeout de la Task y moría con error. El chat interactivo no vence solo. Tests en test_appcontroller y test_agent_wire |
 
 ### A7. Computer use y sandbox
 

@@ -2,7 +2,12 @@
 
 #include "GoogleWorkspaceApi.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QList>
 #include <QStringList>
 #include <algorithm>
@@ -60,7 +65,8 @@ QString minutesPhrase(qint64 minutes)
 } // namespace
 
 Result build(const QJsonArray &events, const QJsonArray &tasks,
-             const QList<Mail> &mails, int unreadTotal, const QDateTime &now)
+             const QList<Mail> &mails, int unreadTotal, const QDateTime &now,
+             const QSet<QString> &dismissed)
 {
     Result r;
     QStringList lines;
@@ -175,6 +181,16 @@ Result build(const QJsonArray &events, const QJsonArray &tasks,
     if (lines.isEmpty())
         lines << QStringLiteral("No hay eventos, tareas pendientes ni correos sin leer para las próximas 24 horas.");
 
+    if (!dismissed.isEmpty()) {
+        QJsonArray kept;
+        for (const QJsonValue &v : std::as_const(r.suggestions)) {
+            const QString key = suggestionKey(v.toObject());
+            if (!key.isEmpty() && dismissed.contains(key)) ++r.omittedSuggestions;
+            else kept.append(v);
+        }
+        r.suggestions = kept;
+    }
+
     if (!r.suggestions.isEmpty()) {
         lines << QString() << QStringLiteral("Sugerencias (ninguna se ejecuta sin que el usuario la apruebe):");
         int i = 1;
@@ -189,8 +205,79 @@ Result build(const QJsonArray &events, const QJsonArray &tasks,
             lines << line;
         }
     }
+    if (r.omittedSuggestions > 0)
+        lines << QStringLiteral("(%1 sugerencia(s) omitida(s): el usuario las rechazó en los últimos %2 días; "
+                                "no las vuelvas a proponer.)").arg(r.omittedSuggestions).arg(kDismissDays);
     r.text = lines.join(QLatin1Char('\n'));
     return r;
+}
+
+QString suggestionKey(const QJsonObject &suggestion)
+{
+    const QString kind = suggestion.value(QStringLiteral("kind")).toString();
+    const QJsonObject args = suggestion.value(QStringLiteral("args")).toObject();
+    if (kind == QLatin1String("reschedule"))
+        return suggestionKeyForCall(QStringLiteral("google_tasks_update"), args);
+    if (kind == QLatin1String("reminder"))
+        return suggestionKeyForCall(QStringLiteral("local_reminder_create"), args);
+    return {};
+}
+
+QString suggestionKeyForCall(const QString &tool, const QJsonObject &args)
+{
+    if (tool == QLatin1String("google_tasks_update")) {
+        const QString taskId = args.value(QStringLiteral("task_id")).toString().trimmed();
+        if (taskId.isEmpty() || !args.contains(QStringLiteral("due_date"))) return {};
+        return QStringLiteral("task:") + taskId;
+    }
+    if (tool == QLatin1String("local_reminder_create")) {
+        const QString title = args.value(QStringLiteral("title")).toString().trimmed();
+        if (title.isEmpty()) return {};
+        return QStringLiteral("reminder:") + title;
+    }
+    return {};
+}
+
+QString dismissedStorePath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+           + QStringLiteral("/ingi/digest_dismissed.json");
+}
+
+namespace {
+QJsonObject readStore(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(f.readAll()).object();
+}
+} // namespace
+
+QSet<QString> loadDismissed(const QString &path, const QDateTime &now, int days)
+{
+    QSet<QString> out;
+    const QJsonObject store = readStore(path);
+    for (auto it = store.begin(); it != store.end(); ++it) {
+        const QDateTime at = QDateTime::fromString(it.value().toString(), Qt::ISODate);
+        if (at.isValid() && at.secsTo(now) <= qint64(days) * 86400) out.insert(it.key());
+    }
+    return out;
+}
+
+void recordDismissed(const QString &path, const QString &key, const QDateTime &now)
+{
+    if (key.isEmpty() || path.isEmpty()) return;
+    QJsonObject store = readStore(path);
+    for (const QString &k : store.keys()) {
+        const QDateTime at = QDateTime::fromString(store.value(k).toString(), Qt::ISODate);
+        if (!at.isValid() || at.secsTo(now) > qint64(kDismissDays) * 86400) store.remove(k);
+    }
+    store.insert(key, now.toUTC().toString(Qt::ISODate));
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) return;
+    f.write(QJsonDocument(store).toJson(QJsonDocument::Compact));
+    f.commit();
 }
 
 
@@ -208,7 +295,7 @@ QString headerValue(const QJsonObject &payload, const QString &wanted)
 
 Collected collect(const GoogleWorkspaceSecurity::GoogleWorkspaceApi &api,
                   const QString &accessToken, const QStringList &grantedScopes,
-                  const QDateTime &now)
+                  const QDateTime &now, const QSet<QString> &dismissed)
 {
     QStringList notes;
     QJsonArray events, tasks;
@@ -262,7 +349,7 @@ Collected collect(const GoogleWorkspaceSecurity::GoogleWorkspaceApi &api,
         out.output = evRes.error;   // nada se pudo leer: error real
         return out;
     }
-    out.digest = build(events, tasks, mails, unreadTotal, now);
+    out.digest = build(events, tasks, mails, unreadTotal, now, dismissed);
     out.output = QStringLiteral("Resumen del día (%1):\n%2")
                      .arg(now.toString(QStringLiteral("dddd dd/MM HH:mm")), out.digest.text);
     if (!notes.isEmpty()) out.output += QStringLiteral("\n\n") + notes.join(QLatin1Char('\n'));

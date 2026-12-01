@@ -1,3 +1,6 @@
+#include <QSet>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include "core/google/GoogleWorkspaceApi.h"
@@ -121,6 +124,8 @@ private slots:
     void mapsAuthorizationErrorsWithoutReturningBody();
     void proactiveDigestBuildsAgendaTasksMailAndSuggestions();
     void proactiveDigestEmptyDayAndNoSuggestionsWithoutIds();
+    void proactiveDigestSkipsRecentlyRejectedSuggestions();
+    void proactiveDigestDismissedStoreExpires();
     void proactiveDigestCollectsThroughApi();
     void rfc3339AlwaysCarriesAZone();
     void proactiveDigestCollectSurvivesPartialFailures();
@@ -850,6 +855,75 @@ void GoogleWorkspaceApiTests::proactiveDigestBuildsAgendaTasksMailAndSuggestions
     QCOMPARE(resched.value("task_list_id").toString(), QStringLiteral("L1"));
     QCOMPARE(resched.value("task_id").toString(), QStringLiteral("t1"));
     QCOMPARE(resched.value("due_date").toString(), QStringLiteral("2026-12-01"));
+}
+
+// Idea de OpenJarvis (fila 153): un "no" a una sugerencia del resumen no se
+// vuelve a proponer al día siguiente (antes volvía todos los días con otra fecha).
+void GoogleWorkspaceApiTests::proactiveDigestSkipsRecentlyRejectedSuggestions()
+{
+    const QTimeZone tz(QByteArrayLiteral("America/Argentina/Buenos_Aires"));
+    const QDateTime now(QDate(2026, 11, 30), QTime(9, 0), tz);
+    const QJsonArray events{QJsonObject{{"summary", "Dentista"},
+        {"start", QJsonObject{{"dateTime", "2026-11-30T11:00:00-03:00"}}},
+        {"end", QJsonObject{{"dateTime", "2026-11-30T12:00:00-03:00"}}}}};
+    const QJsonArray tasks{QJsonObject{{"id", "t1"}, {"_list_id", "L1"}, {"title", "Pagar luz"},
+        {"status", "needsAction"}, {"due", "2026-11-28T00:00:00.000Z"}}};
+
+    const ProactiveDigest::Result all = ProactiveDigest::build(events, tasks, {}, 0, now);
+    QCOMPARE(all.suggestions.size(), 2);
+    QCOMPARE(all.omittedSuggestions, 0);
+
+    // La clave de la tool call que el usuario rechazó coincide con la de la
+    // sugerencia aunque al día siguiente cambie la fecha propuesta.
+    const QJsonObject resched = all.suggestions.at(1).toObject();
+    QCOMPARE(resched.value("kind").toString(), QStringLiteral("reschedule"));
+    QJsonObject nextDayArgs = resched.value("args").toObject();
+    nextDayArgs.insert("due_date", "2026-12-02");
+    const QString key = ProactiveDigest::suggestionKeyForCall(resched.value("tool").toString(), nextDayArgs);
+    QCOMPARE(key, QStringLiteral("task:t1"));
+    QCOMPARE(ProactiveDigest::suggestionKey(resched), key);
+    // Editar otra cosa de la tarea (sin due_date) no es rechazar la sugerencia.
+    QVERIFY(ProactiveDigest::suggestionKeyForCall("google_tasks_update",
+        QJsonObject{{"task_id", "t1"}, {"title", "otro"}}).isEmpty());
+    QVERIFY(ProactiveDigest::suggestionKeyForCall("run_shell", QJsonObject{{"command", "ls"}}).isEmpty());
+    // Los avisos de superposición no llevan clave: no se recuerdan.
+    QVERIFY(ProactiveDigest::suggestionKey(QJsonObject{{"kind", "conflict"}, {"text", "x"}}).isEmpty());
+
+    const ProactiveDigest::Result filtered =
+        ProactiveDigest::build(events, tasks, {}, 0, now, QSet<QString>{key});
+    QCOMPARE(filtered.suggestions.size(), 1);
+    QCOMPARE(filtered.suggestions.at(0).toObject().value("kind").toString(), QStringLiteral("reminder"));
+    QCOMPARE(filtered.omittedSuggestions, 1);
+    QCOMPARE(filtered.overdueTasks, 1);                       // la tarea se sigue informando
+    QVERIFY(filtered.text.contains(QStringLiteral("Pagar luz (vencía el 28/11)")));
+    QVERIFY(!filtered.text.contains(QStringLiteral("Pasar \"Pagar luz\" a mañana")));
+    QVERIFY(filtered.text.contains(QStringLiteral("no las vuelvas a proponer")));
+}
+
+void GoogleWorkspaceApiTests::proactiveDigestDismissedStoreExpires()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("ingi/digest_dismissed.json"));
+    const QDateTime t0(QDate(2026, 11, 30), QTime(9, 0), QTimeZone::utc());
+
+    QVERIFY(ProactiveDigest::loadDismissed(path, t0).isEmpty());   // sin archivo
+    ProactiveDigest::recordDismissed(path, QString(), t0);         // clave vacía: nada
+    QVERIFY(!QFile::exists(path));
+
+    ProactiveDigest::recordDismissed(path, QStringLiteral("task:t1"), t0);
+    QVERIFY(QFile::exists(path));
+    QVERIFY(ProactiveDigest::loadDismissed(path, t0.addDays(6)).contains(QStringLiteral("task:t1")));
+    QVERIFY(!ProactiveDigest::loadDismissed(path, t0.addDays(8)).contains(QStringLiteral("task:t1")));
+
+    // Un rechazo nuevo poda los vencidos y conserva los vigentes.
+    ProactiveDigest::recordDismissed(path, QStringLiteral("reminder:En 10 min: Dentista"), t0.addDays(5));
+    ProactiveDigest::recordDismissed(path, QStringLiteral("task:t9"), t0.addDays(9));
+    const QSet<QString> now = ProactiveDigest::loadDismissed(path, t0.addDays(9));
+    QCOMPARE(now, (QSet<QString>{QStringLiteral("reminder:En 10 min: Dentista"), QStringLiteral("task:t9")}));
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QVERIFY(!f.readAll().contains("task:t1"));
 }
 
 void GoogleWorkspaceApiTests::proactiveDigestEmptyDayAndNoSuggestionsWithoutIds()

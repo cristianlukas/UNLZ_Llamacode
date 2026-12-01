@@ -6455,6 +6455,7 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
         m_agentPendingTool = toolCall;
         emit agentPendingToolChanged();
         onCharlaToolApprovalNeeded(toolCall);
+        armTaskApprovalTimeout(toolCall);
     });
     wireComputerUseChoice(b);
     connect(b, &IAgentBackend::desktopActivityChanged, this,
@@ -7782,6 +7783,32 @@ void AppController::approveAgentTool(const QString &id, bool always)
         m_agentPendingTool.clear();
         emit agentPendingToolChanged();
     }
+}
+
+void AppController::armTaskApprovalTimeout(const QVariantMap &toolCall)
+{
+    const QString id = toolCall.value(QStringLiteral("id")).toString();
+    if (id.isEmpty() || m_runningTaskId.isEmpty() || m_runningTaskApprovalTimeoutSec <= 0) return;
+    const QString taskId = m_runningTaskId;
+    const QString runStartedAt = m_runningTaskStartedAt;
+    const int secs = m_runningTaskApprovalTimeoutSec;
+    const QString tool = toolCall.value(QStringLiteral("tool")).toString();
+    QTimer::singleShot(secs * 1000, this, [this, id, tool, taskId, runStartedAt, secs]() {
+        // Misma corrida de la misma Task; si ya se aprobó/rechazó, el backend
+        // ignora el id (ya no está esperando).
+        if (m_runningTaskId != taskId || m_runningTaskStartedAt != runStartedAt || !m_agentBackend)
+            return;
+        appendAgentEvent(QStringLiteral("task"),
+                         QStringLiteral("aprobación de %1 sin respuesta en %2 s: el agente sigue sin ejecutarla")
+                             .arg(tool, QString::number(secs)));
+        m_agentBackend->expireApproval(id, secs);
+        if (m_charlaPendingApproval.value(QStringLiteral("id")).toString() == id)
+            m_charlaPendingApproval.clear();
+        if (m_agentPendingTool.value(QStringLiteral("id")).toString() == id) {
+            m_agentPendingTool.clear();
+            emit agentPendingToolChanged();
+        }
+    });
 }
 
 void AppController::rejectAgentTool(const QString &id)
@@ -9623,6 +9650,8 @@ void AppController::launchTaskBody(const QString &id, const QVariantMap &task)
     m_runningTaskLogStart = m_agentLog.size();
     m_runningTaskMetricsBaseline = currentAgentEfficiency();
     m_runningTaskSilentUnlessError = task.value(QStringLiteral("silentUnlessError"), false).toBool();
+    m_runningTaskApprovalTimeoutSec =
+        qBound(0, task.value(QStringLiteral("approvalTimeoutSec"), 900).toInt(), 86400);
     m_runningTaskLoopEnabled = task.value(QStringLiteral("loopEnabled"), false).toBool()
                                && !TaskStore::composeLoopGoalPrompt(task).isEmpty();
     m_runningTaskLoopIteration = 1;   // esta primera corrida del cuerpo cuenta como iteración 1
@@ -10222,8 +10251,10 @@ void AppController::setTestAgentBackend(IAgentBackend *b)
     connect(b, &IAgentBackend::streamingText, this, [this, b](int idx, const QString &content) {
         routeAgentStreamToCharla(b, idx, content);
     });
-    connect(b, &IAgentBackend::toolApprovalNeeded, this,
-            [this](const QVariantMap &call) { onCharlaToolApprovalNeeded(call); });
+    connect(b, &IAgentBackend::toolApprovalNeeded, this, [this](const QVariantMap &call) {
+        onCharlaToolApprovalNeeded(call);
+        armTaskApprovalTimeout(call);
+    });
     connect(b, &IAgentBackend::agentLifecycleEvent, this,
             [this](const QVariantMap &event) { onCharlaAgentLifecycle(event); });
     connect(b, &IAgentBackend::runningChanged, this, [this, b]() {

@@ -1,4 +1,5 @@
 #include "LlamaAgentBackend.h"
+#include "core/google/ProactiveDigest.h"
 #include "ReasoningWire.h"
 #include "DecisionJudge.h"
 #include "AgentToolRunner.h"
@@ -5865,7 +5866,8 @@ void LlamaAgentBackend::approveAndContinue(const QString &id, const QString &res
     const QJsonObject fn = call.value(QStringLiteral("function")).toObject();
     const QString name   = fn.value(QStringLiteral("name")).toString();
     const QString argStr = toolArgumentsToString(fn.value(QStringLiteral("arguments")));
-    if (response != QLatin1String("reject") && !m_awaitPayloadHash.isEmpty()) {
+    if (response != QLatin1String("reject") && response != QLatin1String("timeout")
+        && !m_awaitPayloadHash.isEmpty()) {
         const QJsonObject approvalArgs = QJsonDocument::fromJson(argStr.toUtf8()).object();
         QString currentHash;
         if (GoogleWorkspaceSecurity::requiresExplicitApproval(name)) {
@@ -5924,6 +5926,23 @@ void LlamaAgentBackend::approveAndContinue(const QString &id, const QString &res
     if (m_execCommand.isEmpty() && name == QLatin1String("desktop_key"))
         m_execCommand = a.value(QStringLiteral("key")).toString().trimmed();
 
+    // Aprobación vencida sin respuesta: no se ejecuta, pero NO es un rechazo
+    // (no se recuerda como sugerencia descartada ni se cuenta como falla).
+    if (response == QLatin1String("timeout")) {
+        const QString result = approvalTimeoutResult(m_approvalTimeoutSeconds);
+        AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("rejected_alternative"),
+                              QJsonObject{{QStringLiteral("tool"), name},
+                                          {QStringLiteral("toolCallId"), id},
+                                          {QStringLiteral("reason"), QStringLiteral("approval_timeout")},
+                                          {QStringLiteral("waitedSeconds"), m_approvalTimeoutSeconds},
+                                          {QStringLiteral("alternative"), m_execCommand}});
+        appendToolCard(name, toolKind(name), false, m_execCommand, result);
+        m_execCommand.clear();
+        appendToolResult(id, name, result);
+        processPendingCalls();
+        return;
+    }
+
     // Rechazo: no se ejecuta nada; resume sincrónico.
     if (response == QLatin1String("reject")) {
         ++m_toolFail;
@@ -5932,6 +5951,11 @@ void LlamaAgentBackend::approveAndContinue(const QString &id, const QString &res
                                           {QStringLiteral("toolCallId"), id},
                                           {QStringLiteral("reason"), QStringLiteral("user_rejected")},
                                           {QStringLiteral("alternative"), m_execCommand}});
+        // Ingi: un "no" a una sugerencia del resumen del día no se vuelve a
+        // proponer por unos días (ProactiveDigest::recordDismissed).
+        ProactiveDigest::recordDismissed(ProactiveDigest::dismissedStorePath(),
+                                         ProactiveDigest::suggestionKeyForCall(name, a),
+                                         QDateTime::currentDateTime());
         appendToolCard(name, toolKind(name), false, m_execCommand,
                        QStringLiteral("[el usuario rechazó esta acción]"));
         m_execCommand.clear();
@@ -7586,6 +7610,30 @@ void LlamaAgentBackend::rejectTool(const QString &id)
     }
     if (id != m_awaitId) return;
     approveAndContinue(id, QStringLiteral("reject"));
+}
+
+QString LlamaAgentBackend::approvalTimeoutResult(int waitedSeconds)
+{
+    const int minutes = qMax(1, (waitedSeconds + 59) / 60);
+    return QStringLiteral("[nadie aprobó esta acción a tiempo (%1 min sin respuesta): NO se ejecutó. "
+                          "No es un rechazo del usuario: dejala anotada como pendiente de aprobación "
+                          "en tu respuesta final y seguí con lo que no la necesite. No la reintentes "
+                          "en esta corrida.]").arg(minutes);
+}
+
+void LlamaAgentBackend::expireApproval(const QString &id, int waitedSeconds)
+{
+    if (!m_isSessionRuntime && id != m_awaitId) {
+        for (LlamaAgentBackend *runtime : std::as_const(m_sessionRuntimes)) {
+            if (runtime && runtime->m_awaitId == id) {
+                runtime->expireApproval(id, waitedSeconds);
+                return;
+            }
+        }
+    }
+    if (id.isEmpty() || id != m_awaitId) return;   // ya se resolvió
+    m_approvalTimeoutSeconds = waitedSeconds;
+    approveAndContinue(id, QStringLiteral("timeout"));
 }
 
 // ───────────────────────────── Display helpers ───────────────────────────

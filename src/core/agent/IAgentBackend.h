@@ -68,6 +68,11 @@ public:
     virtual void approveTool(const QString &id, bool always = false)
         { Q_UNUSED(id) Q_UNUSED(always) }
     virtual void rejectTool(const QString &id) { Q_UNUSED(id) }
+    // Nadie contestó la aprobación a tiempo (Task desatendida). NO es un "no":
+    // la acción no se ejecuta y el agente recibe que quedó pendiente para el
+    // usuario, así sigue con lo que no la necesita (idea de Dodaios, fila 154).
+    virtual void expireApproval(const QString &id, int waitedSeconds)
+        { Q_UNUSED(id) Q_UNUSED(waitedSeconds) }
     // Política: "auto" (aprueba todo), "ask" (auto lectura, pide escritura+shell),
     // "manual" (pide todo). Default del backend: "ask".
     virtual void setApprovalPolicy(const QString &mode) { Q_UNUSED(mode) }

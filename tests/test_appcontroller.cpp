@@ -126,6 +126,10 @@ public:
     void approveTool(const QString &id, bool always = false) override
     { Q_UNUSED(always) m_approved << id; }
     void rejectTool(const QString &id) override { m_rejected << id; }
+    void expireApproval(const QString &id, int waitedSeconds) override
+    { m_expired << QStringLiteral("%1@%2").arg(id).arg(waitedSeconds); }
+    QStringList expired() const { return m_expired; }
+    QStringList m_expired;
     void resolveComputerUseChoice(const QString &choice) override { m_cuChoices << choice; }
     QStringList m_cuChoices;
     void askComputerUse(const QString &request) { emit computerUseChoiceNeeded(request); }
@@ -284,6 +288,7 @@ private slots:
     void startupHiddenRequiresBothFlags();
     void loopTaskRunsBodyUntilGoalMet();
     void loopTaskAppliesVerifyPhaseAndRestoresIt();
+    void taskApprovalWithoutAnswerExpiresInsteadOfHanging();
     void profileWithoutPhasesDoesNotReapplyHarness();
     void loopTaskStopsAtMaxIterations();
     void loopTaskStopsAtMaxSeconds();
@@ -1027,6 +1032,49 @@ QString AppControllerTests::makePhasedAgentProfile(AppController &app,
 
 // Las fases del HarnessSpec no valen nada si el runner no las aplica en el
 // momento correcto. Esto es lo que faltaba: forPhase estaba testeada pura, el
+
+// Idea de Dodaios (fila 154): una Task que pide aprobación y nadie contesta no
+// se queda esperando hasta su propio timeout. A los approvalTimeoutSec el agente
+// recibe "nadie contestó" (expireApproval, distinto de rejectTool) y sigue.
+void AppControllerTests::taskApprovalWithoutAnswerExpiresInsteadOfHanging()
+{
+    AppController app;
+    auto *fake = new FakeAgentBackend(&app);
+    fake->start(AgentContext{});
+    fake->setReplyDelayMs(60000);            // el cuerpo sigue "trabajando"
+    app.setTestAgentBackend(fake);
+
+    // Sin Task corriendo: una aprobación del chat interactivo nunca vence sola.
+    emit fake->toolApprovalNeeded({{QStringLiteral("id"), QStringLiteral("chat-1")},
+                                   {QStringLiteral("tool"), QStringLiteral("email_send")}});
+
+    QVariantMap def{{QStringLiteral("name"), QStringLiteral("Desatendida")},
+                    {QStringLiteral("description"), QStringLiteral("Mandá el informe")},
+                    {QStringLiteral("executionMode"), QStringLiteral("auto")},
+                    {QStringLiteral("approvalTimeoutSec"), 1}};
+    const QString id = app.taskStore()->save(QString(), def);
+    app.runTaskBodyForTest(id);
+    QTRY_COMPARE_WITH_TIMEOUT(fake->bodyRuns(), 1, 3000);
+    emit fake->toolApprovalNeeded({{QStringLiteral("id"), QStringLiteral("call-9")},
+                                   {QStringLiteral("tool"), QStringLiteral("email_send")}});
+    QTRY_COMPARE_WITH_TIMEOUT(fake->expired(), QStringList{QStringLiteral("call-9@1")}, 4000);
+    QVERIFY(fake->rejected().isEmpty());     // no es un "no" del usuario
+    QVERIFY(fake->approved().isEmpty());
+    QTest::qWait(300);
+    QCOMPARE(fake->expired().size(), 1);     // chat-1 (sin Task) no venció
+
+    // approvalTimeoutSec = 0: la Task espera como antes.
+    def.insert(QStringLiteral("name"), QStringLiteral("Espera"));
+    def.insert(QStringLiteral("approvalTimeoutSec"), 0);
+    QVERIFY(app.taskStore()->save(id, def).size() > 0);
+    app.runTaskBodyForTest(id);
+    QTRY_COMPARE_WITH_TIMEOUT(fake->bodyRuns(), 2, 3000);
+    emit fake->toolApprovalNeeded({{QStringLiteral("id"), QStringLiteral("call-10")},
+                                   {QStringLiteral("tool"), QStringLiteral("email_send")}});
+    QTest::qWait(1500);
+    QCOMPARE(fake->expired().size(), 1);
+}
+
 // cableado no. El test tiene que FALLAR si se borra applyHarnessPhase del runner.
 void AppControllerTests::loopTaskAppliesVerifyPhaseAndRestoresIt()
 {

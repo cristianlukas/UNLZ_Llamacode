@@ -148,6 +148,8 @@ QString TaskStore::save(const QString &id, const QVariantMap &def)
     t["prePrompt"]       = def.value("prePrompt", t.value("prePrompt"));
     t["postPrompt"]      = def.value("postPrompt", t.value("postPrompt"));
     t["silentUnlessError"] = def.value("silentUnlessError", t.value("silentUnlessError", false));
+    // Segundos que la Task espera una aprobación antes de seguir sin ella (0 = siempre).
+    t["approvalTimeoutSec"] = def.value("approvalTimeoutSec", t.value("approvalTimeoutSec", 900));
     t["steps"]           = def.value("steps", t.value("steps", QVariantList{}));
     t["workflow"]        = def.value("workflow", t.value("workflow", QVariantMap{}));
     t["scheduleEnabled"] = def.value("scheduleEnabled", t.value("scheduleEnabled", false));
@@ -465,6 +467,7 @@ QJsonObject TaskStore::toJson(const QVariantMap &task)
     o["prePrompt"]       = task.value("prePrompt").toString();
     o["postPrompt"]      = task.value("postPrompt").toString();
     o["silentUnlessError"] = task.value("silentUnlessError", false).toBool();
+    o["approvalTimeoutSec"] = task.value("approvalTimeoutSec", 900).toInt();
     o["scheduleEnabled"] = task.value("scheduleEnabled", false).toBool();
     o["scheduleCron"]    = task.value("scheduleCron").toString();
     o["scheduleSpec"]    = QJsonObject::fromVariantMap(task.value("scheduleSpec").toMap());
@@ -532,6 +535,7 @@ QVariantMap TaskStore::fromJson(const QJsonObject &obj)
     t["prePrompt"]       = obj.value("prePrompt").toString();
     t["postPrompt"]      = obj.value("postPrompt").toString();
     t["silentUnlessError"] = obj.value("silentUnlessError").toBool(false);
+    t["approvalTimeoutSec"] = obj.value("approvalTimeoutSec").toInt(900);
     t["scheduleEnabled"] = obj.value("scheduleEnabled").toBool(false);
     t["scheduleCron"]    = obj.value("scheduleCron").toString();
     t["scheduleSpec"]    = obj.value("scheduleSpec").toObject().toVariantMap();

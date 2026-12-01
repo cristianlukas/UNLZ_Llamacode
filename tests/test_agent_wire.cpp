@@ -23,6 +23,7 @@ class AgentWireTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void approvalTimeoutResultIsNotARejection();
     void initTestCase();
     void googleWorkspaceReadToolsAreCataloged();
     void localReminderToolsAreCataloged();
@@ -3748,6 +3749,20 @@ void AgentWireTests::decisionJudgeClientParsesAndFailsSafe()
     QVERIFY(!DecisionJudge::askNoul(QString(), QStringLiteral("e"), QStringLiteral("q")).has_value());
     server.close();
     QVERIFY(!DecisionJudge::askNoul(url, QStringLiteral("e"), QStringLiteral("q"), 300).has_value());
+}
+
+// Lo que ve el modelo cuando una aprobación vence en una Task desatendida:
+// tiene que distinguirse de "[el usuario rechazó esta acción]" y decirle que
+// siga, la deje pendiente y no la reintente.
+void AgentWireTests::approvalTimeoutResultIsNotARejection()
+{
+    const QString r = LlamaAgentBackend::approvalTimeoutResult(900);
+    QVERIFY(r.contains(QStringLiteral("15 min")));
+    QVERIFY(r.contains(QStringLiteral("NO se ejecutó")));
+    QVERIFY(r.contains(QStringLiteral("No es un rechazo")));
+    QVERIFY(r.contains(QStringLiteral("pendiente")));
+    QVERIFY(!r.contains(QStringLiteral("rechazó esta acción")));
+    QVERIFY(LlamaAgentBackend::approvalTimeoutResult(1).contains(QStringLiteral("1 min")));
 }
 
 #include "test_agent_wire.moc"

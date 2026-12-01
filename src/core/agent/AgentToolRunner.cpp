@@ -4799,7 +4799,9 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
             // Ingi Proactivo: junta agenda, tareas y no leídos en una sola
             // lectura (ProactiveDigest::collect, testeada contra un stub HTTP).
             const ProactiveDigest::Collected c = ProactiveDigest::collect(
-                api, m_googleAccessToken, m_googleGrantedScopes, QDateTime::currentDateTime());
+                api, m_googleAccessToken, m_googleGrantedScopes, QDateTime::currentDateTime(),
+                ProactiveDigest::loadDismissed(ProactiveDigest::dismissedStorePath(),
+                                               QDateTime::currentDateTime()));
             if (c.ok) {
                 output = c.output;
                 response.ok = true;

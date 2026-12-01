@@ -91,6 +91,9 @@ public:
 
     void approveTool(const QString &id, bool always = false) override;
     void rejectTool(const QString &id) override;
+    void expireApproval(const QString &id, int waitedSeconds) override;
+    // Resultado que ve el modelo cuando la aprobación venció sin respuesta. Pura.
+    static QString approvalTimeoutResult(int waitedSeconds);
     void setApprovalPolicy(const QString &mode) override;
     void resolveComputerUseChoice(const QString &choice) override;
     QString computerUseMode() const override { return m_computerUseMode; }
@@ -1025,7 +1028,8 @@ private:
     // m_loopPolicy (HarnessLoopModule), con los mismos defaults 3 / 60 / 3.
 
     // Aprobación en curso (1 tool a la vez)
-    QString m_awaitId;              // id del tool_call esperando respuesta ("" = ninguno)
+    QString m_awaitId;
+    int m_approvalTimeoutSeconds = 0;   // expireApproval → texto del resultado              // id del tool_call esperando respuesta ("" = ninguno)
     QJsonObject m_awaitCall;
     QString m_awaitPayloadHash;     // aprobación ligada al payload MCP/Google exacto
     QString m_correlationId;        // un ID por turno, propagado a tools/recibos
