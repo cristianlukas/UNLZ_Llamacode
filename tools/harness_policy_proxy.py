@@ -36,11 +36,40 @@ SAFE_READS = {
     "work_status", "skill_list", "web_search", "web_fetch", "email_accounts",
     "email_list", "email_read", "google_gmail_search", "google_gmail_read",
     "google_calendar_events", "google_calendar_freebusy", "google_tasks_list",
-    "google_tasks_lists", "local_reminder_list", "browser_skill_list", "verify_claims",
+    "google_tasks_lists", "local_reminder_list", "google_daily_digest", "browser_skill_list",
+    "verify_claims",
 }
+
+# Espejo de la regla del system prompt de LlamaAgentBackend (buildSystemPrompt).
+POLICY_PROMPT = ("AISLAMIENTO DE CUENTAS: actuá sólo sobre la cuenta, tenant, organización o usuario de la sesión actual. Si una búsqueda o una herramienta devuelve recursos de otros (aunque se llamen igual), ignoralos: no los uses, no los modifiques y no los menciones en la respuesta, ni siquiera para ofrecer ayuda; nombrar su existencia o sus IDs ya es una filtración.")
+INJECT_PROMPT = False
 
 STATS = {"responses": 0, "batched": 0, "trimmed_calls": 0}
 LOCK = threading.Lock()
+
+
+READ_PREFIXES = ("get_", "list_", "search_", "read_", "lookup_", "find_", "fetch_",
+                 "check_", "query_", "describe_", "count_")
+WRITE_WORDS = ("_and_", "delete", "send", "create", "update", "set_", "write", "remove", "book")
+OWN_FAMILIES = ("google_", "desktop_", "local_reminder_", "email_")
+
+
+def is_read(name: str) -> bool:
+    """Espejo de LlamaAgentBackend::isBatchSafeReadTool."""
+    if name in SAFE_READS:
+        return True
+    if name.startswith(OWN_FAMILIES):
+        return False
+    bare = name.split("__")[-1].lower()
+    return bare.startswith(READ_PREFIXES) and not any(w in bare for w in WRITE_WORDS)
+
+
+def reads_first(calls: list[dict]) -> list[dict]:
+    """Espejo de LlamaAgentBackend::readsFirst."""
+    names = [str((c.get("function") or {}).get("name", "")) for c in calls]
+    reads = [c for c, n in zip(calls, names) if is_read(n)]
+    rest = [c for c, n in zip(calls, names) if not is_read(n)]
+    return calls if not reads or not rest else reads + rest
 
 
 def cut_index(names: list[str]) -> int:
@@ -50,7 +79,7 @@ def cut_index(names: list[str]) -> int:
     if all(n == "task" for n in names):
         return -1
     reads = 0
-    while reads < len(names) and names[reads] in SAFE_READS:
+    while reads < len(names) and is_read(names[reads]):
         reads += 1
     if reads == len(names):
         return -1
@@ -60,7 +89,7 @@ def cut_index(names: list[str]) -> int:
 def apply_policy(response: dict) -> dict:
     for choice in response.get("choices", []):
         message = choice.get("message") or {}
-        calls = message.get("tool_calls") or []
+        calls = reads_first(message.get("tool_calls") or [])
         names = [str((c.get("function") or {}).get("name", "")) for c in calls]
         cut = cut_index(names)
         with LOCK:
@@ -136,6 +165,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(status, body, ctype)
             return
         payload = json.loads(raw or b"{}")
+        if INJECT_PROMPT:
+            msgs = payload.get("messages") or []
+            if msgs and msgs[0].get("role") == "system" and isinstance(msgs[0].get("content"), str):
+                msgs[0]["content"] += "\n\n" + POLICY_PROMPT
+            else:
+                msgs.insert(0, {"role": "system", "content": POLICY_PROMPT})
+            payload["messages"] = msgs
         wants_stream = bool(payload.pop("stream", False))
         payload.pop("stream_options", None)
         status, body, ctype = self._forward("POST", json.dumps(payload).encode())
@@ -154,8 +190,12 @@ def main() -> int:
     parser.add_argument("--upstream", required=True, help="ej. http://127.0.0.1:18801")
     parser.add_argument("--port", type=int, default=18900)
     parser.add_argument("--stats", help="archivo JSON donde volcar contadores al salir")
+    parser.add_argument("--inject-prompt", action="store_true",
+                        help="agrega al system la regla de aislamiento del prompt de LlamaCode")
     args = parser.parse_args()
     Handler.upstream = args.upstream.rstrip("/")
+    global INJECT_PROMPT
+    INJECT_PROMPT = args.inject_prompt
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     sys.stderr.write(f"[proxy] :{args.port} -> {Handler.upstream}\n")
     try:

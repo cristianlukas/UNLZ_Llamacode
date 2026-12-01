@@ -26,6 +26,7 @@
 #include "core/tasks/LocalReminderStore.h"
 #include "core/mail/MailClient.h" // tools email_send/list/read
 #include "core/google/GoogleWorkspaceApi.h"
+#include "core/google/ProactiveDigest.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -4701,8 +4702,8 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                 const QDate today = QDate::currentDate();
                 const QDateTime start(today, QTime(0, 0), Qt::LocalTime);
                 const QDateTime end(today.addDays(1), QTime(0, 0), Qt::LocalTime);
-                if (timeMin.isEmpty()) timeMin = start.toString(Qt::ISODateWithMs);
-                if (timeMax.isEmpty()) timeMax = end.toString(Qt::ISODateWithMs);
+                if (timeMin.isEmpty()) timeMin = GoogleWorkspaceSecurity::rfc3339(start);
+                if (timeMax.isEmpty()) timeMax = GoogleWorkspaceSecurity::rfc3339(end);
             }
             response = api.listCalendarEvents(
                 m_googleAccessToken, m_googleGrantedScopes,
@@ -4793,6 +4794,18 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                         .arg(list.value(QStringLiteral("title")).toString(),
                              list.value(QStringLiteral("id")).toString());
                 }
+            }
+        } else if (name == QLatin1String("google_daily_digest")) {
+            // Ingi Proactivo: junta agenda, tareas y no leídos en una sola
+            // lectura (ProactiveDigest::collect, testeada contra un stub HTTP).
+            const ProactiveDigest::Collected c = ProactiveDigest::collect(
+                api, m_googleAccessToken, m_googleGrantedScopes, QDateTime::currentDateTime());
+            if (c.ok) {
+                output = c.output;
+                response.ok = true;
+            } else {
+                response.ok = false;
+                response.error = c.output;
             }
         } else if (name == QLatin1String("google_tasks_list")) {
             response = api.listTasks(

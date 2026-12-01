@@ -40,6 +40,7 @@
 #include "core/automation/TeachSessionRecorder.h"
 #include "core/data/DataLab.h"
 #include "core/ServerMonitor.h"
+#include <QDate>
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
@@ -938,6 +939,17 @@ public:
     // no corre y le manda cada turno; las aprobaciones se resuelven hablando.
     Q_INVOKABLE bool charlaAgentMode() const;
     Q_INVOKABLE void setCharlaAgentMode(bool on);
+    // Ingi Proactivo: al arrancar Charla (modo JARVIS + Google conectado), una
+    // vez por día, el agente ofrece el resumen del día (google_daily_digest).
+    // Juez de decisión (Mica, /v1/systemone) como segunda opinión del guardrail
+    // de acciones destructivas. Vacío = apagado.
+    Q_INVOKABLE QString decisionJudgeUrl() const;
+    Q_INVOKABLE void setDecisionJudgeUrl(const QString &url);
+    Q_INVOKABLE bool charlaProactiveDigest() const;
+    Q_INVOKABLE void setCharlaProactiveDigest(bool on);
+    static bool shouldOfferDailyDigest(bool enabled, bool agentMode, bool googleConnected,
+                                       const QDate &lastOffered, const QDate &today);
+    static QString dailyDigestPrompt(const QString &language);
     Q_INVOKABLE QString charlaAgentProfileId() const;   // "" = el perfil activo
     Q_INVOKABLE void setCharlaAgentProfileId(const QString &id);
     // Reacciones de Charla a eventos del agente. Públicas para tests: el wiring
@@ -2451,6 +2463,13 @@ private:
     // perfil se intersecta con esto: un perfil no puede ampliar permisos.
     QString     m_agentTaskScope;
     QStringList m_agentTaskFolders;
+    // Tools que fija una Task mientras corre. sendToAgent re-aplica el perfil en
+    // cada turno; sin esto, el recorte de la Task (escritorio puro, o la política
+    // "production" sin browser_/web_/email_) se perdía en el primer turno.
+    enum class TaskToolLock { None, Exact, Forbid };
+    TaskToolLock m_taskToolLock = TaskToolLock::None;
+    QStringList  m_taskToolLockList;
+    void setAgentDisabledTools(class LlamaAgentBackend *cb, QStringList disabled);
     QString   m_agentTeacherUrl;                // ask_teacher: endpoint OpenAI-compat
     QString   m_agentTeacherModel;
     QString   m_agentTeacherKey;

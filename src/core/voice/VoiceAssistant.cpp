@@ -126,6 +126,9 @@ QString VoiceAssistant::toolCue(const QString &tool, const QString &lang)
         return say("Lo ejecuto.", "Running it.");
     if (tool == QLatin1String("email_list") || tool == QLatin1String("email_read"))
         return say("Reviso el correo.", "Checking your email.");
+    // Junta agenda, tareas y correo: varias lecturas a Google (1-3 s).
+    if (tool == QLatin1String("google_daily_digest"))
+        return say("Reviso tu día.", "Checking your day.");
     if (tool == QLatin1String("task"))
         return say("Lo reparto en una subtarea.", "Delegating a subtask.");
     if (tool == QLatin1String("ask_teacher"))

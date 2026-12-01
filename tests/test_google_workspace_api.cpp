@@ -1,10 +1,12 @@
 #include <QtTest>
 
 #include "core/google/GoogleWorkspaceApi.h"
+#include "core/google/ProactiveDigest.h"
 
 #include <QHostAddress>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QTimeZone>
 #include <QElapsedTimer>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -117,6 +119,11 @@ private slots:
     void retriesTransientReadFailuresOnceAndCanCancelBackoff();
     void rejectsUnsafeIdsAndUnzonedTimes();
     void mapsAuthorizationErrorsWithoutReturningBody();
+    void proactiveDigestBuildsAgendaTasksMailAndSuggestions();
+    void proactiveDigestEmptyDayAndNoSuggestionsWithoutIds();
+    void proactiveDigestCollectsThroughApi();
+    void rfc3339AlwaysCarriesAZone();
+    void proactiveDigestCollectSurvivesPartialFailures();
 
 private:
     static QUrl baseFor(const ApiEndpointStub &server);
@@ -686,5 +693,185 @@ void GoogleWorkspaceApiTests::mapsAuthorizationErrorsWithoutReturningBody()
     QVERIFY(result.data.isEmpty());
 }
 
+void GoogleWorkspaceApiTests::proactiveDigestCollectsThroughApi()
+{
+    // El camino real de la tool google_daily_digest: agenda, listas, tareas,
+    // búsqueda de no leídos y lectura de cabeceras, en ese orden, por HTTP.
+    ApiEndpointStub server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    server.setResponseSequence({
+        {200, R"({"items":[{"summary":"Dentista","start":{"dateTime":"2026-11-30T11:00:00-03:00"},"end":{"dateTime":"2026-11-30T12:00:00-03:00"}}]})"},
+        {200, R"({"items":[{"id":"L1","title":"Mis tareas"}]})"},
+        {200, R"({"items":[{"id":"t1","title":"Pagar luz","status":"needsAction","due":"2026-11-28T00:00:00.000Z"}]})"},
+        {200, R"({"messages":[{"id":"m1"},{"id":"m2"}],"resultSizeEstimate":7})"},
+        {200, R"({"id":"m1","payload":{"headers":[{"name":"From","value":"Banco <b@x.com>"},{"name":"Subject","value":"Resumen de cuenta"}]}})"},
+        {200, R"({"id":"m2","payload":{"headers":[{"name":"From","value":"Ana"},{"name":"Subject","value":"Cena"}]}})"}});
+    GoogleWorkspaceApi api;
+    QVERIFY(api.setApiBaseForTests(baseFor(server)));
+    const QTimeZone tz(QByteArrayLiteral("America/Argentina/Buenos_Aires"));
+    const QDateTime now(QDate(2026, 11, 30), QTime(9, 0), tz);
+    const auto c = ProactiveDigest::collect(api, QStringLiteral("access-token"),
+        scopesFor({Capability::CalendarEventsRead, Capability::TasksRead, Capability::GmailRead}), now);
+    QVERIFY2(c.ok, qPrintable(c.output));
+    QVERIFY(c.output.startsWith(QStringLiteral("Resumen del día")));
+    QVERIFY(c.output.contains(QStringLiteral("11:00 Dentista")));
+    QVERIFY(c.output.contains(QStringLiteral("Pagar luz")));
+    QVERIFY(c.output.contains(QStringLiteral("Resumen de cuenta")));
+    QVERIFY(c.output.contains(QStringLiteral("Cena")));
+    QCOMPARE(c.digest.unreadMails, 7);
+    QCOMPARE(c.digest.overdueTasks, 1);
+    // Sugerencia de reprogramar con el task_list_id que vino de la lista leída.
+    bool reschedule = false;
+    for (const QJsonValue &v : c.digest.suggestions) {
+        const QJsonObject s = v.toObject();
+        if (s.value(QStringLiteral("tool")).toString() == QLatin1String("google_tasks_update"))
+            reschedule = s.value(QStringLiteral("args")).toObject()
+                             .value(QStringLiteral("task_list_id")).toString() == QLatin1String("L1");
+    }
+    QVERIFY(reschedule);
+    // La última pedida fue la lectura del segundo correo, sólo de lectura.
+    QVERIFY(server.lastRequest().startsWith(QByteArrayLiteral("GET /gmail/v1/users/me/messages/m2")));
+}
+
+void GoogleWorkspaceApiTests::rfc3339AlwaysCarriesAZone()
+{
+    // google_calendar_events sin time_min/time_max arma "hoy" en hora local;
+    // sin zona, Calendar lo rechazaba siempre.
+    const QDateTime local(QDate(2026, 11, 30), QTime(0, 0), Qt::LocalTime);
+    const QString s = rfc3339(local);
+    QVERIFY2(s.endsWith(QLatin1Char('Z')) || s.contains(QLatin1Char('+'))
+                 || s.lastIndexOf(QLatin1Char('-')) > 9, qPrintable(s));
+    QCOMPARE(QDateTime::fromString(s, Qt::ISODateWithMs).toUTC(), local.toUTC());
+    const QTimeZone tz(QByteArrayLiteral("America/Argentina/Buenos_Aires"));
+    QCOMPARE(rfc3339(QDateTime(QDate(2026, 11, 30), QTime(9, 0), tz)),
+             QStringLiteral("2026-11-30T09:00:00.000-03:00"));
+
+    // Y llega al servidor: la pedida lleva la zona.
+    ApiEndpointStub server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    server.setResponse(200, QByteArrayLiteral("{\"items\":[]}"));
+    GoogleWorkspaceApi api;
+    QVERIFY(api.setApiBaseForTests(baseFor(server)));
+    const ApiResult r = api.listCalendarEvents(QStringLiteral("access-token"),
+        scopesFor(Capability::CalendarEventsRead), QStringLiteral("primary"),
+        rfc3339(local), rfc3339(local.addDays(1)));
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(server.lastRequest().contains("timeMin="));
+}
+
+void GoogleWorkspaceApiTests::proactiveDigestCollectSurvivesPartialFailures()
+{
+    // Calendario con error HTTP y Gmail sin permiso: el resumen sale igual con
+    // lo que se pudo leer y deja anotado qué faltó.
+    ApiEndpointStub server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    server.setResponseSequence({
+        {403, R"({"error":{"message":"forbidden"}})"},
+        {200, R"({"items":[]})"}});
+    GoogleWorkspaceApi api;
+    QVERIFY(api.setApiBaseForTests(baseFor(server)));
+    const QDateTime now = QDateTime::currentDateTime();
+    const auto c = ProactiveDigest::collect(api, QStringLiteral("access-token"),
+        scopesFor({Capability::CalendarEventsRead, Capability::TasksRead}), now);
+    QVERIFY2(c.ok, qPrintable(c.output));
+    // El 403 es del servidor: la hora local de ahora (sin zona en Qt 6) tiene que
+    // salir con offset explícito y llegar al servidor, no cortarse antes.
+    QVERIFY(c.output.contains(QStringLiteral("Calendario no disponible")));
+    QVERIFY(!c.output.contains(QStringLiteral("fechas u opciones")));
+    QVERIFY(c.output.contains(QStringLiteral("Gmail no disponible")));
+    QVERIFY(!c.output.contains(QStringLiteral("Tareas no disponibles")));
+
+    // Sin ningún permiso: error real, ni una sola pedida de red.
+    ApiEndpointStub silent;
+    QVERIFY(silent.listen(QHostAddress::LocalHost, 0));
+    GoogleWorkspaceApi api2;
+    QVERIFY(api2.setApiBaseForTests(baseFor(silent)));
+    const auto none = ProactiveDigest::collect(api2, QStringLiteral("access-token"), {}, now);
+    QVERIFY(!none.ok);
+    QVERIFY(!none.output.isEmpty());
+    QVERIFY(silent.lastRequest().isEmpty());
+}
+
 QTEST_MAIN(GoogleWorkspaceApiTests)
+void GoogleWorkspaceApiTests::proactiveDigestBuildsAgendaTasksMailAndSuggestions()
+{
+    const QTimeZone tz(QByteArrayLiteral("America/Argentina/Buenos_Aires"));
+    const QDateTime now(QDate(2026, 11, 30), QTime(9, 0), tz);
+    auto ev = [](const QString &title, const QString &start, const QString &end) {
+        return QJsonObject{{"summary", title},
+                           {"start", QJsonObject{{"dateTime", start}}},
+                           {"end", QJsonObject{{"dateTime", end}}}};
+    };
+    const QJsonArray events{
+        ev("Dentista", "2026-11-30T11:00:00-03:00", "2026-11-30T12:00:00-03:00"),
+        ev("Daily", "2026-11-30T08:30:00-03:00", "2026-11-30T09:15:00-03:00"),   // en curso
+        ev("Almuerzo", "2026-11-30T11:30:00-03:00", "2026-11-30T12:30:00-03:00"), // se pisa con Dentista
+        ev("Ayer", "2026-11-29T10:00:00-03:00", "2026-11-29T11:00:00-03:00"),     // ya pasó
+        QJsonObject{{"summary", "Feriado"}, {"start", QJsonObject{{"date", "2026-11-30"}}},
+                    {"end", QJsonObject{{"date", "2026-12-01"}}}},
+        QJsonObject{{"summary", "Cancelado"}, {"status", "cancelled"},
+                    {"start", QJsonObject{{"dateTime", "2026-11-30T10:00:00-03:00"}}}}};
+    const QJsonArray tasks{
+        QJsonObject{{"id", "t1"}, {"_list_id", "L1"}, {"title", "Pagar luz"},
+                    {"status", "needsAction"}, {"due", "2026-11-28T00:00:00.000Z"}},
+        QJsonObject{{"id", "t2"}, {"_list_id", "L1"}, {"title", "Llamar a Ana"},
+                    {"status", "needsAction"}, {"due", "2026-11-30T00:00:00.000Z"}},
+        QJsonObject{{"id", "t3"}, {"_list_id", "L1"}, {"title", "Hecha"},
+                    {"status", "completed"}, {"due", "2026-11-20T00:00:00.000Z"}},
+        QJsonObject{{"id", "t4"}, {"title", "Sin fecha"}, {"status", "needsAction"}}};
+    const QList<ProactiveDigest::Mail> mails{{"Banco <b@x.com>", "Resumen de cuenta"}};
+
+    const ProactiveDigest::Result r = ProactiveDigest::build(events, tasks, mails, 7, now);
+    QCOMPARE(r.upcomingEvents, 4);   // Daily en curso, Dentista, Almuerzo, Feriado
+    QCOMPARE(r.overdueTasks, 1);
+    QCOMPARE(r.dueTodayTasks, 1);
+    QCOMPARE(r.unreadMails, 7);
+    QVERIFY(r.text.contains(QStringLiteral("En curso hasta las 09:15: Daily")));
+    QVERIFY(r.text.contains(QStringLiteral("11:00 Dentista (en 2 h)")));
+    QVERIFY(r.text.contains(QStringLiteral("Todo el día: Feriado")));
+    QVERIFY(!r.text.contains(QStringLiteral("Ayer")));
+    QVERIFY(!r.text.contains(QStringLiteral("Cancelado")));
+    QVERIFY(r.text.indexOf(QStringLiteral("Dentista")) < r.text.indexOf(QStringLiteral("Almuerzo")));
+    QVERIFY(r.text.contains(QStringLiteral("Pagar luz (vencía el 28/11)")));
+    QVERIFY(r.text.contains(QStringLiteral("Llamar a Ana")));
+    QVERIFY(!r.text.contains(QStringLiteral("Hecha")));
+    QVERIFY(r.text.contains(QStringLiteral("Banco <b@x.com> — Resumen de cuenta")));
+    QVERIFY(r.text.contains(QStringLiteral("ninguna se ejecuta sin que el usuario la apruebe")));
+
+    QStringList kinds;
+    for (const QJsonValue &v : r.suggestions) kinds << v.toObject().value("kind").toString();
+    QCOMPARE(kinds, (QStringList{"conflict", "reminder", "reschedule"}));
+    const QJsonObject reminder = r.suggestions.at(1).toObject();
+    QCOMPARE(reminder.value("tool").toString(), QStringLiteral("local_reminder_create"));
+    // 10 min antes del próximo evento, con offset explícito (lo exige la tool).
+    QCOMPARE(reminder.value("args").toObject().value("due_at").toString(),
+             QStringLiteral("2026-11-30T10:50:00-03:00"));
+    const QJsonObject resched = r.suggestions.at(2).toObject().value("args").toObject();
+    QCOMPARE(resched.value("task_list_id").toString(), QStringLiteral("L1"));
+    QCOMPARE(resched.value("task_id").toString(), QStringLiteral("t1"));
+    QCOMPARE(resched.value("due_date").toString(), QStringLiteral("2026-12-01"));
+}
+
+void GoogleWorkspaceApiTests::proactiveDigestEmptyDayAndNoSuggestionsWithoutIds()
+{
+    const QDateTime now(QDate(2026, 11, 30), QTime(9, 0),
+                        QTimeZone(QByteArrayLiteral("America/Argentina/Buenos_Aires")));
+    const ProactiveDigest::Result empty = ProactiveDigest::build({}, {}, {}, 0, now);
+    QVERIFY(empty.text.contains(QStringLiteral("No hay eventos")));
+    QVERIFY(empty.suggestions.isEmpty());
+
+    // Vencida sin task_list_id: se informa, pero no se propone una escritura
+    // con argumentos incompletos. Evento a 5 min: muy cerca para un aviso.
+    const ProactiveDigest::Result r = ProactiveDigest::build(
+        QJsonArray{QJsonObject{{"summary", "Ya"},
+                               {"start", QJsonObject{{"dateTime", "2026-11-30T09:05:00-03:00"}}},
+                               {"end", QJsonObject{{"dateTime", "2026-11-30T09:30:00-03:00"}}}}},
+        QJsonArray{QJsonObject{{"id", "t1"}, {"title", "X"}, {"status", "needsAction"},
+                               {"due", "2026-11-01T00:00:00.000Z"}}},
+        {}, 0, now);
+    QCOMPARE(r.overdueTasks, 1);
+    QVERIFY(r.suggestions.isEmpty());
+    QVERIFY(!r.text.contains(QStringLiteral("Sugerencias")));
+}
+
 #include "test_google_workspace_api.moc"

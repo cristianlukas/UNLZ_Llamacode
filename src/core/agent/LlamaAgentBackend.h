@@ -256,6 +256,13 @@ public:
     // auto o haya Task auto-approve. Excepción: modo "super" (autonomía total). ON por
     // defecto. Es el mismo mecanismo que el gate de email_send.
     void setHitlDestructive(bool on) { m_hitlDestructive = on; }
+    // Juez de decisión (Mica, /v1/systemone): segunda opinión que sólo AGREGA
+    // aprobaciones a acciones que el guardrail fijo dejó pasar. Vacío = apagado.
+    void setDecisionJudgeUrl(const QString &url) { m_decisionJudgeUrl = url.trimmed(); }
+    QString decisionJudgeUrl() const { return m_decisionJudgeUrl; }
+    // ¿Corresponde consultar al juez para esta tool? (pura, para tests)
+    static bool judgeAppliesTo(const QString &kind, bool alreadyGated, bool willAutoApprove,
+                               const QString &approvalMode);
     // Clasificador puro (testeable): true si (name,args) representa una acción
     // destructiva/irreversible según las heurísticas de shell/desktop/memory.
     // desktopControlsText = salida cacheada del último desktop_controls (formato
@@ -449,6 +456,8 @@ public:
     static int toolBatchReplanCutIndex(const QJsonArray &toolCalls);
     // Tools de pura observación (sin efectos) que pueden ir juntas en una tanda.
     static bool isBatchSafeReadTool(const QString &name);
+    // Tanda mixta → lecturas primero (ver el .cpp).
+    static QJsonArray readsFirst(const QJsonArray &toolCalls);
 
     // Arma el mensaje user multimodal con las capturas observadas por las tools
     // (data-URIs ya codificadas). Devuelve un QJsonObject role=user con content =
@@ -495,7 +504,12 @@ public:
 
     // Tools deshabilitadas por el usuario (nombres built-in y/o mcp__server__tool).
     // Se excluyen de buildToolSchemas() → no se ofrecen al modelo (ahorra contexto).
+    // Apaga la escalada de escritorio: un recorte que no viene de un perfil de
+    // agente interactivo (política de Task, benchmark) no se puede reabrir con
+    // palabras del pedido. applyAgentProfileCaps la vuelve a permitir.
     void setDisabledTools(const QStringList &names);
+    void setDesktopEscalationAllowed(bool on) { m_desktopEscalationAllowed = on; }
+    bool desktopEscalationAllowed() const { return m_desktopEscalationAllowed; }
     // Si el perfil activo no trae tools de escritorio (p.ej. "Intermedio", de
     // código) y el pedido es de computer use, las suma para el resto de la
     // sesión. Sin esto el agente respondía "no puedo abrir aplicaciones". No
@@ -868,6 +882,7 @@ private:
     QSet<QString> m_disabledTools;   // tools off por el usuario (built-in y MCP)
     bool m_adaptiveToolRouting = false;
     bool m_desktopEscalated = false;
+    bool m_desktopEscalationAllowed = false;
     ToolSurfaceRouter::Decision m_toolSurfaceDecision;
     QString m_teacherUrl, m_teacherModel, m_teacherKey;  // ask_teacher (config UI)
     QString m_auxiliaryUrl, m_auxiliaryEmbeddingModel, m_auxiliaryRerankModel,
@@ -894,6 +909,7 @@ private:
     HarnessSkillsModule m_skillPolicy; // ausente = todas las skills portables
     bool         m_mailAutoSend = false; // permitir email_send sin aprobación
     bool         m_hitlDestructive = true; // guardrail Zero-Autonomy (ver setHitlDestructive)
+    QString      m_decisionJudgeUrl;       // ver setDecisionJudgeUrl
     QVariantList m_mcpTools;         // cache de tool-defs MCP del worker {server,name,description,schema}
     bool         m_mcpToolsEnabled = true; // false = no inyectar tools MCP (perfil mcpEnabled)
     bool         m_privacyModeEnabled = false;

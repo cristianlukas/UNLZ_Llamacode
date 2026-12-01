@@ -87,4 +87,8 @@ private:
     const std::atomic_bool *m_cancellationFlag = nullptr;
 };
 
+// RFC 3339 con zona explícita. Qt 6 escribe una hora local en ISO sin zona
+// ("2026-11-30T17:50:00.000"), que Calendar rechaza.
+QString rfc3339(const QDateTime &dateTime);
+
 } // namespace GoogleWorkspaceSecurity

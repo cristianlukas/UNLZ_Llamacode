@@ -170,6 +170,7 @@ class AppControllerTests : public QObject
     Q_OBJECT
 private slots:
     void initTestCase();
+    void charlaOffersDailyDigestOncePerDay();
     void googleWorkspaceSettingsStayDisconnectedUntilExplicitConnect();
     void googleWorkspaceClientIdUsesRuntimeDefault();
     void buildPlatformIsCompileTimeQtPlatform();
@@ -299,6 +300,7 @@ private slots:
     void engineeringPresetInstallsPersistsAndRestores();
     void harnessAdapterNormalizesToLlamaAgent();
     void computerUseSandwichRemainsExperimentalAndOptIn();
+    void productionTaskKeepsItsToolCutAcrossProfileReapply();
     void systemProfileBinaryPinReadsBundle();
     void systemProfilesBundleCacheSeesRewrites();
     void solFlashNextOffers131KWithoutChangingOneMProfile();
@@ -3998,6 +4000,63 @@ void AppControllerTests::harnessAdapterNormalizesToLlamaAgent()
     QCOMPARE(AppController::normalizeHarnessAdapter(QStringLiteral("raw")), QStringLiteral("raw"));
 }
 
+void AppControllerTests::productionTaskKeepsItsToolCutAcrossProfileReapply()
+{
+    // La política "production" de una Task saca browser_/web_/email_. La Task se
+    // despacha con sendToAgent, que re-aplica el perfil activo en cada turno: antes
+    // eso devolvía web_fetch/email_send al modelo en el primer turno.
+    AppController app;
+    // Un server que acepta y nunca responde: la Task queda en curso (con un
+    // puerto cerrado el turno falla, reintenta y limpia permisos entre intentos).
+    QTcpServer silent;
+    QVERIFY(silent.listen(QHostAddress::LocalHost, 0));
+    auto *backend = new LlamaAgentBackend(&app);
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = QDir::tempPath();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(silent.serverPort());
+    ctx.externalEndpoint = true;
+    ctx.ctxOverride = 16384;
+    backend->start(ctx);
+    QVERIFY(backend->running());
+    app.setTestAgentBackend(backend);
+    app.setActiveAgentProfileId(QStringLiteral("agent-avanzado"));   // trae web_*
+    auto names = [](const QJsonArray &schemas) {
+        QStringList out;
+        for (const QJsonValue &v : schemas)
+            out << v.toObject().value(QStringLiteral("function")).toObject()
+                       .value(QStringLiteral("name")).toString();
+        return out;
+    };
+    // Perfil interactivo: web_fetch disponible y la escalada de escritorio permitida.
+    app.applyAgentProfileCapsForTest(backend, app.profileManager()->resolveAgentProfile(
+                                                  QStringLiteral("agent-avanzado")));
+    QVERIFY(names(backend->toolSchemasForTest()).contains(QStringLiteral("web_fetch")));
+    QVERIFY(backend->desktopEscalationAllowed());
+
+    const QVariantMap def{
+        {QStringLiteral("name"), QStringLiteral("Task production")},
+        {QStringLiteral("description"), QStringLiteral("Resumí el archivo notas.txt")},
+        {QStringLiteral("executionMode"), QStringLiteral("auto")},
+        {QStringLiteral("safetyProfile"), QStringLiteral("production")}};
+    const QString id = app.taskStore()->save(QString(), def);
+    app.runTaskBodyForTest(id);   // applyTaskAgentPermissions + sendToAgent (re-aplica el perfil)
+
+    const QStringList during = names(backend->toolSchemasForTest());
+    const QVariantMap run = app.taskStore()->get(id);
+    QCOMPARE(run.value(QStringLiteral("lastRunStatus")).toString(), QStringLiteral("running"));
+    QVERIFY2(!during.contains(QStringLiteral("web_fetch")), "web_fetch volvió con la Task production");
+    QVERIFY(!during.contains(QStringLiteral("email_send")));
+    QVERIFY(during.contains(QStringLiteral("read_file")));
+    QVERIFY(!backend->desktopEscalationAllowed());
+    // Cada vuelta re-aplica el perfil (loop, fase del harness): el recorte sigue.
+    app.applyAgentProfileCapsForTest(backend, app.profileManager()->resolveAgentProfile(
+                                                  QStringLiteral("agent-avanzado")));
+    QVERIFY(!names(backend->toolSchemasForTest()).contains(QStringLiteral("web_fetch")));
+    QVERIFY(!backend->desktopEscalationAllowed());
+    app.stopAgent();
+}
+
 void AppControllerTests::computerUseSandwichRemainsExperimentalAndOptIn()
 {
     AppController app;
@@ -4692,6 +4751,32 @@ void AppControllerTests::charlaProfileLaunchesWithVoicePlan()
     QVERIFY(!app.charlaVoicePlanAtLaunchForTest(QStringLiteral("sys-charla-jarvis-qwen38-27b")));
     QVERIFY(!app.charlaVoicePlanAtLaunchForTest(QStringLiteral("sys-qwen38-27b-udq4-131k")));
     QVERIFY(!app.charlaVoicePlanAtLaunchForTest(QString()));
+}
+
+void AppControllerTests::charlaOffersDailyDigestOncePerDay()
+{
+    const QDate today(2026, 11, 30);
+    // Primera Charla del día, con todo habilitado: se ofrece.
+    QVERIFY(AppController::shouldOfferDailyDigest(true, true, true, QDate(), today));
+    QVERIFY(AppController::shouldOfferDailyDigest(true, true, true, today.addDays(-1), today));
+    // Ya se ofreció hoy, o falta algo: no.
+    QVERIFY(!AppController::shouldOfferDailyDigest(true, true, true, today, today));
+    QVERIFY(!AppController::shouldOfferDailyDigest(false, true, true, QDate(), today));
+    QVERIFY(!AppController::shouldOfferDailyDigest(true, false, true, QDate(), today));  // sin modo JARVIS no hay tools
+    QVERIFY(!AppController::shouldOfferDailyDigest(true, true, false, QDate(), today));  // Google desconectado
+
+    // El pedido nombra la tool y exige esperar el sí antes de ejecutar sugerencias.
+    const QString es = AppController::dailyDigestPrompt(QStringLiteral("es"));
+    QVERIFY(es.contains(QStringLiteral("google_daily_digest")));
+    QVERIFY(es.contains(QStringLiteral("no ejecutes nada hasta que te diga que sí")));
+    QVERIFY(AppController::dailyDigestPrompt(QStringLiteral("en")).contains(QStringLiteral("do not run anything")));
+
+    // Por defecto prendido, y apagable.
+    AppController app;
+    QVERIFY(app.charlaProactiveDigest());
+    app.setCharlaProactiveDigest(false);
+    QVERIFY(!app.charlaProactiveDigest());
+    app.setCharlaProactiveDigest(true);
 }
 
 QTEST_MAIN(AppControllerTests)

@@ -697,4 +697,9 @@ ApiResult GoogleWorkspaceApi::sendOnce(Capability capability, const QString &acc
     return {true, status, document.object(), {}};
 }
 
+QString rfc3339(const QDateTime &dateTime)
+{
+    return dateTime.toOffsetFromUtc(dateTime.offsetFromUtc()).toString(Qt::ISODateWithMs);
+}
+
 } // namespace GoogleWorkspaceSecurity

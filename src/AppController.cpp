@@ -6524,7 +6524,7 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
     b->setPermissionRules(m_agentPermRules);
     b->setAgentTuning(m_agentSystemPrompt, m_agentTemperature >= 0.0 ? m_agentTemperature : m_resolvedProfileTemperature);
     if (auto *cb = qobject_cast<LlamaAgentBackend *>(b)) {
-        cb->setDisabledTools(m_agentDisabledTools);
+        setAgentDisabledTools(cb, m_agentDisabledTools);
         cb->setTeacherConfig(m_agentTeacherUrl, m_agentTeacherModel, m_agentTeacherKey);
         cb->setAuxiliaryServerConfig(m_agentAuxiliaryUrl, m_agentAuxiliaryEmbeddingModel,
                                      m_agentAuxiliaryRerankModel, m_agentAuxiliaryKey);
@@ -6533,6 +6533,7 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
         cb->setWebProviders(webProviderConfigs());
         cb->setMailAutoSend(m_mailAutoSend);
         cb->setHitlDestructive(m_hitlDestructive);
+        cb->setDecisionJudgeUrl(decisionJudgeUrl());
         cb->setVisionAvailable(m_serverHasVision);
         cb->setForceTextTools(ToolCallingSupport::shouldForceTextTools(m_activeProfileToolSupport));
     }
@@ -7276,7 +7277,7 @@ void AppController::setAgentToolEnabled(const QString &name, bool enabled)
     else if (!isDisabled) m_agentDisabledTools.append(name);
     writeSetting(QStringLiteral("agent/disabledTools"), m_agentDisabledTools);
     if (auto *cb = qobject_cast<LlamaAgentBackend *>(m_agentBackend))
-        cb->setDisabledTools(m_agentDisabledTools);   // efectivo en el próximo turno
+        setAgentDisabledTools(cb, m_agentDisabledTools);   // efectivo en el próximo turno
     emit agentToolsChanged();
 }
 
@@ -7333,6 +7334,25 @@ void AppController::setActiveAgentProfileId(const QString &id)
 // Capacidades (tools) + directivas de un perfil → backend. El estado de thinking
 // lo controla el checkbox global de la app; un preset no debe activarlo solo.
 // Sin tocar approval/tuning. Expande el sentinel "*" (todo el catálogo).
+// Única puerta para fijar las tools apagadas de un agente. Si hay una Task en
+// curso sobre el agente principal, su recorte manda (m_taskToolLock): sendToAgent
+// re-aplica el perfil en cada turno y antes eso devolvía las tools que la Task
+// había sacado. La escalada de escritorio (pedido de computer use con un perfil
+// sin desktop_*) sólo vale fuera de una Task que recorta.
+void AppController::setAgentDisabledTools(LlamaAgentBackend *cb, QStringList disabled)
+{
+    if (!cb) return;
+    const bool taskLocked = cb == m_agentBackend && m_taskToolLock != TaskToolLock::None;
+    if (taskLocked && m_taskToolLock == TaskToolLock::Exact) {
+        disabled = m_taskToolLockList;
+    } else if (taskLocked) {
+        for (const QString &t : std::as_const(m_taskToolLockList))
+            if (!disabled.contains(t)) disabled << t;
+    }
+    cb->setDisabledTools(disabled);
+    cb->setDesktopEscalationAllowed(!taskLocked);
+}
+
 void AppController::applyAgentProfileCaps(LlamaAgentBackend *cb, const AgentProfile &ap)
 {
     if (!cb) return;
@@ -7359,7 +7379,7 @@ void AppController::applyAgentProfileCaps(LlamaAgentBackend *cb, const AgentProf
         // default. An explicit tools.exclude remains the opt-out switch.
         disabled.removeAll(QStringLiteral("worker_call"));
     }
-    cb->setDisabledTools(disabled);
+    setAgentDisabledTools(cb, disabled);
     // El sandwich es experimental y queda siempre apagado al cambiar de
     // perfil; sólo un HarnessSpec explícito puede volver a activarlo.
     cb->setComputerUseSandwich(false);
@@ -7648,7 +7668,7 @@ void AppController::applyHarnessPhase(const QString &phase)
     // Idem con las tools: si una fase apagó run_shell, la siguiente (sin
     // override) tiene que devolver el set del spec base.
     if (phased.tools.set && !phased.tools.include.contains(QStringLiteral("*")))
-        cb->setDisabledTools(HarnessTools::disabledFrom(HarnessTools::resolve(phased.tools)));
+        setAgentDisabledTools(cb, HarnessTools::disabledFrom(HarnessTools::resolve(phased.tools)));
 }
 
 // Resuelve el tuning (systemExtra + temperatura) que se le pasa al backend.
@@ -10352,11 +10372,15 @@ void AppController::applyTaskAgentPermissions(const QVariantMap &task)
                 disabled << tool;
         }
         cb->setDisabledTools(disabled);
+        m_taskToolLock = TaskToolLock::Exact;
+        m_taskToolLockList = disabled;
     } else {
         QStringList disabled;
         if (productionSafety)
             disabled = TaskSecurityPolicy::disabledTools(task, LlamaAgentBackend::toolCatalog());
         cb->setDisabledTools(disabled);
+        m_taskToolLock = productionSafety ? TaskToolLock::Forbid : TaskToolLock::None;
+        m_taskToolLockList = disabled;
     }
     cb->setMcpToolsEnabled(!pureDesktop);
     if (pureDesktop) {
@@ -10371,6 +10395,8 @@ void AppController::clearTaskAgentPermissions()
 {
     m_agentTaskScope.clear();
     m_agentTaskFolders.clear();
+    m_taskToolLock = TaskToolLock::None;
+    m_taskToolLockList.clear();
     if (auto *cb = qobject_cast<LlamaAgentBackend *>(m_agentBackend)) {
         cb->setTaskAutoApprove(false);
         cb->clearTaskScope();
@@ -22982,6 +23008,9 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             if (!ap.id.isEmpty())
                 applyAgentProfileCaps(agent, ap);
         }
+        // El benchmark mide el perfil tal cual: el prompt de LHA-1 dice "no uses
+        // ... escritorio" y eso llegó a habilitar desktop_* contra la sesión real.
+        agent->setDesktopEscalationAllowed(false);
 
         QMap<QString, QVariant> mergedMcp;
         for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
@@ -27910,6 +27939,50 @@ void AppController::setCharlaAgentMode(bool on)
     writeSetting(QStringLiteral("charla/agentMode"), on);
 }
 
+QString AppController::decisionJudgeUrl() const
+{
+    return readSetting(QStringLiteral("agent/decisionJudgeUrl")).toString().trimmed();
+}
+
+void AppController::setDecisionJudgeUrl(const QString &url)
+{
+    writeSetting(QStringLiteral("agent/decisionJudgeUrl"), url.trimmed());
+    if (auto *cb = qobject_cast<LlamaAgentBackend *>(m_agentBackend))
+        cb->setDecisionJudgeUrl(url.trimmed());
+}
+
+bool AppController::charlaProactiveDigest() const
+{
+    return readSetting(QStringLiteral("charla/proactiveDigest"), true).toBool();
+}
+
+void AppController::setCharlaProactiveDigest(bool on)
+{
+    writeSetting(QStringLiteral("charla/proactiveDigest"), on);
+}
+
+bool AppController::shouldOfferDailyDigest(bool enabled, bool agentMode, bool googleConnected,
+                                           const QDate &lastOffered, const QDate &today)
+{
+    // Una vez por día: abrir y cerrar Charla diez veces no repite el resumen.
+    return enabled && agentMode && googleConnected && today.isValid()
+        && (!lastOffered.isValid() || lastOffered < today);
+}
+
+QString AppController::dailyDigestPrompt(const QString &language)
+{
+    // Va como un turno más del usuario: el agente decide cómo decirlo, y las
+    // sugerencias siguen el camino de aprobación de siempre (por voz: "¿Lo hago?").
+    if (language.startsWith(QLatin1String("en")))
+        return QStringLiteral("[Ingi proactive] Charla just started. Call google_daily_digest and tell me "
+                              "the most important things for today in two or three short sentences. If "
+                              "there are suggestions, offer only the first one and wait for my answer: do "
+                              "not run anything until I say yes.");
+    return QStringLiteral("[Ingi proactivo] Empezó la charla. Usá google_daily_digest y contame en dos o "
+                          "tres frases cortas lo más importante de hoy. Si hay sugerencias, ofrecé sólo "
+                          "la primera y esperá mi respuesta: no ejecutes nada hasta que te diga que sí.");
+}
+
 QString AppController::charlaAgentProfileId() const
 {
     return readSetting(QStringLiteral("charla/agentProfileId"),
@@ -28504,6 +28577,26 @@ void AppController::startCharla()
     }
     applyCharlaVoiceModeToAgent(true);
     m_voice->start();
+
+    const QDate today = QDate::currentDate();
+    if (shouldOfferDailyDigest(charlaProactiveDigest(), charlaAgentMode(),
+                               googleWorkspaceConnected(),
+                               readSetting(QStringLiteral("charla/lastDigestDate")).toDate(),
+                               today)) {
+        writeSetting(QStringLiteral("charla/lastDigestDate"), today);
+        const QString prompt = dailyDigestPrompt(m_language);
+        qInfo().noquote() << QStringLiteral("[charla] Ingi proactivo: ofrezco el resumen del día");
+        if (m_agentBackend && m_agentBackend->running()) {
+            QTimer::singleShot(800, this, [this, prompt]() {
+                if (m_charlaActive && m_charlaPendingTranscript.isEmpty())
+                    dispatchCharlaTranscript(prompt);
+            });
+        } else {
+            // El agente está arrancando: lo manda onAgentRunning apenas quede listo.
+            m_charlaPendingTranscript = prompt;
+            m_charlaUseAgent = true;
+        }
+    }
 }
 
 QVariantList AppController::charlaTuneRecommendations() const

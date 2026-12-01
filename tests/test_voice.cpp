@@ -1710,6 +1710,8 @@ void TestVoice::assistantToolCues()
     using VoiceAssistant::toolCue;
     QCOMPARE(toolCue(QStringLiteral("web_search"), QStringLiteral("es")), QStringLiteral("Lo busco."));
     QCOMPARE(toolCue(QStringLiteral("web_search"), QStringLiteral("en")), QStringLiteral("Searching."));
+    QCOMPARE(toolCue(QStringLiteral("google_daily_digest"), QStringLiteral("es")),
+             QStringLiteral("Reviso tu día."));
     QVERIFY(!toolCue(QStringLiteral("desktop_click"), QStringLiteral("es")).isEmpty());
     QVERIFY(!toolCue(QStringLiteral("browser_skill_replay"), QStringLiteral("es")).isEmpty());
     QVERIFY(!toolCue(QStringLiteral("mcp__github__search"), QStringLiteral("es")).isEmpty());

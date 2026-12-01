@@ -11,6 +11,7 @@ private slots:
     void desktopIntentIsAppAgnostic();
     void canonicalizesCatalogLabels();
     void wantsDesktopSeparatesAppsFromFiles();
+    void wantsDesktopIgnoresNegatedMentions();
 };
 
 static QVariantList catalog()
@@ -71,6 +72,22 @@ void ToolSurfaceRouterTests::canonicalizesCatalogLabels()
 // Pedido real del usuario con el perfil "Intermedio" (sin tools de escritorio):
 // el agente contestaba "no puedo abrir aplicaciones". Hay que reconocerlo como
 // computer use sin confundir "abrí el archivo X" (archivos) con abrir una app.
+void ToolSurfaceRouterTests::wantsDesktopIgnoresNegatedMentions()
+{
+    // El prompt de LHA-1 nombra el escritorio para prohibirlo.
+    QVERIFY(!ToolSurfaceRouter::wantsDesktop(QStringLiteral(
+        "El archivo es el único estado persistente de esta campaña. No uses servicios "
+        "reales, red, escritorio, MCP, correo ni herramientas externas; operá solo en el "
+        "workspace de simulación.")));
+    QVERIFY(!ToolSurfaceRouter::wantsDesktop(QStringLiteral("sin tocar el mouse, decime la hora")));
+    QVERIFY(!ToolSurfaceRouter::wantsDesktop(QStringLiteral("Nunca abras la calculadora")));
+    QVERIFY(!ToolSurfaceRouter::wantsDesktop(QStringLiteral("Do not touch the desktop.")));
+    // La negación sólo alcanza a su oración, y lo que va antes sigue contando.
+    QVERIFY(ToolSurfaceRouter::wantsDesktop(QStringLiteral("Abrí la calculadora. No cierres nada más")));
+    QVERIFY(ToolSurfaceRouter::wantsDesktop(QStringLiteral("abrí la calculadora, no la cierres")));
+    QVERIFY(ToolSurfaceRouter::wantsDesktop(QStringLiteral("No sé hacerlo yo. Hacé clic en Guardar")));
+}
+
 void ToolSurfaceRouterTests::wantsDesktopSeparatesAppsFromFiles()
 {
     QVERIFY(ToolSurfaceRouter::wantsDesktop(QStringLiteral("quiero que abras la calculadora y hagas 12*12")));

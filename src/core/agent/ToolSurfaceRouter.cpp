@@ -54,9 +54,34 @@ QString ToolSurfaceRouter::canonicalGroup(const QString &label)
     return {};
 }
 
+// Lo afirmativo del pedido: en cada oración, lo que está ANTES de la primera
+// negación. "No uses servicios reales, red, escritorio" (prompt de LHA-1) no es
+// un pedido de escritorio; contarlo habilitó desktop_* contra la sesión real.
+// Conservador a propósito: equivocarse acá sólo cuesta no escalar.
+static QString affirmativeText(const QString &prompt)
+{
+    static const QRegularExpression sentences(QStringLiteral("[.;:!?\\n]+"));
+    static const QStringList negations{
+        QStringLiteral(" no "), QStringLiteral(" sin "), QStringLiteral(" nunca "),
+        QStringLiteral(" ni "), QStringLiteral(" jamas "), QStringLiteral(" tampoco "),
+        QStringLiteral(" without "), QStringLiteral(" never "), QStringLiteral(" dont "),
+        QStringLiteral(" don t "), QStringLiteral(" do not "), QStringLiteral(" not ")};
+    QStringList parts;
+    for (const QString &raw : prompt.split(sentences, Qt::SkipEmptyParts)) {
+        const QString s = QLatin1Char(' ') + normalized(raw) + QLatin1Char(' ');
+        qsizetype cut = s.size();
+        for (const QString &n : negations) {
+            const qsizetype i = s.indexOf(n);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        parts << s.left(cut);
+    }
+    return QLatin1Char(' ') + parts.join(QLatin1Char(' ')).simplified() + QLatin1Char(' ');
+}
+
 bool ToolSurfaceRouter::wantsDesktop(const QString &prompt)
 {
-    const QString text = QLatin1Char(' ') + normalized(prompt) + QLatin1Char(' ');
+    const QString text = affirmativeText(prompt);
     if (text.trimmed().isEmpty()) return false;
     // Señales inequívocas de escritorio.
     static const QStringList direct{

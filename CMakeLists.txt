@@ -109,6 +109,7 @@ set(CORE_SOURCES
     src/core/google/GoogleWorkspaceSecurity.cpp
     src/core/google/GoogleWorkspaceAuth.cpp
     src/core/google/GoogleWorkspaceApi.cpp
+    src/core/google/ProactiveDigest.cpp
     src/core/profiles/HarnessSpec.cpp
     src/core/profiles/HarnessEngine.cpp
     src/core/profiles/ProfileTypes.cpp
@@ -124,6 +125,7 @@ set(CORE_SOURCES
     src/core/agent/McpClient.cpp
     src/core/agent/AgentToolRunner.cpp
     src/core/agent/SubAgentRunner.cpp
+    src/core/agent/DecisionJudge.cpp
     src/core/agent/AgentEventLog.cpp
     src/core/agent/AgentRunStore.cpp
     src/core/agent/AgentDeliverableStore.cpp
@@ -265,10 +267,12 @@ set(HEADERS
     src/core/google/GoogleWorkspaceSecurity.h
     src/core/google/GoogleWorkspaceAuth.h
     src/core/google/GoogleWorkspaceApi.h
+    src/core/google/ProactiveDigest.h
     src/core/agent/ReasoningWire.h
     src/core/agent/McpClient.h
     src/core/agent/AgentToolRunner.h
     src/core/agent/SubAgentRunner.h
+    src/core/agent/DecisionJudge.h
     src/core/agent/AgentEventLog.h
     src/core/agent/AgentRunStore.h
     src/core/agent/AgentDeliverableStore.h
