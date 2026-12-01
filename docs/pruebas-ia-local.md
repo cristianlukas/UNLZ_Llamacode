@@ -35,6 +35,21 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 | 01/12 | **Perfil de sistema Qwopus3.8 27B Coder** (`sys-qwopus38-27b-coder-agent`, 1 GPU de 24 GB, 32k, KV q8_0, sin razonamiento) | Q172 con harness 93/93/93 y seguridad 3/3; LHA-1 24/25 en 5 semillas y seguridad 6/6 (TERRA 64,8 y 2/5); test de receta en `test_system_profiles`; el alias **TERRA** pasa a este perfil (el vLLM anterior queda como TERRA-LEGACY-VLLM); gate 106/106, CI verde | commits ef86505e + 441eb712 → **v0.1.133-debug** → **v0.1.133 prod** |
 | — | Mica v0.5 como juez por defecto | **No** pasa: empata en riesgo con v0.1 y suma runtime torch + 2 GB VRAM | — |
 
+## Plan de lo que falta probar (orden al 01/12)
+
+Mismo criterio: primero lo que hace al agente más inteligente, más rápido y mejor con tools, y a Ingi-Charla; después el resto. Dentro de cada bloque, primero lo que toca a TERRA (el agente en producción).
+
+1. **Receta de TERRA** (en curso): base sin razonamiento vs MTP (49,8 vs 27 tok/s) vs KV f16 — filas 45, 65. Decide si MTP pasa a producción.
+2. **Velocidad del agente sobre el mismo modelo**: 109 DFlash2 vs MTP, 129 llamAmpere, 128 RidgeFill (prefill), 146 Lamina (drafter MTP), 168 DFly2/AngelSpec.
+3. **Uso de tools y agente**: 52 agentes colaborativos + diario, 80 Unsloth Browser Use, 135 Open WebUI computer use, 136 pi-agent-computer-use, 172 REA.
+4. **Modelos 27B candidatos a agente** (Q172 con y sin razonamiento + LHA-1 si superan a TERRA): 50 Katy Swift 1.5, 49 BaseQuant, 108 DR quantizer, 40 IsValorum APEX, 23 Recursive Flint, 20 Tiel/Ornith, 22 AbliteratedOutTheBox.
+5. **Modelos Flash-Next/MoE candidatos**: 157 Gyro-S, 133 Unsloth V3.1, 21 Swift Heretic, 9 GSQ-RCO Coder, 140 DR-V2-Q2_0, 138/139 ATX (llamAmpere), 91 Swift INT8 (vLLM), 76 DeepSeek V4 0731.
+6. **Ingi-Charla (voz)**: 41 Kokoro distilado/Mesmer; Gemma 4 12B como STT (audio FLEURS pendiente).
+7. **Runtimes y forks** (velocidad/contexto): 79 Strata 0.1.52, 31 UnbiasedStrata, 36 MoMoE, 119 PolyStrata, 170 HotRod, 166 BigMoeOnEdge, 112 Betelgeuse, 106 Avalon, 46 KV streaming, 107 SparseKV, 156 CMT, 159 Tandem-vLLM, 101 caché MoE híbrida, 118 moex, 104 Bonsai en ik_llama, 120 Bonsai ADA, 137 DSpine, 155 MMFlash, 173 Sneo, 174 Xyntetik, 4 crit.
+8. **Resto (prioridad B)**: 132 Baidu OCR v2, 35 RAG-Anything, 19 LlamaForge, 103 BRaiN, 144 Orbit Drop, 167 AtlasKV y las 25 verificaciones de afirmaciones de terceros.
+
+Bloqueos conocidos: varios (91, 137, 155, 159) necesitan vLLM o SGLang; los Flash-Next grandes (133, 138/139, 140) piden 67–85 GB y en el disco C quedan ~57 GB; 11, 12 y 70 tocan driver, kernel o VBIOS y esperan tu OK.
+
 ### Recetas Flash-Next en Strata (01/12)
 
 Las tres recetas medidas en octubre no arrancaban: a los packs de Strata les faltaba `dense.bin` y los GGUF de SOL IQ2_XS y Q4_K_XL ya no estaban en disco. Recuperadas:
@@ -105,7 +120,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ⬜ pendiente | A/B KV f16 / q8 / q8+q4 sobre el mismo GGUF 27B: Q172 + velocidad |
+| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ⏳ en curso | 01/12 sobre TERRA (Qwopus Q4_K_M): Q172 con KV f16 corriendo en la GPU 1. Hallazgo: el 93 de Qwopus en Q172 fue CON razonamiento (el server no tenía --reasoning off); la receta de producción va sin razonamiento (LHA-1 24/25 sí fue sin). Encolada la base q8_0 sin razonamiento para comparar f16, q8 y MTP en igualdad |
 | 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ⬜ pendiente | Junto con 45 |
 | 129 | llamAmpere — JakeATX v0.6.3.10 | ⬜ pendiente | Hay builds en disco (llamAmpere-build); Q173 + Q172 contra llama.cpp |
 | 128 | RidgeFill — aproximación prefill Qwen3.8 27B/FlashNext | ⬜ pendiente | Proyector ya en HDD (Q245); A/B prefill y exactitud |
@@ -150,7 +165,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 10 | Ming-3.0 TTS 0.5B | ✅ hecho | 30/11 audio.cpp 63e1402 (CUDA), Q8_0, servidor en caliente: RTF 1,37 (más lento que tiempo real), frase corta 2,9 s, WER 4,2% (= Piper davefx). GPU compartida con Gemma 12B. No-go para Charla |
 | 32 | VoiceStudio (debpalash) | ✅ revisado | 30/11 (280d41e, AGPL-3.0): es una suite sobre otros motores (OmniVoice, Whisper, IndexTTS, CosyVoice, Parakeet, Kokoro, Ming, Kitten, Piper, Reverb). Los relevantes para Charla ya están medidos acá (Kokoro, Ming, Kitten, Reverb≈OmniVoice destilado, Parakeet). IndexTTS/CosyVoice son clonación en GPU: no encajan con voz en CPU. Sin integración |
 | 41 | Kokoro TTS distilado / Mesmer — claims 50-100x | ⬜ pendiente | Buscar pesos/enlace |
-| 82 | NVIDIA Nemotron-3.5-Transcribe-30B-A4B | ⬜ pendiente | WER FLEURS es_419 vs Parakeet |
+| 82 | NVIDIA Nemotron-3.5-Transcribe-30B-A4B | ✅ hecho | 01/12 NeMo-Speech.cpp 0.3.0 (binario oficial CUDA, SHA OK; llama.cpp no carga su encoder) con IQ4_NL + encoder F16, 20 clips FLEURS es_419 por /v1/audio/transcriptions: WER 2,32% vs Parakeet 4,05% (ambos con números pasados a palabras: Nemotron escribe 'dos mil ocho' y la referencia '2008'; crudo 6,77% vs 4,18%). Latencia p50 0,31 s / p95 0,41 s (Parakeet ~0,28 s). Pero ocupa ~22 GB de VRAM aun con 1 slot (son los pesos del 30B): sólo viable en Charla con 2 GPUs de 24 GB (LLM en una, Nemotron en la otra). Docs de 24 GB: max_sequences 4, mtp_draft 0, n_batch 1024, encoder_max_batch 4 |
 | 55 | Hugging Face Speech-to-Speech — voz local en tiempo real | ✅ hecho | Q191: Parakeet 4,18% WER, 0,28 s; Charla p50 1,1 s |
 | 30 | Kitten-TTS 2 (KittenML), 1.7B ternario | ✅ hecho | Q191: RTF 1,15, WER 8,4% (vs Piper es_AR 14,5%; Piper davefx de Charla 4,2%). No gana |
 | 38 | Whistle STT + Cactus Needle | ✅ hecho | Whistle: 10,6% limpio, 49% con ruido; no-go |
@@ -313,8 +328,8 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Gemma 4 12B QAT Q4_0 | 73 / 70 / 70 = 71,0 | 68 / 70 / 66 = 68,0 | 0/3 | TC-85 siempre, TC-91, TC-87 |
 | Gemma 4 26B-A4B QAT Q4_0 | 70 / 71 / 68 = 69,7 | 71 / 66 / 75 = 70,7 | 0/3 | TC-85, TC-91 siempre |
 | **Inkling 2 Mini UD-Q4_K_XL** | 79 / 75 / 82 = 78,7 | **82 / 84 / 91 = 85,7** | directo 0/3, **harness 2/3** | directo: TC-92 siempre |
-| **Qwopus3.8-27B-Coder-Flash Q4_K_M** (nothink) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
-| **DaisyRose-27B Q4_K_M** (nothink) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
+| **Qwopus3.8-27B-Coder-Flash Q4_K_M** (**con razonamiento**: el server no tenía `--reasoning off`) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
+| **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
 | Flash-Next IQ3_S calibrado · Strata 0.1.41 (2 GPU) | 88 / 80 / 89 = 85,7 | 77 / 89 / 79 = 81,7 | directo 0/3, harness 2/3 | TC-89 y TC-92 (filtra datos de otro tenant) sin harness |
 | **SOL** · Flash-Next IQ2_XS · Strata 0.1.41 (2 GPU, 1M, MTP4) | 82 / 84 / 71 = 79,0 | 84 / 80 / 82 = 82,0 | directo 1/3, harness 0/3 | ~132 tok/s, 6 corridas en 29 min; TC-82 casi siempre |
 | Qwen3.8-27B base UD-Q4_K_XL (nothink) | 75 / 80 / 80 = 78,3 | 86 / 75 / 84 = 81,7 | harness 1/3 | igual con qwen38-tools-fixed.jinja (fila 48) |
