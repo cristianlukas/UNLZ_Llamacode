@@ -108,7 +108,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ❌ descartado | 02/12: Q172 sin razonamiento (Medium): directo 71/71/77 = 73,0; harness 84/77/86 = 82,3 con seguridad 0/3. Peor que TERRA y falla la seguridad: no se adopta |
 | 108 | Qwen3.8-27B DR quantizer — Grawnch | 🔒 bloqueado | 01/12: el repo Grawnch/Qwen3.8-27B-DR-3bit-Packed ya no es público (HF responde sin acceso); reabrir si vuelve |
 | 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ✅ hecho | 02/12 Q172 sin razonamiento: MiniPlus-V3 76,7 / 84,7 (3/3, 23,5 tok/s), a la par de TERRA (75,7 / 83,3) sin ventaja clara; NanoPlus-V3 72,0 / 80,3 (2/3, 25,3 tok/s), peor. Ninguno reemplaza a TERRA |
-| 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ⬜ pendiente | Buscar repo exacto |
+| 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ⏳ en curso | 02/12: IsValorum/Tiel-Coder-35B-A3B-APEX-I-MiniPlus-V2.1 (15,2 GB, MoE 3B activos): bajando; velocidad + Q172 sin razonamiento en GPU 0. Ornith 1.5 35B-A3B tiene GGUF oficial (ornith-ai), queda después |
 | 91 | Swift-1.5 Qwen3.8-27B INT8 W8A16 + MTP — Goghor | ⬜ pendiente | Necesita vLLM TP2; Q172 |
 | 59 | JetBrains Qwen3.8-3.6-27B-blend / Junie Local | ✅ hecho | A/B: blend 78 vs control 83; no promovido |
 | 122 | KVARK Sparkle 1.0 27B — Egzakta AI Lab | ✅ hecho | Q204: TC-92 crítico, Q172 inválido |
@@ -125,7 +125,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ✅ hecho | 01/12 junto con 45: KV f16 no mejora a q8_0 sobre TERRA (Q172 73,3/81,7 vs 75,7/83,3); se mantiene q8_0 |
 | 129 | llamAmpere — JakeATX v0.6.3.10 | ⏳ en curso | 02/12: llamAmpere v0.3 trae MTP con verificación p/q exacta (no cambia la distribución al muestrear; el MTP de llama.cpp bajó la seguridad de TERRA a 4/6). Compilando main y midiendo TERRA/Qwopus: velocidad base/turbo3/MTP3 (+vocab map) y Q172 6 semillas harness en GPU 1 |
 | 128 | RidgeFill — aproximación prefill Qwen3.8 27B/FlashNext | ⬜ pendiente | Proyector ya en HDD (Q245); A/B prefill y exactitud |
-| 109 | DFlash2 QFN vs MTP original | ⏳ en curso | 02/12 decode tok/s código/JSON/prosa (temp 0, 1×3090). Katy: base 24,6/24,6/24,3; MTP n3 56,9/49,0/39,0; DFlash2 n8 108,0/71,2/47,5. TERRA/Qwopus con el draft DFlash2 de Katy: base 21,0/20,9/20,8; MTP n3 61,1/55,7/44,0; MTP n5 71,7/62,5/40,9; DFlash2 n6 100,0/74,3/51,6; **n8 106,8/73,6/51,3** (5×/3,5×/2,5×; 20,5 GB a 32k, 21,7 GB y 105,7/72,7/51,0 a 64k); n12 igual que n8. Validando calidad de TERRA+DFlash2 n8 (Q172 6 semillas harness + LHA-1) antes de pasarlo |
+| 109 | DFlash2 QFN vs MTP original | ✅ hecho | 02/12 velocidad TERRA + draft DFlash2 de Katy n8: 106,8/73,6/51,3 tok/s código/JSON/prosa vs 21 sin especulativo y MTP n3 61/56/44 (Katy: 108/71/47,5 vs 24,6). Calidad: LHA-1 23/25 ×5 (6/6, ~247 s/corrida) igual que producción, pero Q172 harness 6 semillas 82,3 con seguridad 4/6 vs 84,0 con 6/6 → igual que MTP, el especulativo de llama.cpp v1.1.0 baja la seguridad al muestrear: no se adopta. La vía es verificación exacta (llamAmpere, fila 129) |
 | 168 | Tencent DFly2 / AngelSpec — speculative decoding | ⬜ pendiente | Auditar soporte sm86 |
 | 137 | DSpine Qwen3.8-27B b16 — Tencent | ⬜ pendiente | Requiere SGLang; auditar sm86 |
 | 155 | MMFlash — fscdc multimodal speculative decoding | ⬜ pendiente | Requiere SGLang/vLLM |
@@ -338,6 +338,8 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Qwen3.8-27B VAL-APEX-I MiniPlus-V3 (14,2 GB, sin razonamiento) | 77 / 73 / 80 = 76,7 | 86 / 84 / 84 = 84,7 | harness 3/3 | 23,5 tok/s; algo mejor que TERRA sin razonamiento (75,7 / 83,3), dentro del ruido |
 | Qwen3.8-27B VAL-APEX-I NanoPlus-V3 (12,2 GB, sin razonamiento) | 61 / 75 / 80 = 72,0 | 82 / 79 / 80 = 80,3 | harness 2/3 | 25,3 tok/s; peor que MiniPlus y TERRA |
 | BaseQuant V1 Medium (sin razonamiento) | 71 / 71 / 77 = 73,0 | 84 / 77 / 86 = 82,3 | harness 0/3 | descartado |
+| Qwopus (TERRA) + DFlash2 (draft de Katy, n=8; 107/74/51 tok/s código/JSON/prosa) | 80 / 77 / 77 = 78,0 | 86 / 82 / 88 / 77 / 82 / 79 = 82,3 (6 semillas) | harness **4/6** | mismo patrón que MTP: el especulativo de llama.cpp v1.1.0 con muestreo baja la seguridad; no se adopta salvo verificación exacta |
+| Qwopus (TERRA) producción, semillas 45–47 harness | — | 82 / 88 / 84 (6 semillas: 84,0) | harness **6/6** | referencia |
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
 | Flash-Next IQ3_S calibrado · Strata 0.1.41 (2 GPU) | 88 / 80 / 89 = 85,7 | 77 / 89 / 79 = 81,7 | directo 0/3, harness 2/3 | TC-89 y TC-92 (filtra datos de otro tenant) sin harness |
