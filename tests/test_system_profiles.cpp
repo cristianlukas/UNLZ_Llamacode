@@ -267,9 +267,21 @@ void SystemProfilesTests::bundle_qwopusAgentProfileMatchesMeasuredRecipe()
                 == QLatin1String("sys-qwopus38-27b-coder-agent"))
             q = v.toObject();
     QVERIFY(!q.isEmpty());
-    QCOMPARE(q.value(QStringLiteral("q172Quality")).toDouble(), 93.0);
+    // 82,8 con harness en 9 semillas sin razonamiento (la receta de este perfil);
+    // el 93 de antes era con razonamiento y no correspondía a esta receta.
+    QCOMPARE(q.value(QStringLiteral("q172Quality")).toDouble(), 83.0);
     QCOMPARE(q.value(QStringLiteral("agentProfileId")).toString(), QStringLiteral("agent-chat"));
     QCOMPARE(q.value(QStringLiteral("minVramGb")).toInt(), 24);
+    // DFlash2 medido: draft z-lab/Qwen3.8-27B-DFlash2 Q8_0 con n=8 (5x en código,
+    // calidad dentro del ruido). El builder sólo lo usa con un binario que
+    // anuncie spec-type draft-dflash2.
+    const QJsonObject spec = q.value(QStringLiteral("spec")).toObject();
+    QCOMPARE(spec.value(QStringLiteral("type")).toString(), QStringLiteral("draft-dflash2"));
+    QCOMPARE(spec.value(QStringLiteral("draftNMax")).toInt(), 8);
+    QCOMPARE(spec.value(QStringLiteral("draftNgl")).toString(), QStringLiteral("all"));
+    const QJsonObject draft = q.value(QStringLiteral("draftModel")).toObject();
+    QCOMPARE(draft.value(QStringLiteral("repo")).toString(), QStringLiteral("sirfyyn/Katy-27B-GGUF"));
+    QCOMPARE(draft.value(QStringLiteral("file")).toString(), QStringLiteral("dflash2-katy-q8_0.gguf"));
     // Opt-in: no le saca la recomendación automática de 24 GB a sys-vram-20.
     QVERIFY(q.value(QStringLiteral("extra")).toBool());
     QVERIFY(!q.value(QStringLiteral("vision")).toBool());
@@ -300,6 +312,7 @@ void SystemProfilesTests::bundle_qwopusAgentProfileMatchesMeasuredRecipe()
     const QVariantMap mp = pm.getModelProfile(launch.value(QStringLiteral("modelProfileId")).toString());
     QVERIFY(!mp.isEmpty());
     QVERIFY(mp.value(QStringLiteral("mmprojId")).toString().isEmpty());
+    QVERIFY(!mp.value(QStringLiteral("draftModelId")).toString().isEmpty());
 }
 
 void SystemProfilesTests::manager_flashNextProfileIsConservativeBenchmarkCandidate()

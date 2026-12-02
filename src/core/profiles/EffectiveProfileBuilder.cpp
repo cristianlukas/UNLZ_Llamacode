@@ -153,6 +153,17 @@ static bool supportsGemma4AssistantDraft(const LlamaBinary &bin)
     return build == 0 || build >= 9763;
 }
 
+// DFlash2 sólo rinde en binarios que lo implementan (FastLocalExperts): el
+// llama-server de producción de TERRA (9bd97fe) trae draft-dflash a secas y se
+// queda sin VRAM al cargar el mismo draft a 32k. El perfil declara el draft y el
+// builder lo usa sólo si el binario anuncia `spec-type:draft-dflash2`; si no,
+// el modelo arranca sin draft (misma calidad, velocidad de siempre).
+static bool dflash2DraftUnsupported(const ModelProfile &mp, const LlamaBinary &bin)
+{
+    return mp.specType == QLatin1String("draft-dflash2")
+        && !bin.supportsFlag(QStringLiteral("spec-type:draft-dflash2"));
+}
+
 static QString currentPlatformKey()
 {
 #if defined(Q_OS_WIN)
@@ -264,8 +275,9 @@ EffectiveProfile EffectiveProfileBuilder::build(const Context &ctx)
     // La aceptación del draft puede bajar con KV cuantizado, por lo que se avisa
     // y se deja que el benchmark mida el costo real.
     const bool specDecoding =
-        !ctx.model.specType.isEmpty()
-        || (!ctx.model.draftModelId.isEmpty() && ctx.draftModel.isAvailable);
+        !dflash2DraftUnsupported(ctx.model, ctx.binary)
+        && (!ctx.model.specType.isEmpty()
+            || (!ctx.model.draftModelId.isEmpty() && ctx.draftModel.isAvailable));
     applyRuntime(ctx.runtime, ctx.binary, args, result.warnings,
                  result.blockingErrors, specDecoding);
 
@@ -619,6 +631,12 @@ void EffectiveProfileBuilder::applyModel(const ModelProfile &mp,
             addFlag(bin, "--spec-draft-conf-min",
                     QString::number(mp.specDraftConfMin, 'f', 3), args, warnings);
         applyAdaptiveSpeculation(mp, bin, args, warnings, errors);
+    } else if (!mp.draftModelId.isEmpty() && dflash2DraftUnsupported(mp, bin)) {
+        warnings.append(QStringLiteral(
+            "El binario '%1' no soporta DFlash2 (spec-type draft-dflash2): el modelo "
+            "arranca sin draft, con la misma calidad y la velocidad de siempre. Para "
+            "usar el draft, elegí un llama-server con DFlash2 (FastLocalExperts).")
+            .arg(bin.name.isEmpty() ? bin.path : bin.name));
     } else if (!mp.draftModelId.isEmpty()) {
         if (!draft.isAvailable || draft.absolutePath.isEmpty()) {
             errors.append(QStringLiteral(

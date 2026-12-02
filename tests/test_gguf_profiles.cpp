@@ -89,6 +89,7 @@ private slots:
     void builder_parallelRuntimeEmitsConfiguredSlots();
     void builder_emitsSpecFlags();
     void builder_missingDraftIsBlocking();
+    void builder_dflash2DraftOnlyWithCapableBinary();
     void builder_rawDraftMtpRequiresDraftModel();
     void builder_emitsKatApexMtpWithMmproj();
     void builder_rawDsparkDoesNotRequireExternalDraftModel();
@@ -671,6 +672,55 @@ void CoreTests::builder_emitsSpecFlags()
     QVERIFY(i >= 0 && a[i + 1] == "all");
     QVERIFY(a.contains("--spec-draft-type-k"));
     QVERIFY(a.contains("--spec-draft-type-v"));
+}
+
+// TERRA declara un draft DFlash2: sólo se carga si el binario anuncia
+// spec-type:draft-dflash2 (FastLocalExperts). Con el runtime de producción
+// (draft-dflash a secas, sin VRAM para el draft) arranca sin draft y avisa,
+// sin error bloqueante, aunque el draft ni siquiera esté descargado.
+void CoreTests::builder_dflash2DraftOnlyWithCapableBinary()
+{
+    auto ctx = makeCtx();
+    ctx.model.draftModelId = "d1";
+    ctx.model.specType = "draft-dflash2";
+    ctx.model.specDraftNMax = 8;
+    ctx.model.specDraftNgl = "all";
+    ctx.draftModel.id = "d1";
+    ctx.draftModel.isAvailable = true;
+    ctx.draftModel.absolutePath = "C:/models/dflash2.gguf";
+
+    ctx.binary.supportedFlags = {QStringLiteral("--spec-draft-model"),
+                                 QStringLiteral("--spec-draft-n-max"),
+                                 QStringLiteral("--spec-draft-ngl"),
+                                 QStringLiteral("spec-type:draft-mtp"),
+                                 QStringLiteral("spec-type:draft-dflash")};
+    const EffectiveProfile plain = EffectiveProfileBuilder::build(ctx);
+    QVERIFY2(plain.blockingErrors.isEmpty(), qPrintable(plain.blockingErrors.join("\n")));
+    QVERIFY(!plain.effectiveArgs.contains(QStringLiteral("--spec-draft-model")));
+    QVERIFY(!plain.effectiveArgs.contains(QStringLiteral("--spec-draft-n-max")));
+    bool warned = false;
+    for (const QString &w : plain.warnings)
+        if (w.contains(QStringLiteral("DFlash2")))
+            warned = true;
+    QVERIFY2(warned, qPrintable(plain.warnings.join("\n")));
+
+    // Sin draft descargado y con binario sin DFlash2 tampoco bloquea.
+    auto missing = ctx;
+    missing.draftModel = CatalogModel{};
+    QVERIFY(EffectiveProfileBuilder::build(missing).blockingErrors.isEmpty());
+
+    ctx.binary.supportedFlags << QStringLiteral("spec-type:draft-dflash2");
+    const EffectiveProfile fle = EffectiveProfileBuilder::build(ctx);
+    QVERIFY2(fle.blockingErrors.isEmpty(), qPrintable(fle.blockingErrors.join("\n")));
+    const QStringList &a = fle.effectiveArgs;
+    int i = a.indexOf(QStringLiteral("--spec-draft-model"));
+    QVERIFY(i >= 0 && a.at(i + 1) == QStringLiteral("C:/models/dflash2.gguf"));
+    i = a.indexOf(QStringLiteral("--spec-draft-n-max"));
+    QVERIFY(i >= 0 && a.at(i + 1) == QStringLiteral("8"));
+    i = a.indexOf(QStringLiteral("--spec-draft-ngl"));
+    QVERIFY(i >= 0 && a.at(i + 1) == QStringLiteral("all"));
+    // llama.cpp detecta el tipo por la metadata del draft: no hace falta --spec-type.
+    QVERIFY(!a.contains(QStringLiteral("--spec-type")));
 }
 
 void CoreTests::builder_missingDraftIsBlocking()
