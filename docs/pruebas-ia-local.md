@@ -193,9 +193,9 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 138 | Qwen3.8 FlashNext Swift1.5 ATX-AI3 — llamAmpere | ⬜ pendiente | 85 GiB; Q172 vía llamAmpere |
 | 139 | Qwen3.8 FlashNext Swift1.5 ATX-AI4 — llamAmpere | ⬜ pendiente | Junto con 138 |
 | 140 | QFN DR-V2-Q2_0 — Grawnch | ⬜ pendiente | 67 GB; verificar split en 2×24 GB |
-| 157 | Qwen3.8 Flash-Next Gyro-S — AgentionAI | ⬜ pendiente | Gyro-S; Q172 |
+| 157 | Qwen3.8 Flash-Next Gyro-S — AgentionAI | ⏳ en curso | 02/12: Gyro-S está en agentionai/Qwen3.8-Flash-Next-Gyro-GGUF (TQ1_0 58,5 GB; 256 de 512 expertos por capa, 27,6 GiB en GPU → 2×3090). Llama.cpp normal no lo carga: compilando el fork gitlab agentionai-group/llama.cpp con CUDA, bajando el GGUF con hash; después velocidad + Q172 sin razonamiento |
 | 21 | Swift 1.5 Qwen Flash Next Heretic UD-IQ4_XS | ⬜ pendiente | Swift Heretic UD-IQ4_XS |
-| 9 | Qwen3.8 Flash-Next GSQ-RCO Coder GGUF | ⬜ pendiente | Coder GSQ-RCO; espacio y runtime |
+| 9 | Qwen3.8 Flash-Next GSQ-RCO Coder GGUF | ❌ no viable | 02/12 ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF sólo trae IQ1_M (58,4 GB, podado a 256 expertos por capa). En Strata 0.1.41 hizo falta: pack propio (iq_pack.py), perfil de expertos 48×256 (make_profile.py --no-base --n-expert 256; el incluido es 48×512 y también lo pide el split automático en 2 GPU), --spec ≥ 2 (borradores por sufijo; el MTP de IQ3_S es para 512 expertos), una sola GPU con --vram-reserve-mib 4096 y 64k. Así arranca pero da 9,4 tok/s de decode y 175 tok/s de prefill (TERRA 21-27 tok/s, IQ3_S en 2 GPU 75): no sirve como agente aunque saliera bien en Q172; se cortó antes de Q172 |
 | 61 | Gyro Coder Large — Qwen3.8 Flash-Next | ✅ hecho | Q152/Q161: no-go |
 | 63 | Qwen3.8 Flash-Next Huihui v2 UD-IQ4_XS vs ASTRA RCO IQ2_XS (Q154) | ✅ hecho | Cerrada no-go |
 | 114 | Gyro-M QFN — ensayo dual RTX3090 | ✅ hecho | Q156 sin promoción |
