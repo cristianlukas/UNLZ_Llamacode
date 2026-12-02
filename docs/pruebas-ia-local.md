@@ -78,6 +78,15 @@ Bloqueos conocidos: varios (91, 137, 155, 159) necesitan vLLM o SGLang; los Flas
 
 **Orden:** (0) runner `int_hard.py` (OpenAI-compatible, reanudable, guarda todo) + graders y generadores, smoke con TERRA; (1) A–D con TERRA (rápido, valida el arnés); (2) A–D con SOL y FN-IQ3S; (3) A–D con ASTRA de noche (es el más lento: ~5 min por problema con razonamiento); (4) E con los mejores dos y el híbrido. Estimado: ~2 h TERRA, ~3 h cada Flash-Next, ~8 h DeepSeek, ~4 h LHA-2.
 
+#### Resultados INT-H (A matemática, B lógica, C planificación; 154 problemas, temp 0.6, 32k de salida)
+
+| Modelo · modo | A (59) | B (30) | C (65) | Total | Tokens (mediana) | Horas | Aciertos/hora | Cortadas en 32k |
+|---|---|---|---|---|---|---|---|---|
+| TERRA (FLE + DFlash2, 1 GPU) sin razonamiento | 52,5% | 53,3% | 40,0% | **47,4%** | 5.649 | 3,9 | 18,8 | 4 |
+| TERRA con razonamiento | 72,9% | 93,3% | 92,3% | **85,1%** | 7.786 | 6,9 | 19,1 | 17 |
+
+TERRA con razonamiento planifica mucho mejor (C 40% → 92%) y resuelve casi todos los Zebra; al mismo ritmo de aciertos por hora. Flash-Next y DeepSeek se comparan sobre un núcleo común de 93 problemas (los 30 AIME, los 30 Zebra y uno de cada dos de C) porque son 3-6 veces más lentos.
+
 ### Recetas Flash-Next en Strata (01/12)
 
 Las tres recetas medidas en octubre no arrancaban: a los packs de Strata les faltaba `dense.bin` y los GGUF de SOL IQ2_XS y Q4_K_XL ya no estaban en disco. Recuperadas:
