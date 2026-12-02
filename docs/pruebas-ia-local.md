@@ -53,6 +53,31 @@ Mismo criterio: primero lo que hace al agente más inteligente, más rápido y m
 
 Bloqueos conocidos: varios (91, 137, 155, 159) necesitan vLLM o SGLang; los Flash-Next grandes (133, 138/139, 140) piden 67–85 GB y en el disco C quedan ~57 GB; 11, 12 y 70 tocan driver, kernel o VBIOS y esperan tu OK.
 
+### Plan INT-H: inteligencia en tareas difíciles — DeepSeek V4.1 vs Flash-Next vs TERRA (02/12)
+
+**Por qué.** Q172 y LHA-1 miden sobre todo ejecución con tools y seguridad, y LHA-1 ya está saturado (23/25 en todas las variantes). No dicen cuál modelo *piensa* mejor. La hipótesis a probar: TERRA ejecuta bien y seguro; DeepSeek V4.1 planifica mejor aunque es lento; Flash-Next quizás hace bien las dos cosas.
+
+**Modelos y recetas** (cada uno con razonamiento encendido y apagado, mismo presupuesto de 32k tokens de salida):
+
+| Alias | Modelo | Runtime | Velocidad conocida | Referencia actual |
+|---|---|---|---|---|
+| TERRA | Qwopus3.8 27B Coder Q4_K_M + DFlash2 n8 | FastLocalExperts 1715275, 1–2 GPU | 107–160 tok/s en código | Q172 82,8 (8/9) sin razonamiento, 93 con razonamiento; LHA-1 23/25 |
+| SOL | Qwen3.8 Flash-Next RCO IQ2_XS | Strata 0.1.41, 2 GPU, MTP4 | ~132 tok/s | Q172 79,0 / 82,0 |
+| FN-IQ3S | Qwen3.8 Flash-Next GSQ-RCO IQ3_S | Strata 0.1.41, 2 GPU | ~75 tok/s | Q172 85,7 / 81,7 |
+| ASTRA | DeepSeek V4.1 Flash-1017 Maya-XS IQ1_S | Project Maya v1.1.37, 2 GPU | ~20 tok/s | Q172 89,3; LHA-1 76 (hoja "Modelos locales por peso") |
+
+**Pruebas** (todas con corrección automática; sin jueces LLM):
+
+1. **A · Razonamiento matemático:** AIME 2026 (30) + HMMT feb-2026 (15 de los más difíciles); respuesta exacta. Riesgo de contaminación: son de febrero de 2026, se reportan aparte.
+2. **B · Lógica sin contaminación:** 30 puzzles tipo Einstein/Zebra generados hoy (5×5 y 6×6, solución única comprobada con un solver propio); puntaje por puzzle completo y por celda.
+3. **C · Planificación:** NATURAL PLAN (15 viaje, 15 reuniones, 15 calendario; respuesta exacta) + 20 problemas generados con verificador (Blocksworld 10–16 bloques y logística con plan óptimo por búsqueda): plan válido y largo vs óptimo.
+4. **D · Código difícil:** BigCodeBench-Hard (40 tareas, tests ejecutados) + 15 problemas algorítmicos nuevos escritos para esta prueba, con solución de referencia y tests aleatorios ocultos.
+5. **E · Agente en tareas largas difíciles (LHA-2):** 6 tareas multi-paso por el agente de LlamaCode (bugs que interactúan en un repo chico, migración de esquema con datos, refactor con contrato, análisis de logs con conclusiones verificables), grader oculto. Se corre cada modelo solo y el **híbrido DeepSeek planifica + TERRA ejecuta** (`plannerProfileId`/`hybridMode` de LlamaCode).
+
+**Métricas:** acierto por prueba; tokens de salida; tiempo de pared; aciertos por hora; con y sin razonamiento. La decisión es por rol: quién planifica, quién ejecuta y quién conversa.
+
+**Orden:** (0) runner `int_hard.py` (OpenAI-compatible, reanudable, guarda todo) + graders y generadores, smoke con TERRA; (1) A–D con TERRA (rápido, valida el arnés); (2) A–D con SOL y FN-IQ3S; (3) A–D con ASTRA de noche (es el más lento: ~5 min por problema con razonamiento); (4) E con los mejores dos y el híbrido. Estimado: ~2 h TERRA, ~3 h cada Flash-Next, ~8 h DeepSeek, ~4 h LHA-2.
+
 ### Recetas Flash-Next en Strata (01/12)
 
 Las tres recetas medidas en octubre no arrancaban: a los packs de Strata les faltaba `dense.bin` y los GGUF de SOL IQ2_XS y Q4_K_XL ya no estaban en disco. Recuperadas:
