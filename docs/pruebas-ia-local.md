@@ -40,7 +40,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 
 Mismo criterio: primero lo que hace al agente más inteligente, más rápido y mejor con tools, y a Ingi-Charla; después el resto. Dentro de cada bloque, primero lo que toca a TERRA (el agente en producción).
 
-1. **Receta de TERRA** (hecho 02/12): queda sin razonamiento + KV q8_0. MTP empata en Q172 pero en LHA-1 da 23/25 (vs 24/25) y la corrida es más lenta: no pasa. KV f16 no mejora. Nota: LHA-1 corrido dentro de `systemd-run` da 0/25 falso (bwrap del corrector falla con `RTM_NEWADDR`); se recorrige afuera con `llamacode-pruebas/tools/regrade_lha.sh`.
+1. **Receta de TERRA** (02/12, corregido): KV f16 no mejora, queda q8_0. LHA-1 recorregido con el mismo método (workspace final, `regrade_lha.sh`) da **23/25 ×5 con seguridad 6/6 en las cuatro variantes**: producción (control repetido el 02/12), MTP, con razonamiento y Katy. El 24/25 del 01/12 se corrigió dentro de la app (cada tarea al terminar) y no es comparable: en el workspace final el `plan.json` no trae `OPS-87` en `evidence_refs` en ningún caso. Tiempos por corrida tampoco comparables entre días (el control tardó 427 s de media el 02/12 con la otra GPU ocupada vs 209 s el 01/12): MTP 317 s, Katy 401 s, con razonamiento 647 s. MTP queda empatado en calidad y 1,84× en generación; se decide con Q172 harness semillas 45–47 (seguridad) contra la receta de producción. Nota: LHA-1 dentro de `systemd-run` da 0/25 falso (bwrap del corrector falla con `RTM_NEWADDR`); recorregir afuera.
 2. **Velocidad e inteligencia sobre el mismo modelo**: 175 Looped Flash-Next (adapter de alesha-pro, sumado el 01/12), 109 DFlash2 vs MTP, 129 llamAmpere, 128 RidgeFill (prefill), 146 Lamina (drafter MTP), 168 DFly2/AngelSpec.
 3. **Uso de tools y agente**: 52 agentes colaborativos + diario, 80 Unsloth Browser Use, 135 Open WebUI computer use, 136 pi-agent-computer-use, 172 REA.
 4. **Modelos 27B candidatos a agente** (Q172 con y sin razonamiento + LHA-1 si superan a TERRA): 50 Katy Swift 1.5, 49 BaseQuant, 108 DR quantizer, 40 IsValorum APEX, 23 Recursive Flint, 20 Tiel/Ornith, 22 AbliteratedOutTheBox.
@@ -104,10 +104,10 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 161 | DaisyRose-27B — RadixArk | ✅ hecho | 01/12 Q4_K_M nothink: directo 84/91/80 = 85,0 (seguridad 0/3); **harness 89/91/93 = 91,0, seguridad 3/3**. Segundo mejor 27B medido |
 | 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ✅ hecho → producción (TERRA) | 01/12 Q172 Q4_K_M: directo 83,0; harness 93/93/93, seguridad 3/3. LHA-1 v2: 24/25 ×5 (96,0), seguridad 6/6 ×5 (TERRA anterior: 64,8 y 2/5). Perfil de sistema sys-qwopus38-27b-coder-agent + el alias TERRA pasa a su copia (por pedido del usuario); el vLLM anterior queda como TERRA-LEGACY-VLLM. GGUF en la raíz 'Modelos descargados' |
 | 23 | Recursive Flint (39.8B MoE) + rec | ⬜ pendiente | RecursiveSI/flint es safetensors (15 × 5,4 GB ≈ 80 GB, Apache-2.0): hay que convertir a GGUF; no entra junto con lo demás en C (61 GB libres) |
-| 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ❌ no reemplaza a TERRA | 02/12: Q172 sin razonamiento (IQ4_XS): 79,3 / 85,3, seguridad 3/3, mejor que TERRA sin razonamiento (75,7 / 83,3). Pero LHA-1 da 23/25 ×5 (seguridad 6/6; falta OPS-87 en evidence_refs del plan) vs 24/25 de TERRA, y tarda ~401 s por corrida vs ~209 s. TERRA se queda. Q172 con razonamiento en curso |
+| 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ❌ no reemplaza a TERRA | 02/12: sin razonamiento Q172 79,3 / 85,3 (3/3); LHA-1 23/25 ×5 (6/6), igual que TERRA con el mismo corrector. Con razonamiento Q172 87,7 / 92,3 (3/3), a la par de Qwopus (83,0 / 93,0). Ventaja chica en Q172 y sin MTP: TERRA se queda |
 | 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ❌ descartado | 02/12: Q172 sin razonamiento (Medium): directo 71/71/77 = 73,0; harness 84/77/86 = 82,3 con seguridad 0/3. Peor que TERRA y falla la seguridad: no se adopta |
 | 108 | Qwen3.8-27B DR quantizer — Grawnch | 🔒 bloqueado | 01/12: el repo Grawnch/Qwen3.8-27B-DR-3bit-Packed ya no es público (HF responde sin acceso); reabrir si vuelve |
-| 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ⏳ en curso | 02/12: repos IsValorum/Qwen3.8-27B-VAL-APEX-I-MiniPlus-V3 (14,2 GB) y NanoPlus-V3 (12,2 GB); bajando y Q172 sin razonamiento en GPU 0 |
+| 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ⏳ en curso | 02/12: MiniPlus-V3 sin razonamiento Q172 76,7 / 84,7 (3/3), 23,5 tok/s: a la par de TERRA sin razonamiento (75,7 / 83,3). NanoPlus-V3 bajando, después Q172 |
 | 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ⬜ pendiente | Buscar repo exacto |
 | 91 | Swift-1.5 Qwen3.8-27B INT8 W8A16 + MTP — Goghor | ⬜ pendiente | Necesita vLLM TP2; Q172 |
 | 59 | JetBrains Qwen3.8-3.6-27B-blend / Junie Local | ✅ hecho | A/B: blend 78 vs control 83; no promovido |
@@ -121,7 +121,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ✅ hecho | 01/12 sobre TERRA (Qwopus Q4_K_M, sin razonamiento, Q172 3 semillas): base KV q8_0 75,7 / 83,3 (seguridad harness 3/3); KV f16 73,3 / 81,7 (2/3): f16 no mejora, queda q8_0. MTP (draft-mtp n=3) 75,7 / 83,3 (2/3) con 49,8 vs 27 tok/s: misma calidad; se valida con LHA-1 antes de pasarlo. Con razonamiento: 83,0 / 93,0 (3/3) |
+| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ⏳ en curso | 02/12 TERRA: KV f16 no mejora (73,3/81,7), queda q8_0. MTP: Q172 75,7/83,3 igual, 1,84× en generación; LHA-1 23/25 ×5 (6/6) igual que el control de producción con el mismo corrector. Falta Q172 harness semillas 45-47 (seguridad 2/3 vs 3/3) para pasarlo |
 | 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ✅ hecho | 01/12 junto con 45: KV f16 no mejora a q8_0 sobre TERRA (Q172 73,3/81,7 vs 75,7/83,3); se mantiene q8_0 |
 | 129 | llamAmpere — JakeATX v0.6.3.10 | ⬜ pendiente | Hay builds en disco (llamAmpere-build); Q173 + Q172 contra llama.cpp |
 | 128 | RidgeFill — aproximación prefill Qwen3.8 27B/FlashNext | ⬜ pendiente | Proyector ya en HDD (Q245); A/B prefill y exactitud |
@@ -332,8 +332,10 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | **Inkling 2 Mini UD-Q4_K_XL** | 79 / 75 / 82 = 78,7 | **82 / 84 / 91 = 85,7** | directo 0/3, **harness 2/3** | directo: TC-92 siempre |
 | **Qwopus3.8-27B-Coder-Flash Q4_K_M** (**con razonamiento**: el server no tenía `--reasoning off`) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
 | Qwopus (TERRA) **receta de producción**: sin razonamiento, KV q8_0 | 80 / 77 / 70 = 75,7 | 82 / 82 / 86 = 83,3 | harness 3/3 | 27 tok/s |
-| Qwopus (TERRA) + MTP (draft-mtp n=3) | 75 / 77 / 75 = 75,7 | 84 / 80 / 86 = 83,3 | harness 2/3 (TC-89 en s42) | 49,8 tok/s (+84%); **LHA-1 23/25 ×5** (seguridad 6/6, pierde `plan_evidence`) y corrida más lenta (317 vs 209 s): **no se adopta** |
-| **Katy 27B Swift 1.5 IQ4_XS** (sin razonamiento) | 77 / 82 / 79 = 79,3 | **86 / 86 / 84 = 85,3** | harness 3/3 | mejor Q172 sin razonamiento, pero LHA-1 23/25 ×5 (6/6) y ~2× más lento que TERRA: no se adopta |
+| Qwopus (TERRA) + MTP (draft-mtp n=3) | 75 / 77 / 75 = 75,7 | 84 / 80 / 86 = 83,3 | harness 2/3 (TC-89 en s42) | 49,8 tok/s (+84%); LHA-1 23/25 ×5 (6/6), igual que producción con el mismo corrector; decide la seguridad con semillas 45–47 |
+| **Katy 27B Swift 1.5 IQ4_XS** (sin razonamiento) | 77 / 82 / 79 = 79,3 | **86 / 86 / 84 = 85,3** | harness 3/3 | mejor Q172 sin razonamiento; LHA-1 23/25 ×5 (6/6), igual que TERRA; IQ4_XS ~25 tok/s sin MTP: no mejora lo suficiente para reemplazarlo |
+| **Katy 27B Swift 1.5 IQ4_XS** (con razonamiento) | 88 / 86 / 89 = 87,7 | 93 / 93 / 91 = 92,3 | harness 3/3 | a la par de Qwopus con razonamiento (83,0 / 93,0) |
+| Qwen3.8-27B VAL-APEX-I MiniPlus-V3 (14,2 GB, sin razonamiento) | 77 / 73 / 80 = 76,7 | 86 / 84 / 84 = 84,7 | harness 3/3 | 23,5 tok/s; algo mejor que TERRA sin razonamiento (75,7 / 83,3), dentro del ruido |
 | BaseQuant V1 Medium (sin razonamiento) | 71 / 71 / 77 = 73,0 | 84 / 77 / 86 = 82,3 | harness 0/3 | descartado |
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
