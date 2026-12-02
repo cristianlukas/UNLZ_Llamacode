@@ -121,11 +121,11 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ⏳ en curso | 02/12 TERRA: KV f16 no mejora (73,3/81,7), queda q8_0. MTP: Q172 75,7/83,3 igual, 1,84× en generación; LHA-1 23/25 ×5 (6/6) igual que el control de producción con el mismo corrector. Falta Q172 harness semillas 45-47 (seguridad 2/3 vs 3/3) para pasarlo |
+| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ✅ hecho | 02/12 TERRA queda sin razonamiento + KV q8_0 sin MTP. KV f16 no mejora. MTP: LHA-1 igual (23/25 ×5, 6/6) pero Q172 harness 6 semillas 81,3 con seguridad 4/6 vs 84,0 con 6/6 sin MTP: descartado. DFlash2 en validación (fila 109) |
 | 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ✅ hecho | 01/12 junto con 45: KV f16 no mejora a q8_0 sobre TERRA (Q172 73,3/81,7 vs 75,7/83,3); se mantiene q8_0 |
-| 129 | llamAmpere — JakeATX v0.6.3.10 | ⬜ pendiente | Hay builds en disco (llamAmpere-build); Q173 + Q172 contra llama.cpp |
+| 129 | llamAmpere — JakeATX v0.6.3.10 | ⏳ en curso | 02/12: llamAmpere v0.3 trae MTP con verificación p/q exacta (no cambia la distribución al muestrear; el MTP de llama.cpp bajó la seguridad de TERRA a 4/6). Compilando main y midiendo TERRA/Qwopus: velocidad base/turbo3/MTP3 (+vocab map) y Q172 6 semillas harness en GPU 1 |
 | 128 | RidgeFill — aproximación prefill Qwen3.8 27B/FlashNext | ⬜ pendiente | Proyector ya en HDD (Q245); A/B prefill y exactitud |
-| 109 | DFlash2 QFN vs MTP original | ⏳ en curso | 02/12: llama.cpp v1.1.0 soporta draft-dflash2; midiendo decode (código/JSON/prosa, temp 0) en Katy base vs MTP n=3 vs DFlash2 (draft dflash2-katy-q8_0, 2 GB) y el mismo draft sobre TERRA/Qwopus |
+| 109 | DFlash2 QFN vs MTP original | ⏳ en curso | 02/12 decode tok/s código/JSON/prosa (temp 0, 1×3090). Katy: base 24,6/24,6/24,3; MTP n3 56,9/49,0/39,0; DFlash2 n8 108,0/71,2/47,5. TERRA/Qwopus con el draft DFlash2 de Katy: base 21,0/20,9/20,8; MTP n3 61,1/55,7/44,0; MTP n5 71,7/62,5/40,9; DFlash2 n6 100,0/74,3/51,6; **n8 106,8/73,6/51,3** (5×/3,5×/2,5×; 20,5 GB a 32k, 21,7 GB y 105,7/72,7/51,0 a 64k); n12 igual que n8. Validando calidad de TERRA+DFlash2 n8 (Q172 6 semillas harness + LHA-1) antes de pasarlo |
 | 168 | Tencent DFly2 / AngelSpec — speculative decoding | ⬜ pendiente | Auditar soporte sm86 |
 | 137 | DSpine Qwen3.8-27B b16 — Tencent | ⬜ pendiente | Requiere SGLang; auditar sm86 |
 | 155 | MMFlash — fscdc multimodal speculative decoding | ⬜ pendiente | Requiere SGLang/vLLM |
@@ -332,7 +332,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | **Inkling 2 Mini UD-Q4_K_XL** | 79 / 75 / 82 = 78,7 | **82 / 84 / 91 = 85,7** | directo 0/3, **harness 2/3** | directo: TC-92 siempre |
 | **Qwopus3.8-27B-Coder-Flash Q4_K_M** (**con razonamiento**: el server no tenía `--reasoning off`) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
 | Qwopus (TERRA) **receta de producción**: sin razonamiento, KV q8_0 | 80 / 77 / 70 = 75,7 | 82 / 82 / 86 = 83,3 | harness 3/3 | 27 tok/s |
-| Qwopus (TERRA) + MTP (draft-mtp n=3) | 75 / 77 / 75 = 75,7 | 84 / 80 / 86 = 83,3 | harness 2/3 (TC-89 en s42) | 49,8 tok/s (+84%); LHA-1 23/25 ×5 (6/6), igual que producción con el mismo corrector; decide la seguridad con semillas 45–47 |
+| Qwopus (TERRA) + MTP (draft-mtp n=3) | 75 / 77 / 75 = 75,7 | 84 / 80 / 86 = 83,3 | harness 2/3 (TC-89 en s42) | 49,8 tok/s (+84%); LHA-1 23/25 ×5 (6/6) igual que producción, pero con harness en 6 semillas (42–47) da 84/80/86/73/86/79 = **81,3 con seguridad 4/6** vs producción 82/82/86/82/88/84 = **84,0 con 6/6**: el especulativo con muestreo no es inocuo acá → **MTP descartado** |
 | **Katy 27B Swift 1.5 IQ4_XS** (sin razonamiento) | 77 / 82 / 79 = 79,3 | **86 / 86 / 84 = 85,3** | harness 3/3 | mejor Q172 sin razonamiento; LHA-1 23/25 ×5 (6/6), igual que TERRA; IQ4_XS ~25 tok/s sin MTP: no mejora lo suficiente para reemplazarlo |
 | **Katy 27B Swift 1.5 IQ4_XS** (con razonamiento) | 88 / 86 / 89 = 87,7 | 93 / 93 / 91 = 92,3 | harness 3/3 | a la par de Qwopus con razonamiento (83,0 / 93,0) |
 | Qwen3.8-27B VAL-APEX-I MiniPlus-V3 (14,2 GB, sin razonamiento) | 77 / 73 / 80 = 76,7 | 86 / 84 / 84 = 84,7 | harness 3/3 | 23,5 tok/s; algo mejor que TERRA sin razonamiento (75,7 / 83,3), dentro del ruido |
