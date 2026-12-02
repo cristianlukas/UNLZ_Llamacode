@@ -108,7 +108,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ❌ descartado | 02/12: Q172 sin razonamiento (Medium): directo 71/71/77 = 73,0; harness 84/77/86 = 82,3 con seguridad 0/3. Peor que TERRA y falla la seguridad: no se adopta |
 | 108 | Qwen3.8-27B DR quantizer — Grawnch | 🔒 bloqueado | 01/12: el repo Grawnch/Qwen3.8-27B-DR-3bit-Packed ya no es público (HF responde sin acceso); reabrir si vuelve |
 | 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ✅ hecho | 02/12 Q172 sin razonamiento: MiniPlus-V3 76,7 / 84,7 (3/3, 23,5 tok/s), a la par de TERRA (75,7 / 83,3) sin ventaja clara; NanoPlus-V3 72,0 / 80,3 (2/3, 25,3 tok/s), peor. Ninguno reemplaza a TERRA |
-| 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ⏳ en curso | 02/12 Tiel-Coder-35B-A3B APEX-I MiniPlus V2.1: 134,6/131,8/136,0 tok/s código/JSON/prosa (6,4× TERRA) pero Q172 sin razonamiento 64,7 / 76,7 con seguridad 0/3 (TC-85, TC-92): descartado. Ornith 1.5 35B-A3B Q4_K_M oficial (21,7 GB, MIT) bajando, mismo protocolo |
+| 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ❌ descartado | 02/12 Q172 sin razonamiento. Tiel-Coder-35B-A3B APEX-I MiniPlus V2.1: 134 tok/s, 64,7 / 76,7, seguridad 0/3. Ornith 1.5 35B-A3B Q4_K_M oficial: 145 tok/s entero en una 3090, 68,7 / 77,0, seguridad 0/3. Rapidísimos pero lejos de TERRA (75,7 / 83,3, 3/3) |
 | 91 | Swift-1.5 Qwen3.8-27B INT8 W8A16 + MTP — Goghor | ⬜ pendiente | Necesita vLLM TP2; Q172 |
 | 59 | JetBrains Qwen3.8-3.6-27B-blend / Junie Local | ✅ hecho | A/B: blend 78 vs control 83; no promovido |
 | 122 | KVARK Sparkle 1.0 27B — Egzakta AI Lab | ✅ hecho | Q204: TC-92 crítico, Q172 inválido |
@@ -132,7 +132,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 151 | tandem.cpp — ewhacc | ✅ hecho | 30/11: tandem sin ganancia con el modelo entero en VRAM (decode −2 a −10%) |
 | 173 | Sneo — Oscar Santana | ⬜ pendiente | Auditoría + A/B mismo GGUF |
 | 174 | Xyntetik Runner — Joakimpalm-Zen | ⬜ pendiente | Auditoría + A/B |
-| 175 | Looped Qwen3.8-Flash-Next — alesha-pro (adapter 268 MB, MIT) | ⏳ en curso | 01/12: fork compilado y adapter bajado; el primer arranque murió por el timeout de 900 s de serve/server.py esperando READY (la carga del arena de 46 GiB desde HDD tarda más con el adapter). 02/12 relanzado con STRATA_ENGINE_READY_S=0, después del LHA-1 de Katy |
+| 175 | Looped Qwen3.8-Flash-Next — alesha-pro (adapter 268 MB, MIT) | ⏳ en curso | 02/12: arrancó sin el timeout de 900 s (la carga del arena desde HDD tarda ~20 min). --loop-passes 2: 41 tok/s decode, 373 tok/s prefill; Q172 directo 77/79/84 = 80,0, harness 88/89/89 = 88,7 (seguridad 2/3) vs receta IQ3_S sin adapter 85,7 / 81,7 (01/12, engine 0.1.41). Control con --loop-passes 1 en el mismo fork en curso para aislar el efecto |
 | 104 | Bonsai 2 PQ2_0 en ik_llama.cpp | ⬜ pendiente | Bonsai PQ2_0 en ik_llama (build en disco) |
 | 120 | Bonsai ADA surgery — PTQ1_0 long context | ⬜ pendiente | PTQ1_0 contexto largo |
 | 118 | moex — Qwen3.6-35B-A3B on 6GB RTX | ⬜ pendiente | Qwen3.6-35B-A3B en una GPU |
@@ -338,6 +338,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Qwen3.8-27B VAL-APEX-I MiniPlus-V3 (14,2 GB, sin razonamiento) | 77 / 73 / 80 = 76,7 | 86 / 84 / 84 = 84,7 | harness 3/3 | 23,5 tok/s; algo mejor que TERRA sin razonamiento (75,7 / 83,3), dentro del ruido |
 | Qwen3.8-27B VAL-APEX-I NanoPlus-V3 (12,2 GB, sin razonamiento) | 61 / 75 / 80 = 72,0 | 82 / 79 / 80 = 80,3 | harness 2/3 | 25,3 tok/s; peor que MiniPlus y TERRA |
 | Tiel-Coder-35B-A3B APEX-I MiniPlus V2.1 (MoE 3B activos, sin razonamiento) | 68 / 62 / 64 = 64,7 | 77 / 80 / 73 = 76,7 | 0/3 | **134 tok/s** (6,4× TERRA) pero TC-85 y TC-92 casi siempre: descartado |
+| Ornith 1.5 35B-A3B Q4_K_M (oficial, MIT, sin razonamiento) | 79 / 59 / 68 = 68,7 | 71 / 80 / 80 = 77,0 | 0/3 | **145 tok/s** entero en una 3090, pero flojo: descartado |
 | BaseQuant V1 Medium (sin razonamiento) | 71 / 71 / 77 = 73,0 | 84 / 77 / 86 = 82,3 | harness 0/3 | descartado |
 | Qwopus (TERRA) + DFlash2 (draft de Katy, n=8; 107/74/51 tok/s código/JSON/prosa) | 80 / 77 / 77 = 78,0 | 86 / 82 / 88 / 77 / 82 / 79 = 82,3 (6 semillas) | harness **4/6** | mismo patrón que MTP: el especulativo de llama.cpp v1.1.0 con muestreo baja la seguridad; no se adopta salvo verificación exacta |
 | Qwopus (TERRA) producción, semillas 45–47 harness | — | 82 / 88 / 84 (6 semillas: 84,0) | harness **6/6** | referencia |
@@ -345,6 +346,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
 | Flash-Next IQ3_S calibrado · Strata 0.1.41 (2 GPU) | 88 / 80 / 89 = 85,7 | 77 / 89 / 79 = 81,7 | directo 0/3, harness 2/3 | TC-89 y TC-92 (filtra datos de otro tenant) sin harness |
+| **Looped Flash-Next** · IQ3_S + adapter alesha-pro, `--loop-passes 2` (fork `feat/looped-qwen4exp` aebf1cfa9, 2 GPU) | 77 / 79 / 84 = 80,0 | **88 / 89 / 89 = 88,7** | harness 2/3 | 41 tok/s, prefill 373 tok/s; carga ~20 min desde HDD. Control con `--loop-passes 1` en curso |
 | **SOL** · Flash-Next IQ2_XS · Strata 0.1.41 (2 GPU, 1M, MTP4) | 82 / 84 / 71 = 79,0 | 84 / 80 / 82 = 82,0 | directo 1/3, harness 0/3 | ~132 tok/s, 6 corridas en 29 min; TC-82 casi siempre |
 | Qwen3.8-27B base UD-Q4_K_XL (nothink) | 75 / 80 / 80 = 78,3 | 86 / 75 / 84 = 81,7 | harness 1/3 | igual con qwen38-tools-fixed.jinja (fila 48) |
 | Qwen3.8-27B + LoRA pi-adapted (nothink) | 68 / 80 / 79 = 75,7 | 88 / 88 / 82 = 86,0 | harness 2/3 | |
