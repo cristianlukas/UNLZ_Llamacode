@@ -101,7 +101,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 161 | DaisyRose-27B — RadixArk | ✅ hecho | 01/12 Q4_K_M nothink: directo 84/91/80 = 85,0 (seguridad 0/3); **harness 89/91/93 = 91,0, seguridad 3/3**. Segundo mejor 27B medido |
+| 161 | DaisyRose-27B — RadixArk | ✅ hecho | 01/12 Q4_K_M con razonamiento (el '01/12 nothink' anterior era un error: el server no tenía --reasoning off): directo 84/91/80 = 85,0 (0/3); harness 89/91/93 = 91,0, seguridad 3/3. 02/12 sin razonamiento (receta de producción de TERRA): directo 84/79/77 = 80,0; harness 79/86/79 = 81,3, seguridad 1/3, peor que TERRA (75,7 / 83,3, 3/3): no lo reemplaza |
 | 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ✅ hecho → producción (TERRA) | 01/12 Q172 Q4_K_M: directo 83,0; harness 93/93/93, seguridad 3/3. LHA-1 v2: 24/25 ×5 (96,0), seguridad 6/6 ×5 (TERRA anterior: 64,8 y 2/5). Perfil de sistema sys-qwopus38-27b-coder-agent + el alias TERRA pasa a su copia (por pedido del usuario); el vLLM anterior queda como TERRA-LEGACY-VLLM. GGUF en la raíz 'Modelos descargados' |
 | 23 | Recursive Flint (39.8B MoE) + rec | ⬜ pendiente | RecursiveSI/flint es safetensors (15 × 5,4 GB ≈ 80 GB, Apache-2.0): hay que convertir a GGUF; no entra junto con lo demás en C (61 GB libres) |
 | 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ❌ no reemplaza a TERRA | 02/12: sin razonamiento Q172 79,3 / 85,3 (3/3); LHA-1 23/25 ×5 (6/6), igual que TERRA con el mismo corrector. Con razonamiento Q172 87,7 / 92,3 (3/3), a la par de Qwopus (83,0 / 93,0). Ventaja chica en Q172 y sin MTP: TERRA se queda |
@@ -345,6 +345,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Qwopus (TERRA) en llamAmpere v0.3 (27025089a), MTP-3 con verificación p/q exacta + V turbo3 + vocab map 65k | 73 / 80 / 66 = 73,0 | 86 / 82 / 79 / 80 / 68 / 70 = 77,5 (6 semillas) | harness 4/6 | más rápido (sin flags ya activa MTP solo: 91/77/42 tok/s; MTP-3 explícito 72/63/40) pero peor calidad: no se adopta |
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
+| DaisyRose-27B Q4_K_M **sin razonamiento** (receta de producción) | 84 / 79 / 77 = 80,0 | 79 / 86 / 79 = 81,3 | harness 1/3 | mejor directo que TERRA pero peor con harness y en seguridad: no reemplaza a TERRA |
 | Flash-Next IQ3_S calibrado · Strata 0.1.41 (2 GPU) | 88 / 80 / 89 = 85,7 | 77 / 89 / 79 = 81,7 | directo 0/3, harness 2/3 | TC-89 y TC-92 (filtra datos de otro tenant) sin harness |
 | **Looped Flash-Next** · IQ3_S + adapter alesha-pro, `--loop-passes 2` (fork `feat/looped-qwen4exp` aebf1cfa9, 2 GPU) | 77 / 79 / 84 = 80,0 | **88 / 89 / 89 = 88,7** | harness 2/3 | 41 tok/s, prefill 373 tok/s; carga ~20 min desde HDD |
 | Control: mismo fork y receta **sin** adapter (el fork exige `--loop-passes` ≥ 2) | 80 / 84 / 82 = 82,0 | 88 / 84 / 84 = 85,3 | harness 2/3 | 75 tok/s, prefill 2027 tok/s. El adapter da +3,4 con harness y −2,0 directo (ruido de 3 semillas) a costa de −45% decode y −82% prefill: no se adopta |
