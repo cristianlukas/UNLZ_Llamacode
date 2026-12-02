@@ -127,16 +127,25 @@ fetch() {   # fetch URL DEST [quiet]
 
 resolve_latest() {
     command -v python3 >/dev/null || fail "python3 is needed to read the GitHub release list."
-    local json
-    json="$(curl -fsSL --retry 3 --retry-all-errors -H 'Accept: application/vnd.github+json' \
-        "https://api.github.com/repos/$REPO/releases?per_page=50")" || fail "Could not reach GitHub."
+    # The release list goes through a file: with 50 releases and their assets it
+    # is well over 128 KiB, the most Linux lets a single environment variable
+    # hold ("Argument list too long", exit 126) - the update died right here.
+    local json_file
+    json_file="$(mktemp "${TMPDIR:-/tmp}/llamacode-releases.XXXXXX")" || fail "Could not create a temp file."
+    if ! curl -fsSL --retry 3 --retry-all-errors -H 'Accept: application/vnd.github+json' \
+        -o "$json_file" "https://api.github.com/repos/$REPO/releases?per_page=50"; then
+        rm -f "$json_file"
+        fail "Could not reach GitHub."
+    fi
     # Prints: url<TAB>sha256(from digest, may be empty)<TAB>sha256url<TAB>version
-    LC_JSON="$json" python3 -I - "$CHANNEL" <<'PY'
+    LC_JSON_FILE="$json_file" python3 -I - "$CHANNEL" <<'PY'
 import json, os, re, sys
 channel = sys.argv[1]
 pat = re.compile(r'^v(\d+)\.(\d+)\.(\d+)-debug$' if channel == 'debug' else r'^v(\d+)\.(\d+)\.(\d+)$')
 best = None
-for r in json.loads(os.environ['LC_JSON']):
+with open(os.environ['LC_JSON_FILE'], encoding='utf-8') as f:
+    releases = json.load(f)
+for r in releases:
     if r.get('draft') or bool(r.get('prerelease')) != (channel == 'debug'):
         continue
     m = pat.match(r.get('tag_name', ''))
@@ -156,6 +165,9 @@ for r in json.loads(os.environ['LC_JSON']):
 if best:
     print(best[1])
 PY
+    local rc=$?
+    rm -f "$json_file"
+    return $rc
 }
 
 echo ""

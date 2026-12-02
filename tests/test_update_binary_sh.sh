@@ -209,6 +209,36 @@ check '[ $rc -eq 1 ] && grep -q "Provenance check failed" "$work/out.txt"' "LC_R
 PATH="$ghbin:$PATH" FAKE_GH_AUTH=1 LC_REQUIRE_ATTESTATION=1 run --asset-url "$work/v3.tar.gz" --sha256-url "$work/v3.tar.gz.sha256" --install-dir "$att" && rc=0 || rc=$?
 check '[ $rc -eq 1 ] && grep -q "cannot be checked" "$work/out.txt" && [ "$(cat "$att/version.txt")" = v2 ]' "LC_REQUIRE_ATTESTATION sin gh logueado: no instala (no cae al hash solo)"
 
+# Sin --asset-url busca el ultimo release en GitHub. La lista de 50 releases con
+# sus assets pasa los 128 KiB que Linux deja en UNA variable de entorno: antes
+# viajaba en LC_JSON y el update moria con "Argument list too long" (exit 126).
+curlbin="$work/curlbin"; mkdir -p "$curlbin"
+python3 - "$work/releases.json" "$work/v3.tar.gz" "$(cut -d' ' -f1 "$work/v3.tar.gz.sha256")" <<'PY'
+import json, sys
+out, asset, sha = sys.argv[1:4]
+pad = 'x' * 4000
+rels = [{'tag_name': 'v0.0.%d-debug' % i, 'prerelease': True, 'draft': False, 'body': pad,
+         'assets': [{'name': 'other-%d.zip' % i, 'browser_download_url': 'https://example.invalid/%d' % i}]}
+        for i in range(60)]
+rels.append({'tag_name': 'v0.1.5-debug', 'prerelease': True, 'draft': False, 'body': pad,
+             'assets': [{'name': 'LlamaCode-v0.1.5-debug-linux-x64.tar.gz',
+                         'browser_download_url': 'file://' + asset, 'digest': 'sha256:' + sha}]})
+json.dump(rels, open(out, 'w'))
+PY
+cat > "$curlbin/curl" <<EOF
+#!/bin/sh
+# curl falso: sólo responde la lista de releases de la API (a stdout o a -o FILE).
+dest=""; url=""
+while [ \$# -gt 0 ]; do case "\$1" in -o) dest="\$2"; shift 2 ;; -H) shift 2 ;; -*) shift ;; *) url="\$1"; shift ;; esac; done
+case "\$url" in *api.github.com*releases*) if [ -n "\$dest" ]; then cp "$work/releases.json" "\$dest"; else cat "$work/releases.json"; fi ;; *) exit 22 ;; esac
+EOF
+chmod +x "$curlbin/curl"
+check '[ "$(stat -c %s "$work/releases.json")" -gt 131072 ]' "la lista de releases falsa pasa los 128 KiB"
+big="$work/opt/Big"
+PATH="$curlbin:$PATH" run --channel debug --install-dir "$big" && rc=0 || rc=$?
+check '[ $rc -eq 0 ] && [ "$(cat "$big/version.txt")" = v3 ]' "lista de releases > 128 KiB: elige el ultimo debug e instala (rc=$rc)"
+check '! ls "${TMPDIR:-/tmp}"/llamacode-releases.* >/dev/null 2>&1' "no deja la lista de releases en TMP"
+
 # La copia que el app deja en TMP se borra sola (con exito o con error).
 mkdir -p "$work/tmp"
 cp "$src" "$work/tmp/llamacode-update-binary-4242.sh"

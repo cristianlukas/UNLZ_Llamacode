@@ -48,7 +48,7 @@ necesitan numpy/matplotlib se saltean solos con `skipUnless`.
 | Lista de clientes LAN, reconexión del agente cliente, API key del gateway | `tests/test_system_profiles.cpp` |
 | `scripts/release.sh` (dry run, --bump, --promote, gh falso, exige CI de tests verde) | `tests/test_release_sh.sh` (ctest `release_sh`) |
 | "Actualizar" con binario: asset por SO/canal + hash, carpeta de instalación binaria, args del actualizador, terminal Linux, `launcher.env` desde las `LLAMACODE_*`, piso de glibc atado al runner del CI, limpieza de scripts en TEMP | `tests/test_appcontroller.cpp` |
-| `scripts/update-binary.sh` (hash, swap, migración, autostart, lanzador + `launcher.env`, repunte/protección de wrapper, aviso de herramientas, minGlibc, `.prev` + rollback si la nueva crashea, attestation con `gh` falso, autoborrado en TMP, limpieza de `.failed`) | `tests/test_update_binary_sh.sh` (ctest `update_binary_sh`, sólo Unix) |
+| `scripts/update-binary.sh` (hash, swap, migración, autostart, lanzador + `launcher.env`, repunte/protección de wrapper, aviso de herramientas, minGlibc, `.prev` + rollback si la nueva crashea, attestation con `gh` falso, autoborrado en TMP, limpieza de `.failed`, lista de releases > 128 KiB por archivo y no por variable de entorno: el `curl | bash` sin `--asset-url` moría con exit 126) | `tests/test_update_binary_sh.sh` (ctest `update_binary_sh`, sólo Unix) |
 | `scripts/update-binary.ps1` (hash, swap, rollback, `irm \| iex`) | `tests/test_bootstrap_script.ps1` (fuera de ctest) |
 | AgentProfile (perfiles de agente: capacidades+directivas, presets, gating system prompt) | `tests/test_agent_profiles.cpp` |
 | HarnessSpec (harness modular: herencia por módulo, packs, permisos, fases, migración legacy) | `tests/test_harness_spec.cpp` |
