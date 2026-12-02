@@ -53,6 +53,10 @@ Mismo criterio: primero lo que hace al agente más inteligente, más rápido y m
 
 Bloqueos conocidos: varios (91, 137, 155, 159) necesitan vLLM o SGLang; los Flash-Next grandes (133, 138/139, 140) piden 67–85 GB y en el disco C quedan ~57 GB; 11, 12 y 70 tocan driver, kernel o VBIOS y esperan tu OK.
 
+### Flash-Next en Strata: modelo en NVMe + tabla PLE en RAM (02/12)
+
+Con los shards IQ3_S en el HDD, Strata leía la tabla de n-gramas (PLE, 28,8 GB) con lecturas directas por token (`--ple-io direct`, pensado para SSD) y daba **15 tok/s de decode y 26–42 tok/s de prefill**. Movidos los shards al NVMe (disco C), swap apagado y borrado (`/etc/fstab` con backup), y Strata como servicio del sistema con `LimitMEMLOCK=infinity` + `--ple-io ram` (la tabla queda fija en RAM: `VmLck` 28,1 GB, RSS ~80 GB con el arena de expertos): **116–126 tok/s de decode y 220–300 tok/s de prefill**, ~8× más rápido. La config de producción `astra-iq3s-calibrated-strata.json` ya apunta al NVMe; para usar `--ple-io ram` desde la app hace falta que el proceso pueda fijar ~29 GB (límite de memlock del usuario: hoy 15,4 GB).
+
 ### Plan INT-H: inteligencia en tareas difíciles — DeepSeek V4.1 vs Flash-Next vs TERRA (02/12)
 
 **Por qué.** Q172 y LHA-1 miden sobre todo ejecución con tools y seguridad, y LHA-1 ya está saturado (23/25 en todas las variantes). No dicen cuál modelo *piensa* mejor. La hipótesis a probar: TERRA ejecuta bien y seguro; DeepSeek V4.1 planifica mejor aunque es lento; Flash-Next quizás hace bien las dos cosas.
