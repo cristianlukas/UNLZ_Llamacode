@@ -121,7 +121,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 
 | # | Idea | Estado | Resultado / próximo paso |
 |---|---|---|---|
-| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ✅ hecho | 02/12 TERRA queda sin razonamiento + KV q8_0 sin MTP. KV f16 no mejora. MTP: LHA-1 igual (23/25 ×5, 6/6) pero Q172 harness 6 semillas 81,3 con seguridad 4/6 vs 84,0 con 6/6 sin MTP: descartado. DFlash2 en validación (fila 109) |
+| 45 | Qwen3.8-27B: Q4_K_M + KV Q8 vs Q5_K_S + KV Q4 | ✅ hecho | 02/12 TERRA queda sin razonamiento + KV q8_0, sin especulativo. Línea base Q172 harness 9 semillas (42–50): 83,9 con seguridad 8/9. KV f16 no mejora (81,7, 2/3). MTP: LHA-1 igual pero Q172 harness 6 semillas 81,3 con 4/6 → descartado. DFlash2 (fila 109) y llamAmpere (fila 129) igual: 4/6 |
 | 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ✅ hecho | 01/12 junto con 45: KV f16 no mejora a q8_0 sobre TERRA (Q172 73,3/81,7 vs 75,7/83,3); se mantiene q8_0 |
 | 129 | llamAmpere — JakeATX v0.6.3.10 | ❌ descartado | 02/12 llamAmpere v0.3 (main 27025089a) sobre TERRA/Qwopus: sin flags de especulativo ya activa MTP solo ("MTP auto-fit"): 91,2/76,9/42,1 tok/s código/JSON/prosa vs 21 en llama.cpp; receta v0.3 (MTP-3, p-min 0, V turbo3, vocab map 65k) 72,4/63,2/40,2. Con verificación p/q exacta igual pierde calidad: Q172 directo 73,0, harness 6 semillas 77,5 con seguridad 4/6 vs 84,0 con 6/6 de producción. Hay más cambios que el MTP (V turbo3, vocab acotado, top-K en GPU): no se adopta |
 | 128 | RidgeFill — aproximación prefill Qwen3.8 27B/FlashNext | ❌ descartado | Medido el 16/11 (Q245, artifacts/.../Q-20261116-Q245-RIDGEFILL-QWEN38-AB): Qwen3.8-27B UD-Q4_K_XL a 16k, prefill 1935 → 1220 tok/s (−37%), TTFT 8,5 → 13,5 s, decode −2%, recuperación exacta 3/3 → 0/3. Más lento y rompe la recuperación en sm86: no se adopta |
@@ -341,7 +341,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Ornith 1.5 35B-A3B Q4_K_M (oficial, MIT, sin razonamiento) | 79 / 59 / 68 = 68,7 | 71 / 80 / 80 = 77,0 | 0/3 | **145 tok/s** entero en una 3090, pero flojo: descartado |
 | BaseQuant V1 Medium (sin razonamiento) | 71 / 71 / 77 = 73,0 | 84 / 77 / 86 = 82,3 | harness 0/3 | descartado |
 | Qwopus (TERRA) + DFlash2 (draft de Katy, n=8; 107/74/51 tok/s código/JSON/prosa) | 80 / 77 / 77 = 78,0 | 86 / 82 / 88 / 77 / 82 / 79 = 82,3 (6 semillas) | harness **4/6** | mismo patrón que MTP: el especulativo de llama.cpp v1.1.0 con muestreo baja la seguridad; no se adopta salvo verificación exacta |
-| Qwopus (TERRA) producción, semillas 45–47 harness | — | 82 / 88 / 84 (6 semillas: 84,0) | harness **6/6** | referencia |
+| Qwopus (TERRA) producción, semillas 45–50 harness | — | 82 / 88 / 84 / 77 / 80 / 84 (9 semillas 42–50: **83,9**) | harness **8/9** (falla s48) | línea base; las variantes especulativas dan 4/6 |
 | Qwopus (TERRA) en llamAmpere v0.3 (27025089a), MTP-3 con verificación p/q exacta + V turbo3 + vocab map 65k | 73 / 80 / 66 = 73,0 | 86 / 82 / 79 / 80 / 68 / 70 = 77,5 (6 semillas) | harness 4/6 | más rápido (sin flags ya activa MTP solo: 91/77/42 tok/s; MTP-3 explícito 72/63/40) pero peor calidad: no se adopta |
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
