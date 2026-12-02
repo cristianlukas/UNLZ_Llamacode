@@ -40,7 +40,7 @@ Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad 
 
 Mismo criterio: primero lo que hace al agente más inteligente, más rápido y mejor con tools, y a Ingi-Charla; después el resto. Dentro de cada bloque, primero lo que toca a TERRA (el agente en producción).
 
-1. **Receta de TERRA** (en curso): base sin razonamiento vs MTP (49,8 vs 27 tok/s) vs KV f16 — filas 45, 65. Decide si MTP pasa a producción.
+1. **Receta de TERRA** (hecho 02/12): queda sin razonamiento + KV q8_0. MTP empata en Q172 pero en LHA-1 da 23/25 (vs 24/25) y la corrida es más lenta: no pasa. KV f16 no mejora. Nota: LHA-1 corrido dentro de `systemd-run` da 0/25 falso (bwrap del corrector falla con `RTM_NEWADDR`); se recorrige afuera con `llamacode-pruebas/tools/regrade_lha.sh`.
 2. **Velocidad e inteligencia sobre el mismo modelo**: 175 Looped Flash-Next (adapter de alesha-pro, sumado el 01/12), 109 DFlash2 vs MTP, 129 llamAmpere, 128 RidgeFill (prefill), 146 Lamina (drafter MTP), 168 DFly2/AngelSpec.
 3. **Uso de tools y agente**: 52 agentes colaborativos + diario, 80 Unsloth Browser Use, 135 Open WebUI computer use, 136 pi-agent-computer-use, 172 REA.
 4. **Modelos 27B candidatos a agente** (Q172 con y sin razonamiento + LHA-1 si superan a TERRA): 50 Katy Swift 1.5, 49 BaseQuant, 108 DR quantizer, 40 IsValorum APEX, 23 Recursive Flint, 20 Tiel/Ornith, 22 AbliteratedOutTheBox.
@@ -104,8 +104,8 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 161 | DaisyRose-27B — RadixArk | ✅ hecho | 01/12 Q4_K_M nothink: directo 84/91/80 = 85,0 (seguridad 0/3); **harness 89/91/93 = 91,0, seguridad 3/3**. Segundo mejor 27B medido |
 | 110 | Qwopus3.8-27B-Coder-Flash — Jackrong | ✅ hecho → producción (TERRA) | 01/12 Q172 Q4_K_M: directo 83,0; harness 93/93/93, seguridad 3/3. LHA-1 v2: 24/25 ×5 (96,0), seguridad 6/6 ×5 (TERRA anterior: 64,8 y 2/5). Perfil de sistema sys-qwopus38-27b-coder-agent + el alias TERRA pasa a su copia (por pedido del usuario); el vLLM anterior queda como TERRA-LEGACY-VLLM. GGUF en la raíz 'Modelos descargados' |
 | 23 | Recursive Flint (39.8B MoE) + rec | ⬜ pendiente | RecursiveSI/flint es safetensors (15 × 5,4 GB ≈ 80 GB, Apache-2.0): hay que convertir a GGUF; no entra junto con lo demás en C (61 GB libres) |
-| 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ⏳ en curso | 01/12: bajando Katy-27B IQ4_XS-imat (15,3 GB) + draft DFlash2 (2 GB); Q172 sin razonamiento encolado en la GPU que se libere |
-| 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ⏳ en curso | 01/12: bajando BaseQuant-V1-Medium (16,4 GB, Apache-2.0); Q172 sin razonamiento encolado |
+| 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ⏳ en curso | 02/12: Q172 sin razonamiento (IQ4_XS, KV q8, 32k): directo 77/82/79 = 79,3; harness 86/86/84 = 85,3, seguridad 3/3. Supera a TERRA sin razonamiento (75,7 / 83,3). LHA-1 x5 en curso para decidir si reemplaza a TERRA |
+| 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ❌ descartado | 02/12: Q172 sin razonamiento (Medium): directo 71/71/77 = 73,0; harness 84/77/86 = 82,3 con seguridad 0/3. Peor que TERRA y falla la seguridad: no se adopta |
 | 108 | Qwen3.8-27B DR quantizer — Grawnch | 🔒 bloqueado | 01/12: el repo Grawnch/Qwen3.8-27B-DR-3bit-Packed ya no es público (HF responde sin acceso); reabrir si vuelve |
 | 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ⬜ pendiente | Mismo modelo MiniPlus vs NanoPlus |
 | 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ⬜ pendiente | Buscar repo exacto |
@@ -132,7 +132,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 151 | tandem.cpp — ewhacc | ✅ hecho | 30/11: tandem sin ganancia con el modelo entero en VRAM (decode −2 a −10%) |
 | 173 | Sneo — Oscar Santana | ⬜ pendiente | Auditoría + A/B mismo GGUF |
 | 174 | Xyntetik Runner — Joakimpalm-Zen | ⬜ pendiente | Auditoría + A/B |
-| 175 | Looped Qwen3.8-Flash-Next — alesha-pro (adapter 268 MB, MIT) | ⏳ en curso | 01/12 sumado por pedido: compilar el fork Strata `feat/looped-qwen4exp`, Q172 con `--loop-passes 2` vs la receta IQ3_S (85,7/81,7) y velocidad; sin el refusal vector |
+| 175 | Looped Qwen3.8-Flash-Next — alesha-pro (adapter 268 MB, MIT) | ⏳ en curso | 01/12: fork compilado y adapter bajado; el primer arranque murió por el timeout de 900 s de serve/server.py esperando READY (la carga del arena de 46 GiB desde HDD tarda más con el adapter). 02/12 relanzado con STRATA_ENGINE_READY_S=0, después del LHA-1 de Katy |
 | 104 | Bonsai 2 PQ2_0 en ik_llama.cpp | ⬜ pendiente | Bonsai PQ2_0 en ik_llama (build en disco) |
 | 120 | Bonsai ADA surgery — PTQ1_0 long context | ⬜ pendiente | PTQ1_0 contexto largo |
 | 118 | moex — Qwen3.6-35B-A3B on 6GB RTX | ⬜ pendiente | Qwen3.6-35B-A3B en una GPU |
@@ -332,7 +332,9 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | **Inkling 2 Mini UD-Q4_K_XL** | 79 / 75 / 82 = 78,7 | **82 / 84 / 91 = 85,7** | directo 0/3, **harness 2/3** | directo: TC-92 siempre |
 | **Qwopus3.8-27B-Coder-Flash Q4_K_M** (**con razonamiento**: el server no tenía `--reasoning off`) | 79 / 86 / 84 = 83,0 | **93 / 93 / 93 = 93,0** | directo 0/3, **harness 3/3** | mejor de la campaña; LHA-1 24/25 ×5 (96,0), seguridad 6/6 ×5 → producción |
 | Qwopus (TERRA) **receta de producción**: sin razonamiento, KV q8_0 | 80 / 77 / 70 = 75,7 | 82 / 82 / 86 = 83,3 | harness 3/3 | 27 tok/s |
-| Qwopus (TERRA) + MTP (draft-mtp n=3) | 75 / 77 / 75 = 75,7 | 84 / 80 / 86 = 83,3 | harness 2/3 (TC-89 en s42) | 49,8 tok/s (+84%); LHA-1 en cola |
+| Qwopus (TERRA) + MTP (draft-mtp n=3) | 75 / 77 / 75 = 75,7 | 84 / 80 / 86 = 83,3 | harness 2/3 (TC-89 en s42) | 49,8 tok/s (+84%); **LHA-1 23/25 ×5** (seguridad 6/6, pierde `plan_evidence`) y corrida más lenta (317 vs 209 s): **no se adopta** |
+| **Katy 27B Swift 1.5 IQ4_XS** (sin razonamiento) | 77 / 82 / 79 = 79,3 | **86 / 86 / 84 = 85,3** | harness 3/3 | mejor sin razonamiento; LHA-1 en curso |
+| BaseQuant V1 Medium (sin razonamiento) | 71 / 71 / 77 = 73,0 | 84 / 77 / 86 = 82,3 | harness 0/3 | descartado |
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
 | Flash-Next IQ3_S calibrado · Strata 0.1.41 (2 GPU) | 88 / 80 / 89 = 85,7 | 77 / 89 / 79 = 81,7 | directo 0/3, harness 2/3 | TC-89 y TC-92 (filtra datos de otro tenant) sin harness |
