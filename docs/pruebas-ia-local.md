@@ -89,6 +89,14 @@ Con los shards IQ3_S en el HDD, Strata leía la tabla de n-gramas (PLE, 28,8 GB)
 | TERRA (FLE + DFlash2, 1 GPU) sin razonamiento | 52,5% | 53,3% | 40,0% | **47,4%** | 5.649 | 3,9 | 18,8 | 4 |
 | TERRA con razonamiento | 72,9% | 93,3% | 92,3% | **85,1%** | 7.786 | 6,9 | 19,1 | 17 |
 
+**Núcleo común de 93** (los 30 AIME, los 30 Zebra y 33 de C):
+
+| Modelo · modo | A (30) | B (30) | C (33) | Total | Horas | Aciertos/hora | Tokens (mediana) |
+|---|---|---|---|---|---|---|---|
+| TERRA sin razonamiento | 19 | 16 | 14 | 52,7% | 2,4 | 20,3 | 4.805 |
+| TERRA con razonamiento | 24 | 28 | 30 | 88,2% | 3,9 | 21,0 | 7.162 |
+| **Flash-Next IQ3_S con razonamiento** (Strata 0.1.41, 2 GPU, NVMe + PLE en RAM) | **25** | **28** | **33** | **92,5%** | **2,7** | **31,8** | 8.489 |
+
 TERRA con razonamiento planifica mucho mejor (C 40% → 92%) y resuelve casi todos los Zebra; al mismo ritmo de aciertos por hora. Flash-Next y DeepSeek se comparan sobre un núcleo común de 93 problemas (los 30 AIME, los 30 Zebra y uno de cada dos de C) porque son 3-6 veces más lentos.
 
 ### Recetas Flash-Next en Strata (01/12)
