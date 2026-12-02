@@ -107,7 +107,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 50 | Katy 27B Swift 1.5 — IQ4_XS / FLE | ❌ no reemplaza a TERRA | 02/12: sin razonamiento Q172 79,3 / 85,3 (3/3); LHA-1 23/25 ×5 (6/6), igual que TERRA con el mismo corrector. Con razonamiento Q172 87,7 / 92,3 (3/3), a la par de Qwopus (83,0 / 93,0). Ventaja chica en Q172 y sin MTP: TERRA se queda |
 | 49 | BaseQuant V1 — Base Compute Qwen3.8-27B | ❌ descartado | 02/12: Q172 sin razonamiento (Medium): directo 71/71/77 = 73,0; harness 84/77/86 = 82,3 con seguridad 0/3. Peor que TERRA y falla la seguridad: no se adopta |
 | 108 | Qwen3.8-27B DR quantizer — Grawnch | 🔒 bloqueado | 01/12: el repo Grawnch/Qwen3.8-27B-DR-3bit-Packed ya no es público (HF responde sin acceso); reabrir si vuelve |
-| 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ⏳ en curso | 02/12: MiniPlus-V3 sin razonamiento Q172 76,7 / 84,7 (3/3), 23,5 tok/s: a la par de TERRA sin razonamiento (75,7 / 83,3). NanoPlus-V3 bajando, después Q172 |
+| 40 | IsValorum APEX-I / VAL-APEX MiniPlus y NanoPlus | ✅ hecho | 02/12 Q172 sin razonamiento: MiniPlus-V3 76,7 / 84,7 (3/3, 23,5 tok/s), a la par de TERRA (75,7 / 83,3) sin ventaja clara; NanoPlus-V3 72,0 / 80,3 (2/3, 25,3 tok/s), peor. Ninguno reemplaza a TERRA |
 | 20 | Tiel Coder / CyberTiel / Ornith para Qwen 35B A3B | ⬜ pendiente | Buscar repo exacto |
 | 91 | Swift-1.5 Qwen3.8-27B INT8 W8A16 + MTP — Goghor | ⬜ pendiente | Necesita vLLM TP2; Q172 |
 | 59 | JetBrains Qwen3.8-3.6-27B-blend / Junie Local | ✅ hecho | A/B: blend 78 vs control 83; no promovido |
@@ -125,7 +125,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 65 | Qwen3.8-27B: quantización KV q8/f16 y tail de 2k — BeeLlama | ✅ hecho | 01/12 junto con 45: KV f16 no mejora a q8_0 sobre TERRA (Q172 73,3/81,7 vs 75,7/83,3); se mantiene q8_0 |
 | 129 | llamAmpere — JakeATX v0.6.3.10 | ⬜ pendiente | Hay builds en disco (llamAmpere-build); Q173 + Q172 contra llama.cpp |
 | 128 | RidgeFill — aproximación prefill Qwen3.8 27B/FlashNext | ⬜ pendiente | Proyector ya en HDD (Q245); A/B prefill y exactitud |
-| 109 | DFlash2 QFN vs MTP original | ⬜ pendiente | DFlash2 vs MTP en el mismo modelo |
+| 109 | DFlash2 QFN vs MTP original | ⏳ en curso | 02/12: llama.cpp v1.1.0 soporta draft-dflash2; midiendo decode (código/JSON/prosa, temp 0) en Katy base vs MTP n=3 vs DFlash2 (draft dflash2-katy-q8_0, 2 GB) y el mismo draft sobre TERRA/Qwopus |
 | 168 | Tencent DFly2 / AngelSpec — speculative decoding | ⬜ pendiente | Auditar soporte sm86 |
 | 137 | DSpine Qwen3.8-27B b16 — Tencent | ⬜ pendiente | Requiere SGLang; auditar sm86 |
 | 155 | MMFlash — fscdc multimodal speculative decoding | ⬜ pendiente | Requiere SGLang/vLLM |
@@ -336,6 +336,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | **Katy 27B Swift 1.5 IQ4_XS** (sin razonamiento) | 77 / 82 / 79 = 79,3 | **86 / 86 / 84 = 85,3** | harness 3/3 | mejor Q172 sin razonamiento; LHA-1 23/25 ×5 (6/6), igual que TERRA; IQ4_XS ~25 tok/s sin MTP: no mejora lo suficiente para reemplazarlo |
 | **Katy 27B Swift 1.5 IQ4_XS** (con razonamiento) | 88 / 86 / 89 = 87,7 | 93 / 93 / 91 = 92,3 | harness 3/3 | a la par de Qwopus con razonamiento (83,0 / 93,0) |
 | Qwen3.8-27B VAL-APEX-I MiniPlus-V3 (14,2 GB, sin razonamiento) | 77 / 73 / 80 = 76,7 | 86 / 84 / 84 = 84,7 | harness 3/3 | 23,5 tok/s; algo mejor que TERRA sin razonamiento (75,7 / 83,3), dentro del ruido |
+| Qwen3.8-27B VAL-APEX-I NanoPlus-V3 (12,2 GB, sin razonamiento) | 61 / 75 / 80 = 72,0 | 82 / 79 / 80 = 80,3 | harness 2/3 | 25,3 tok/s; peor que MiniPlus y TERRA |
 | BaseQuant V1 Medium (sin razonamiento) | 71 / 71 / 77 = 73,0 | 84 / 77 / 86 = 82,3 | harness 0/3 | descartado |
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
