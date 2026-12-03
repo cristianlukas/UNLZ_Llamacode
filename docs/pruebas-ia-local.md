@@ -94,18 +94,21 @@ Revisado y **no se prueba por ahora** (decisión del usuario). En esta PC reempl
 
 | Modelo · modo | A (59) | B (30) | C (65) | Total | Tokens (mediana) | Horas | Aciertos/hora | Cortadas en 32k |
 |---|---|---|---|---|---|---|---|---|
-| TERRA (FLE + DFlash2, 1 GPU) sin razonamiento | 52,5% | 53,3% | 40,0% | **47,4%** | 5.649 | 3,9 | 18,8 | 4 |
+| TERRA (FLE + DFlash2, 1 GPU) sin razonamiento | 52,5% | 53,3% | 41,5% | **48,1%** | 5.649 | 3,9 | 18,8 | 4 |
 | TERRA con razonamiento | 72,9% | 93,3% | 92,3% | **85,1%** | 7.786 | 6,9 | 19,1 | 17 |
 
 **Núcleo común de 93** (los 30 AIME, los 30 Zebra y 33 de C):
 
 | Modelo · modo | A (30) | B (30) | C (33) | Total | Horas | Aciertos/hora | Tokens (mediana) |
 |---|---|---|---|---|---|---|---|
-| TERRA sin razonamiento | 19 | 16 | 14 | 52,7% | 2,4 | 20,3 | 4.805 |
+| TERRA sin razonamiento | 19 | 16 | 15 | 53,8% | 2,4 | 20,7 | 4.805 |
 | TERRA con razonamiento | 24 | 28 | 30 | 88,2% | 3,9 | 21,0 | 7.162 |
 | **Flash-Next IQ3_S con razonamiento** (Strata 0.1.41, 2 GPU, NVMe + PLE en RAM) | **25** | **28** | **33** | **92,5%** | **2,7** | **31,8** | 8.489 |
 | Flash-Next IQ3_S sin razonamiento | 24 | 19 | 14 | 61,3% | 1,2 | 48,5 | 4.703 |
 | **DeepSeek V4.1 Flash Maya-XS IQ1_S con razonamiento** (effort medium, expertos en RAM, 2 GPU) | **27** | **30** | **31** | **94,6%** | 4,7 | 18,8 | 4.997 |
+| DeepSeek V4.1 sin razonamiento | 23 | 18 | 13 | 58,1% | 4,0 | 13,4 | 5.179 |
+
+Corrector arreglado el 03/12 y todas las corridas recorregidas igual: no reconocía horarios con otra raya ni planes con `**PLAN**` (DeepSeek sin razonamiento pasó de 45 a 54 y TERRA sin razonamiento de 49 a 50; las tres con razonamiento no cambiaron).
 
 Una sola corrida por modelo: las diferencias de 2 a 6 problemas sobre 93 entre los tres con razonamiento no alcanzan para declarar un ganador.
 
