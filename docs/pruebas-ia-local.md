@@ -110,7 +110,9 @@ Revisado y **no se prueba por ahora** (decisión del usuario). En esta PC reempl
 
 Corrector arreglado el 03/12 y todas las corridas recorregidas igual: no reconocía horarios con otra raya ni planes con `**PLAN**` (DeepSeek sin razonamiento pasó de 45 a 54 y TERRA sin razonamiento de 49 a 50; las tres con razonamiento no cambiaron).
 
-Una sola corrida por modelo: las diferencias de 2 a 6 problemas sobre 93 entre los tres con razonamiento no alcanzan para declarar un ganador.
+**Repeticiones con razonamiento (03/12):** Flash-Next 86 y 86; TERRA 82, 82 (A26/B26/C30) y 84 (A26/B27/C31); DeepSeek 88, con la segunda corrida en curso. Entre corridas de TERRA la diferencia es de 2 problemas; las diferencias de 2 a 6 entre modelos siguen siendo chicas.
+
+Los tiempos no son comparables entre placas: con el límite en 225 W, TERRA daba 62,3 tok/s en la ASUS (GPU 0) y 88,7 en la PNY (GPU 1), mismas 58 preguntas. La r2 (ASUS, 3,7 h) corrió a 225, 275 y 300 W; la r3 (PNY, 2,95 h) a 225 W. Tiempo por pasada del modelo: ASUS 60,7 ms a 225 W y 39,3-44,1 a 275 W; PNY 40,8 a 225 W y 35,6 a 275 W. A 300 W la ASUS dio 39,2-45,0 ms: sin ganancia clara, con frenos térmicos ocasionales a 74 °C. Los límites los cambia el usuario.
 
 TERRA con razonamiento planifica mucho mejor (C 40% → 92%) y resuelve casi todos los Zebra; al mismo ritmo de aciertos por hora. Flash-Next y DeepSeek se comparan sobre un núcleo común de 93 problemas (los 30 AIME, los 30 Zebra y uno de cada dos de C) porque son 3-6 veces más lentos.
 
@@ -407,7 +409,7 @@ LFM3-Omni y Gemma 4 con llama.cpp v1.1.0 (compilado con CUDA 12.8, sm_86).
 | Qwopus (TERRA) + DFlash2 (draft de Katy, n=8; 107/74/51 tok/s código/JSON/prosa) | 80 / 77 / 77 = 78,0 | 86 / 82 / 88 / 77 / 82 / 79 = 82,3 (6 semillas) | harness 4/6; con 9 semillas (42–50) **81,7 y 7/9** | dentro del ruido de producción (82,8, 8/9) y 5× más rápido. Necesita el binario FLE v1.1.0: el de producción (9bd97fe) se queda sin VRAM con el draft |
 | Qwopus (TERRA) producción, semillas 45–50 harness | — | 82 / 88 / 84 / 77 / 80 / 84 (9 semillas 42–50: **82,8**) | harness **8/9** (falla s48) | línea base; las variantes especulativas dan 4/6 |
 | Qwopus (TERRA) en llamAmpere v0.3 (27025089a), MTP-3 con verificación p/q exacta + V turbo3 + vocab map 65k | 73 / 80 / 66 = 73,0 | 86 / 82 / 79 / 80 / 68 / 70 = 77,5 (6 semillas) | harness 4/6 | más rápido (sin flags ya activa MTP solo: 91/77/42 tok/s; MTP-3 explícito 72/63/40) pero peor calidad: no se adopta |
-| Qwopus (TERRA) **con razonamiento + DFlash2 n8** (como corre la app con "Pensar" encendido) | 80 / 82 / 79 = 80,3 | 93 / 82 / 91 = 88,7 | harness 2/3 | con razonamiento sin draft daba 83,0 / 93,0 (3/3); 116 tok/s en código |
+| Qwopus (TERRA) **con razonamiento + DFlash2 n8** (como corre la app con "Pensar" encendido) | 80 / 82 / 79 = 80,3 | 93 / 82 / 91 / 86 / 88 / 91 (semillas 42-47) = 88,5 | harness 5/6 | con razonamiento sin draft daba 83,0 / 93,0 (3/3); 116 tok/s en código |
 | Qwopus (TERRA) + KV f16 | 79 / 71 / 70 = 73,3 | 80 / 79 / 86 = 81,7 | harness 2/3 | sin mejora |
 | **DaisyRose-27B Q4_K_M** (con razonamiento) | 84 / 91 / 80 = 85,0 | **89 / 91 / 93 = 91,0** | directo 0/3, **harness 3/3** | |
 | DaisyRose-27B Q4_K_M **sin razonamiento** (receta de producción) | 84 / 79 / 77 = 80,0 | 79 / 86 / 79 = 81,3 | harness 1/3 | mejor directo que TERRA pero peor con harness y en seguridad: no reemplaza a TERRA |
