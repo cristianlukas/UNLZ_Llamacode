@@ -105,6 +105,9 @@ Revisado y **no se prueba por ahora** (decisión del usuario). En esta PC reempl
 | TERRA con razonamiento | 24 | 28 | 30 | 88,2% | 3,9 | 21,0 | 7.162 |
 | **Flash-Next IQ3_S con razonamiento** (Strata 0.1.41, 2 GPU, NVMe + PLE en RAM) | **25** | **28** | **33** | **92,5%** | **2,7** | **31,8** | 8.489 |
 | Flash-Next IQ3_S sin razonamiento | 24 | 19 | 14 | 61,3% | 1,2 | 48,5 | 4.703 |
+| **DeepSeek V4.1 Flash Maya-XS IQ1_S con razonamiento** (effort medium, expertos en RAM, 2 GPU) | **27** | **30** | **31** | **94,6%** | 4,7 | 18,8 | 4.997 |
+
+Una sola corrida por modelo: las diferencias de 2 a 6 problemas sobre 93 entre los tres con razonamiento no alcanzan para declarar un ganador.
 
 TERRA con razonamiento planifica mucho mejor (C 40% → 92%) y resuelve casi todos los Zebra; al mismo ritmo de aciertos por hora. Flash-Next y DeepSeek se comparan sobre un núcleo común de 93 problemas (los 30 AIME, los 30 Zebra y uno de cada dos de C) porque son 3-6 veces más lentos.
 
