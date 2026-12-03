@@ -61,6 +61,10 @@ Con los shards IQ3_S en el HDD, Strata leía la tabla de n-gramas (PLE, 28,8 GB)
 
 Con `--mmap-experts on` (como estaba el perfil, porque antes la copia llenaba el swap y systemd-oomd mataba el proceso) Maya leía los expertos y las tablas Engram (161 GB en Disco local) al azar del NVMe y daba **1,3–2,3 tok/s**. Sin swap y con `--mmap-experts off` (copia ~81 GB de expertos a RAM, 99 GB usados de 123) da **38,8 tok/s** en el decode con razonamiento, el doble de los 19,6 de la hoja "Modelos locales por peso". `--reserve-mib` tiene que quedar en 4096: con 1536 falla el `cudaMalloc` en la ASUS (páginas de VRAM en cuarentena).
 
+### nvdriver (QuixiAI, driver de kernel en Rust) — en pausa (02/12)
+
+Revisado y **no se prueba por ahora** (decisión del usuario). En esta PC reemplazaría el driver propio (615.71.09 + P2P aikitoria + bloqueo de las 1.636 páginas malas de la ASUS): perdería esa protección y pide el userspace CUDA 580/620. Las ganancias grandes son de V100 (HBM +26%); en 3090 el P2P ya lo tenemos. Si se retoma: sólo en una VM VFIO con la PNY.
+
 ### Plan INT-H: inteligencia en tareas difíciles — DeepSeek V4.1 vs Flash-Next vs TERRA (02/12)
 
 **Por qué.** Q172 y LHA-1 miden sobre todo ejecución con tools y seguridad, y LHA-1 ya está saturado (23/25 en todas las variantes). No dicen cuál modelo *piensa* mejor. La hipótesis a probar: TERRA ejecuta bien y seguro; DeepSeek V4.1 planifica mejor aunque es lento; Flash-Next quizás hace bien las dos cosas.
