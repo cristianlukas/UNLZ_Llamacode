@@ -116,6 +116,8 @@ Los tiempos no son comparables entre placas: con el límite en 225 W, TERRA daba
 
 TERRA con razonamiento planifica mucho mejor (C 40% → 92%) y resuelve casi todos los Zebra; al mismo ritmo de aciertos por hora. Flash-Next y DeepSeek se comparan sobre un núcleo común de 93 problemas (los 30 AIME, los 30 Zebra y uno de cada dos de C) porque son 3-6 veces más lentos.
 
+**D1 · código difícil (armado 03/12, en cola):** 15 problemas algorítmicos nuevos (`int-h/algo.py`, `suite_d1.jsonl`), 200 casos chicos + 3 grandes ocultos cada uno, límite 10 s, corrección en bwrap (`grade_code.py`). Control: referencias 15/15 e iguales a fuerza bruta en 400 casos cada una; funciones vacías 0/15. No usa el harness de LlamaCode. Faltan BigCodeBench-Hard (el Python del sistema tiene numpy/pandas rotos: necesita un venv) y el bloque E.
+
 ### Recetas Flash-Next en Strata (01/12)
 
 Las tres recetas medidas en octubre no arrancaban: a los packs de Strata les faltaba `dense.bin` y los GGUF de SOL IQ2_XS y Q4_K_XL ya no estaban en disco. Recuperadas:
