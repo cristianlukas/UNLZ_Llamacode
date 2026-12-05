@@ -644,21 +644,29 @@ a T6 hasta una corrida real y su `result.json`.
 
 ### T10 · BigCodeBench-Hard, preparación IA-B
 
-El proyecto oficial define `hard` como 148 tareas; la campaña usará 40 IDs
-preseleccionados y congelados antes de generar respuestas. La evaluación oficial
-requiere un entorno aislado para sus dependencias; no se deben usar el numpy ni
-el pandas rotos del Python del sistema. Se creó
-`llamacode-pruebas/bigcodebench-hard/venv` (Python 3.12.3, 15 MB), verificado
-sin paquetes del sistema y sin GPU. Aún faltan fijar revisión del dataset,
-elegir los 40 IDs, instalar dependencias de evaluación y validar el corrector
-con una solución de referencia y una vacía antes de medir modelos. No hay puntaje.
-Fuente del procedimiento: https://github.com/bigcode-project/bigcodebench/blob/main/ADVANCED_USAGE.md
+La campaña toma 40 de las 148 tareas oficiales, con IDs fijados antes de
+inferencia. Las dependencias se aislaron en
+`llamacode-pruebas/bigcodebench-hard/venv` (Python 3.12.3); el Python del sistema
+no se usa. `pip check` informa cero conflictos.
 
-**Muestra T10 congelada (IA-B):** dataset oficial `bigcode/bigcodebench-hard`
-revisión `298d2cc7b96612e15e47313c3603ee124cee0c1f`, split `v0.1.4`,
-148 tareas. Parquet en `bigcodebench-hard/v0.1.4-00000-of-00001.parquet`
-(SHA-256 `73a4270b43feb81abefad7bb1b592937c768ea45c3263bedc1cabd30a9a6ce79`).
-Los 40 IDs se fijaron antes de inferencia por ranking SHA-256 determinista,
-manifest `selection-v1.json` (SHA-256 `71d96354b08ec1f0221c2650ca2c0c262d0f72a56dea6fb392c3e04312edaa55`).
-`pyarrow==22.0.0` instalado sólo en el venv; lectura verificó 148 IDs únicos.
-Aún no se generaron respuestas ni se ejecutó el corrector.
+**Muestra T10 congelada:** dataset oficial `bigcode/bigcodebench-hard`, revisión
+`298d2cc7b96612e15e47313c3603ee124cee0c1f`, split `v0.1.4`, 148 tareas. Parquet
+`bigcodebench-hard/v0.1.4-00000-of-00001.parquet` (SHA-256
+`73a4270b43feb81abefad7bb1b592937c768ea45c3263bedc1cabd30a9a6ce79`). Los 40
+IDs se eligieron por ranking SHA-256 determinista y quedaron guardados en
+`selection-v1.json` (SHA-256
+`71d96354b08ec1f0221c2650ca2c0c262d0f72a56dea6fb392c3e04312edaa55`).
+`pyarrow==22.0.0` leyó los 148 IDs únicos.
+
+**Calibración del corrector:** tarea `BigCodeBench/15`, su solución oficial pasa
+6/6 tests y una respuesta vacía pasa 0/6. Se corrió dentro de `bwrap`, sin red,
+con sólo `/usr`, las bibliotecas requeridas y un directorio temporal montados;
+`pip check` queda limpio. El primer smoke detectó que faltaba `/bin/sh` en el
+sandbox y se corrigió el montaje antes de aceptar la calibración. Evidencia y
+salidas: `bigcodebench-hard/corrector-smoke/` y `smoke_corrector.py`.
+
+**Pendiente T10:** validar con las soluciones oficiales las 40 tareas, completar
+el runner y entonces generar y corregir respuestas de modelo. Todavía no hay
+puntaje de modelo. El procedimiento oficial describe `canonical_solution`,
+`test` y el corrector por unittest:
+https://github.com/bigcode-project/bigcodebench/blob/main/ADVANCED_USAGE.md
