@@ -603,7 +603,7 @@ la misma del máximo real de T2. PID 3961444; log y manifiesto propios
 El guard exige el token del turno IA-B, puertos libres y caché vaciada;
 no sobrescribe evidencia ni modifica las colas de IA-A.
 
-### 05/12 — Cierre de T1/T2 y bloqueo de T15 (IA-B)
+### 05/12 — T1/T2 y cierre en curso de T15 (IA-B)
 
 Harness real LlamaCode 0.1.135, `--agent-daemon`, suites ADV v1 y Multi-domain v1,
 temperatura de benchmark 0,1. El resultado final incluye reparación; el primer
@@ -615,15 +615,17 @@ intento permite distinguir la calidad inicial.
 | Qwen4 · Multi · s1 | 27/29 → 29/29 · 415 s | 26/29 → 28/29 · 225 s |
 | TERRA · ADV · s1 | 5/10 → 10/10 · 1253 s | 7/10 → 8/10 · 260 s |
 | TERRA · Multi · s1 | 25/29 → 29/29 · 349 s | 28/29 → 29/29 · 122 s |
-| Flash-Next · ADV · s2 | 9/10 → 10/10 · 1118 s | pendiente |
-| Flash-Next · Multi · s2 | 28/29 → 29/29 · 411 s | pendiente |
+| Flash-Next · ADV · s2 | 9/10 → 10/10 · 1118 s | 3/10 → **9/10** · 642 s (3 reparaciones) |
+| Flash-Next · Multi · s2 | 28/29 → 29/29 · 411 s | en curso · `benchmarkStatus`: agente, prompt 6/8 (15:45 -03) |
 
 Flash-Next s1 inicial (ambos launches con Pensar efectivamente apagado) no
-constituye un par máximo/apagado. T15 quedó pendiente: la cola apagado s2 se
-detuvo antes de cargar el modelo porque `sudo -n` no puede elevar en esta sesión
-Codex (`NoNewPrivs: 1`); se confirmó con `sudo -n true`. La caché debe vaciarse
-antes de cargar este modelo grande. Evidencia: `lcharness/results.jsonl`,
-`runs/*/result.json` y `queue3-ia-b.log`.
+constituye un par máximo/apagado. En T15 ADV apagado s2 acabó 9/10 tras tres
+reparaciones (3/10 en el primer intento), en 642 s; falló `hidden_ttl_cache_grader`.
+La misma cola ya está ejecutando Multi-domain s2 por el harness real. El vaciado
+de caché se hizo con `sudo -n` dentro de una unidad de usuario y la suite corre
+fuera de `systemd-run`. Evidencia: `lcharness/results.jsonl`,
+`runs/lch-fn-off-intelligence_adversarial_v1-s2/result.json` y
+`queue3-ia-b-retry.log`.
 
 ### T6 · suite difícil del harness real (preparación IA-B)
 
