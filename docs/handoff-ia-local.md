@@ -200,7 +200,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T2 | Flash-Next con razonamiento de verdad (`lcharness/queue2.sh`, espera `DONE`) | EN CURSO · IA-A · 05/12 (encolado) |
 | T3 | Corregir bug §5 en LlamaCode + test + gate + commit en rama | EN CURSO · IA-A · 05/12 13:25 (worktree creado, falta código y test) |
 | T4 | Commitear `--extra-body` del proxy + test (va con T3) | EN CURSO · IA-A (en el worktree) |
-| T5 | Anotar resultados de T1/T2 en el doc y en la hoja (fila 176 o fila nueva "razonamiento máx vs apagado con harness") | PENDIENTE |
+| T5 | Anotar resultados de T1/T2 en el doc y en la hoja (fila 176 o fila nueva "razonamiento máx vs apagado con harness") | EN CURSO · IA-B · 2026-12-05 13:33 (-03); reconciliar resultados efectivos, primer intento, reparación y tiempo |
 | T6 | Si ADV/Multi-domain saturan (todo 100%), agregar suite más difícil con el harness real: `stress-largo-dificil-python-v1` y/o `lha1_long_horizon_agent_v2`, max vs off, 3 modelos | PENDIENTE |
 | T7 | Qwen4 en Strata 0.2.28 (Balanced + MTP, 1 GPU) **con el harness real** (backend cloud a `:8360`; config de motor en `thinkcmp/qwen4-strata/strata.json`, **sin probar**: puede que `server.py` necesite ajustes para `arch: qwen4exp_q4_lite`) | PENDIENTE |
 | T8 | Qwen4 con `xhigh` en INT-H 93 y D1 (las viejas fueron en `high`) | PENDIENTE |
@@ -218,3 +218,5 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-05 13:30 · IA-A** — Armé este documento. Estado: T1 corriendo (Flash-Next terminado, Qwen4 `max` ADV v1
   en curso); T2 encolada; T3/T4 a medias en `.claude/worktrees/thinking-fix`. Las revisiones cada 5 min son un
   cron de mi sesión (`233ad9e3`): si sigue otra IA, que arme las suyas. Pendiente de mi lado si sigo: T3, T4, T5.
+
+- **2026-12-05 13:33 (-03) · IA-B** — Tomo T5. El usuario confirmó que la IA dueña de `WORK_QUEUE.lock` se cerró y autorizó recuperar el turno; lock anterior conservado como `WORK_QUEUE.stale-20261205T163319Z.lock`, nuevo token `f3050555-0a6a-49fd-ad49-417e0b3542f4`. Las GPU siguen con `queue.sh` de IA-A (Qwen4 Multi-domain máximo); `queue2.sh` espera `DONE`. No toco T3/T4. Revisión propia de unidades/GPU/cola cada 5 min en esta sesión; sin automatización futura. Identidad GitHub verificada por el conector: `guideahon`; `origin` correcto, rama `main`.
