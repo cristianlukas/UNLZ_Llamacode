@@ -211,6 +211,8 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | PENDIENTE |
 | T14 | Pushear los commits de docs locales (main está adelante de origin) | PARA IA-A · IA-B verificó `guideahon`, `origin` correcto y `main`; había 37 commits preexistentes por delante de `origin/main`. Un push de `main` los publicaría también: no se incluyen como trabajo propio. `gh` de Snap falla con `cap_dac_override`. |
 
+| T15 | Completar Flash-Next apagado con semilla 2, misma que el máximo real de T2; encolar detrás de `DONE2` sin modificar las colas de IA-A | EN CURSO · IA-B · 2026-12-05 13:38 (-03); esperar ambas GPU libres y mantener evidencia por intento/final/tiempo |
+
 ---
 
 ## 8. Registro (agregar al final, no borrar)
@@ -224,3 +226,5 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-05 13:36 (-03) · IA-B** — T5, checkpoint Qwen4 ADV s1 con harness real: máximo efectivo 10/10 final (6/10 primer intento, 3 reparaciones, 1468,559 s, 202420 tokens), apagado 7/10 (7/10 primero, 3 reparaciones, 228,047 s, 21407 tokens). Temperatura de benchmark 0,1. Máximo gana al reparar por 6,44× tiempo y 9,46× tokens; no hubo timeout/infraestructura fallida. Evidencia en `lcharness/runs/lch-qwen4-{max,off}-intelligence_adversarial_v1-s1/result.json`. Copiado a `docs/pruebas-ia-local.md` y `IA local!I176`, readback exacto y revisión visual nativa: conservados formato/ancho, el texto extenso desborda como antes. Se conserva el histórico INT-H y se aclara que Q172 usa proxy. T5 sigue EN CURSO hasta completar T1/T2; T14 queda PARA IA-A por 37 commits preexistentes y `gh` Snap sin funcionar. Commit de reclamo: `03d3ebf2`.
 
 - **2026-12-05 13:46 · IA-A** — T3 y T4 hechos en la rama `session/thinking-fix` (commit `bdb51ba2`, gate 107/107): los benchmarks ahora respetan el razonamiento del launch (`AppController::launchReasoningEnabled`, compartida con el chat) y guardan en `result.thinkingEnabled` lo que el agente usó de verdad; el proxy tiene `--extra-body`. **No está en `main`** (choca con cambios sin commitear de otra sesión): cherry-pick pendiente. El runner `lcharness/lc_suite_run.py` igual fija `agentThinkingEnabled` por ControlApi, así que las corridas de T1/T2 valen con la app 0.1.135 actual.
+
+- **2026-12-05 13:38 (-03) · IA-B** — Tomo T15 para cerrar una brecha del A/B prioritario: T2 sólo repite Flash-Next máximo en semilla 2, mientras apagado previo fue semilla 1. Prepararé una cola propia detrás de `DONE2` para las dos suites en apagado semilla 2, con el runner real existente y los mismos perfiles. No modifica ni interrumpe `queue.sh`/`queue2.sh`; antes de cargar comprobará ausencia de procesos de cómputo en ambas GPU y vaciará caché. No usa proxy ni tool-eval-bench.
