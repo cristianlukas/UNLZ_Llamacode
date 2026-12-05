@@ -203,7 +203,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T5 | Anotar resultados de T1/T2 en el doc y en la hoja (fila 176 o fila nueva "razonamiento máx vs apagado con harness") | HECHO · IA-B · 2026-12-05 15:24 (-03) · T1/T2 registrados en doc y `IA local!I176`, lectura de vuelta verificada; Flash-Next apagado s2 quedó T15 PARA IA-A |
 | T6 | Si ADV/Multi-domain saturan (todo 100%), agregar suite más difícil con el harness real: `stress-largo-dificil-python-v1` y/o `lha1_long_horizon_agent_v2`, max vs off, 3 modelos | HECHO · IA-B · 2026-12-05 · LHA-1 v3 s3 completa: TERRA 23/25 vs 24/25; Flash-Next 25/25 vs 24/25; Qwen4 24/25 vs 17/25; toggles verificados, sin timeout |
 | T7 | Qwen4 en Strata 0.2.28 (Balanced + MTP, 1 GPU) **con el harness real** (backend a `:8360`, `arch: qwen4exp_q4_lite`) | HECHO · IA-B · 2026-12-05 · ADV v1 seed 4: máximo 8/10→10/10 (2 reparaciones, 2146,728 s); apagado 0/10→10/10 (2, 943,385 s); switches true/false, sin timeout/infra. Se hizo ADV v1 para mantener la comparación corta; Multi-domain no ejecutado |
-| T8 | Qwen4 con `xhigh` en INT-H 93 y D1 (las viejas fueron en `high`) | PENDIENTE |
+| T8 | Qwen4 con `xhigh` en INT-H 93 y D1 (las viejas fueron en `high`) | EN CURSO · IA-B · 2026-12-05 17:48 (-03) |
 | T9 | DeepSeek D1 segunda corrida (la primera: 8/15) | PENDIENTE |
 | T10 | BigCodeBench-Hard (40 tareas) en un venv propio (el Python del sistema tiene numpy/pandas rotos) | EN CURSO · IA-B · 2026-12-05 15:26 (-03); preparar venv y runner sin GPU |
 | T11 | Bloque E de INT-H: LHA-2 (6 tareas largas difíciles) + híbrido DeepSeek planifica / TERRA ejecuta (`plannerProfileId`/`hybridMode`) con el harness | PENDIENTE |
