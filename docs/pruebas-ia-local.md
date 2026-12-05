@@ -653,3 +653,12 @@ sin paquetes del sistema y sin GPU. Aún faltan fijar revisión del dataset,
 elegir los 40 IDs, instalar dependencias de evaluación y validar el corrector
 con una solución de referencia y una vacía antes de medir modelos. No hay puntaje.
 Fuente del procedimiento: https://github.com/bigcode-project/bigcodebench/blob/main/ADVANCED_USAGE.md
+
+**Muestra T10 congelada (IA-B):** dataset oficial `bigcode/bigcodebench-hard`
+revisión `298d2cc7b96612e15e47313c3603ee124cee0c1f`, split `v0.1.4`,
+148 tareas. Parquet en `bigcodebench-hard/v0.1.4-00000-of-00001.parquet`
+(SHA-256 `73a4270b43feb81abefad7bb1b592937c768ea45c3263bedc1cabd30a9a6ce79`).
+Los 40 IDs se fijaron antes de inferencia por ranking SHA-256 determinista,
+manifest `selection-v1.json` (SHA-256 `71d96354b08ec1f0221c2650ca2c0c262d0f72a56dea6fb392c3e04312edaa55`).
+`pyarrow==22.0.0` instalado sólo en el venv; lectura verificó 148 IDs únicos.
+Aún no se generaron respuestas ni se ejecutó el corrector.
