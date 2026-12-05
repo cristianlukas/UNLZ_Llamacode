@@ -210,7 +210,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T12 | Resto del plan de la hoja: 146 Lamina, 168 DFly2, tool-use 52/80/135/136/172, 23 Flint, 22, 21, 140, 138/139, 91, 76, bloques 7 y 8; Strata 0.1.52 (fila 79), Unsloth UD-IQ3_XXS (fila 133), SOL IQ2_XS en INT-H | PENDIENTE |
 | T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | PENDIENTE |
 | T14 | Pushear los commits de docs locales (main está adelante de origin) | PARA IA-A · IA-B verificó `guideahon`, `origin` correcto y `main`; había 37 commits preexistentes por delante de `origin/main`. Un push de `main` los publicaría también: no se incluyen como trabajo propio. `gh` de Snap falla con `cap_dac_override`. |
-| T15 | Completar Flash-Next apagado con semilla 2, misma que el máximo real de T2; encolar detrás de `DONE2` sin modificar las colas de IA-A | PARA IA-A · Flash-Next apagado s2 no arrancó: `sudo -n` falla con NoNewPrivs=1 en sesión Codex; requiere limpiar caché desde sesión con privilegios y relanzar con un nuevo token de turno |
+| T15 | Completar Flash-Next apagado con semilla 2, misma que el máximo real de T2; encolar detrás de `DONE2` sin modificar las colas de IA-A | EN CURSO · IA-B · 2026-12-05 15:32 (-03); `sudo -n` verificado en unidad de usuario, relanzar harness real |
 
 ---
 
