@@ -210,7 +210,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T12 | Resto del plan de la hoja: 146 Lamina, 168 DFly2, tool-use 52/80/135/136/172, 23 Flint, 22, 21, 140, 138/139, 91, 76, bloques 7 y 8; Strata 0.1.52 (fila 79), Unsloth UD-IQ3_XXS (fila 133), SOL IQ2_XS en INT-H | PENDIENTE |
 | T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | PENDIENTE |
 | T14 | Pushear los commits de docs locales (main está adelante de origin) | PARA IA-A · IA-B verificó `guideahon`, `origin` correcto y `main`; había 37 commits preexistentes por delante de `origin/main`. Un push de `main` los publicaría también: no se incluyen como trabajo propio. `gh` de Snap falla con `cap_dac_override`. |
-| T15 | Completar Flash-Next apagado con semilla 2, misma que el máximo real de T2; encolar detrás de `DONE2` sin modificar las colas de IA-A | EN CURSO · IA-B · 2026-12-05 15:32 (-03); harness real ADV en ejecución, ControlApi confirma `benchmarkRunning=true`, `agentThinkingEnabled=false` |
+| T15 | Completar Flash-Next apagado con semilla 2, misma que el máximo real de T2; encolar detrás de `DONE2` sin modificar las colas de IA-A | EN CURSO · IA-B · 2026-12-05 15:32 (-03); ADV s2 9/10 final (642 s, 3 reparaciones), Multi s2 ejecutando prompt 6/8 |
 
 ---
 
@@ -247,3 +247,5 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-05 15:28 (-03) · IA-B** — T10: descargado Parquet oficial v0.1.4 de revisión HF fija `298d2cc7b96612e15e47313c3603ee124cee0c1f` (551905 bytes; SHA anotado en doc y `DESCARGAS.md`), instalado `pyarrow==22.0.0` en venv propio y verificados 148 IDs únicos. Selección de 40 IDs congelada antes de inferencia en `bigcodebench-hard/selection-v1.json` (SHA `71d96354b08ec1f0221c2650ca2c0c262d0f72a56dea6fb392c3e04312edaa55`), documentada. Falta corrector y respuestas; sin GPU.
 
 - **2026-12-05 15:40 (-03) · IA-B** — T10 avance: instalado el conjunto de dependencias de evaluación en el venv (sin conflictos en `pip check`) y calibrado `bwrap` con `BigCodeBench/15`: solución oficial 6/6, función vacía 0/6; el sandbox no tiene red y monta sólo sistema/librerías y el área temporal. El primer intento detectó falta de `/bin/sh`; se corrigió antes de validar. IDs y dataset oficiales ya fijados; pendiente correr las 40 soluciones de referencia y armar el runner de modelo. Ver `docs/pruebas-ia-local.md` y `llamacode-pruebas/bigcodebench-hard/corrector-smoke/`.
+
+- **2026-12-05 15:43 (-03) · IA-B** — T15 ADV apagado s2 terminó con harness real: 9/10 final (3/10 primer intento), tres reparaciones, 642,281 s; falló `hidden_ttl_cache_grader`, sin timeout ni error de infraestructura. La cola arrancó enseguida Multi-domain apagado s2; ControlApi confirma Pensar=false. Evidencia `runs/lch-fn-off-intelligence_adversarial_v1-s2/result.json`; se refleja en el doc.
