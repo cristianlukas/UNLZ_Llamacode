@@ -667,6 +667,32 @@ falló `plan_scope`, `plan_schedule`, `plan_draft`, `plan_invoice`,
 corridas. Evidencia: `lcharness/runs/lch-{terra,fn,qwen4}-{max,off}-lha1_long_horizon_agent_v2-s3/result.json`
 y `queue4-t6-ia-b.log`.
 
+### T7 · Qwen4 Strata 0.2.28, ADV v1 (HECHO · IA-B · 2026-12-05)
+
+Comparación corta con el harness real de LlamaCode 0.1.135 (`--agent-daemon`),
+semilla 4, suite `intelligence_adversarial_v1` (10 tareas), temperatura efectiva
+0,1. Strata 0.2.28 sirvió Qwen4 `qwen4exp_q4_lite` (Balanced + MTP) en la GPU 1,
+con backend local `:8360`. Se creó un overlay de configuración y un tokenizer
+compatible en el directorio aislado de T7 mediante
+`terminal/tools/strata_tokenizer.py extract_hf --pre qwen35`; no se modificaron
+el tokenizer ni la configuración originales.
+
+| Qwen4 Strata · ADV v1 · seed 4 | Primer intento → final | Reparaciones | Tiempo | `thinkingEnabled` |
+|---|---:|---:|---:|---:|
+| Máximo | 8/10 → 10/10 | 2 | 2146,728 s (35 min 47 s) | `true` |
+| Apagado | 0/10 → 10/10 | 2 | 943,385 s (15 min 43 s) | `false` |
+
+Ambos modos terminaron en 10/10, sin timeout ni fallo de infraestructura.
+Máximo aventajó el primer intento por 8 criterios; Apagado alcanzó el mismo
+resultado final después de las reparaciones y fue 2,28× más rápido (20 min 03 s
+menos). No se ejecutó Multi-domain v1 en T7 para mantener la comparación dentro
+del alcance corto pedido; no se infiere un resultado para esa suite.
+
+Evidencia: `llamacode-pruebas/lcharness/qwen4-strata-t7/runs/`
+(`lch-qwen4-strata-{max,off}-intelligence_adversarial_v1-s4/result.json`),
+`manifest.json` y los registros de Strata en el journal de la unidad
+`lc-t7-qwen4-strata`.
+
 ### T10 · BigCodeBench-Hard, preparación IA-B
 
 La campaña toma 40 de las 148 tareas oficiales, con IDs fijados antes de
