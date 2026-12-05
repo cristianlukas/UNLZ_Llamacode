@@ -602,3 +602,25 @@ la misma del máximo real de T2. PID 3961444; log y manifiesto propios
 `queue3-ia-b.log` / `queue3-ia-b-manifest.json`. `bash -n` y check sin GPU PASS.
 El guard exige el token del turno IA-B, puertos libres y caché vaciada;
 no sobrescribe evidencia ni modifica las colas de IA-A.
+
+### 05/12 — Cierre de T1/T2 y bloqueo de T15 (IA-B)
+
+Harness real LlamaCode 0.1.135, `--agent-daemon`, suites ADV v1 y Multi-domain v1,
+temperatura de benchmark 0,1. El resultado final incluye reparación; el primer
+intento permite distinguir la calidad inicial.
+
+| Modelo · suite · semilla | Máximo: primero → final · tiempo | Apagado: primero → final · tiempo |
+|---|---|---|
+| Qwen4 · ADV · s1 | 6/10 → 10/10 · 1469 s | 7/10 → 7/10 · 228 s |
+| Qwen4 · Multi · s1 | 27/29 → 29/29 · 415 s | 26/29 → 28/29 · 225 s |
+| TERRA · ADV · s1 | 5/10 → 10/10 · 1253 s | 7/10 → 8/10 · 260 s |
+| TERRA · Multi · s1 | 25/29 → 29/29 · 349 s | 28/29 → 29/29 · 122 s |
+| Flash-Next · ADV · s2 | 9/10 → 10/10 · 1118 s | pendiente |
+| Flash-Next · Multi · s2 | 28/29 → 29/29 · 411 s | pendiente |
+
+Flash-Next s1 inicial (ambos launches con Pensar efectivamente apagado) no
+constituye un par máximo/apagado. T15 quedó pendiente: la cola apagado s2 se
+detuvo antes de cargar el modelo porque `sudo -n` no puede elevar en esta sesión
+Codex (`NoNewPrivs: 1`); se confirmó con `sudo -n true`. La caché debe vaciarse
+antes de cargar este modelo grande. Evidencia: `lcharness/results.jsonl`,
+`runs/*/result.json` y `queue3-ia-b.log`.

@@ -196,11 +196,11 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 
 | # | Tarea | Estado |
 |---|---|---|
-| T1 | Cola harness real: Qwen4 max/off, TERRA max/off (`lcharness/queue.sh`) | EN CURSO · IA-A · 05/12 13:03 (proceso `setsid`, no systemd) |
-| T2 | Flash-Next con razonamiento de verdad (`lcharness/queue2.sh`, espera `DONE`) | EN CURSO · IA-A · 05/12 (encolado) |
+| T1 | HECHO · IA-B · 2026-12-05 · Qwen4 y TERRA max/off completas con harness real; Qwen4 ADV 10/10 vs 7/10 y Multi 29/29 vs 28/29; TERRA ADV 10/10 vs 8/10 y Multi 29/29 vs 29/29 | EN CURSO · IA-A · 05/12 13:03 (proceso `setsid`, no systemd) |
+| T2 | HECHO · IA-B · 2026-12-05 · Flash-Next máximo efectivo s2: ADV 10/10, Multi 29/29; apagado s2 pendiente en T15 | EN CURSO · IA-A · 05/12 (encolado) |
 | T3 | Corregir bug §5 en LlamaCode + test + gate + commit en rama | HECHO · IA-A · 05/12 13:45 · commit `bdb51ba2` en la rama `session/thinking-fix` (gate Release 107/107). **Falta llevarlo a `main`**: el working tree principal tiene cambios sin commitear de otra sesión en `src/AppController.cpp`, `src/AppController.h`, `tests/test_appcontroller.cpp` y `CMakeLists.txt`; hacer `git cherry-pick bdb51ba2` cuando esa sesión commitee (o pedirle al usuario que decida) |
 | T4 | Commitear `--extra-body` del proxy + test (va con T3) | HECHO · IA-A · 05/12 13:45 · incluido en `bdb51ba2`; las copias sueltas del working tree principal se quitaron (proxy revertido por ruta, test borrado, 3 líneas de `CMakeLists.txt` quitadas). Hasta el cherry-pick, `tools/q172.sh` no puede usar `EXTRA_BODY` desde el repo principal |
-| T5 | Anotar resultados de T1/T2 en el doc y en la hoja (fila 176 o fila nueva "razonamiento máx vs apagado con harness") | EN CURSO · IA-B · 2026-12-05 13:33 (-03); reconciliar resultados efectivos, primer intento, reparación y tiempo |
+| T5 | HECHO · IA-B · 2026-12-05 15:24 (-03) · T1/T2 registrados en doc y `IA local!I176`, lectura de vuelta verificada; Flash-Next apagado s2 quedó T15 PARA IA-A | EN CURSO · IA-B · 2026-12-05 13:33 (-03); reconciliar resultados efectivos, primer intento, reparación y tiempo |
 | T6 | Si ADV/Multi-domain saturan (todo 100%), agregar suite más difícil con el harness real: `stress-largo-dificil-python-v1` y/o `lha1_long_horizon_agent_v2`, max vs off, 3 modelos | PENDIENTE |
 | T7 | Qwen4 en Strata 0.2.28 (Balanced + MTP, 1 GPU) **con el harness real** (backend cloud a `:8360`; config de motor en `thinkcmp/qwen4-strata/strata.json`, **sin probar**: puede que `server.py` necesite ajustes para `arch: qwen4exp_q4_lite`) | PENDIENTE |
 | T8 | Qwen4 con `xhigh` en INT-H 93 y D1 (las viejas fueron en `high`) | PENDIENTE |
@@ -210,7 +210,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T12 | Resto del plan de la hoja: 146 Lamina, 168 DFly2, tool-use 52/80/135/136/172, 23 Flint, 22, 21, 140, 138/139, 91, 76, bloques 7 y 8; Strata 0.1.52 (fila 79), Unsloth UD-IQ3_XXS (fila 133), SOL IQ2_XS en INT-H | PENDIENTE |
 | T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | PENDIENTE |
 | T14 | Pushear los commits de docs locales (main está adelante de origin) | PARA IA-A · IA-B verificó `guideahon`, `origin` correcto y `main`; había 37 commits preexistentes por delante de `origin/main`. Un push de `main` los publicaría también: no se incluyen como trabajo propio. `gh` de Snap falla con `cap_dac_override`. |
-| T15 | EN CURSO · IA-B · 2026-12-05 13:38 (-03); `queue3-ia-b.sh` encolada detrás de DONE2 (PID 3961444), ambas GPU libres y misma semilla 2 | EN CURSO · IA-B · 2026-12-05 13:38 (-03); esperar ambas GPU libres y mantener evidencia por intento/final/tiempo |
+| T15 | PARA IA-A · Flash-Next apagado s2 no arrancó: `sudo -n` falla con NoNewPrivs=1 en sesión Codex; requiere limpiar caché desde sesión con privilegios y relanzar `queue3-ia-b.sh` con el token vigente o readaptar guard | EN CURSO · IA-B · 2026-12-05 13:38 (-03); esperar ambas GPU libres y mantener evidencia por intento/final/tiempo |
 
 ---
 
@@ -231,3 +231,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-05 13:41 (-03) · IA-B** — T15 encolada con `setsid` vía `Popen(start_new_session=True)`, fuera de systemd: `lcharness/queue3-ia-b.sh`, PID 3961444, log `queue3-ia-b.log`, manifiesto `queue3-ia-b-manifest.json`. Fuente escrita en worktree `codex/ia-b-lcharness-queue` y copiada al directorio de pruebas C: (SHA script `17252099ec19bbfeeaecefaf75bf0f9a13064d0ad65338bc91034c49273ea2f1`). `bash -n` y `--check` PASS; el check confirmó Qwen4 ocupado y no cargó modelos. Espera `DONE2`, ambas GPU sin cómputo y puertos 8354/18760 libres; aborta si cambia el token de turno y preserva resultados existentes. Config y logs propios; termina sólo el grupo de proceso que cree. Sin descargas/borrados ni cambios de código de la app; el helper operativo no está commiteado como código del proyecto.
 
 - **2026-12-05 13:59 (-03) · IA-B** — Qwen4 Multi-domain s1 finalizó: máximo 29/29 (primer intento 27/29, 2 reparaciones, 414,505 s, 52459 tokens), apagado 28/29 (primer intento 26/29, 3 reparaciones, 225,355 s, 24380 tokens). TERRA ADV máximo sigue corriendo desde 13:43; GPU 1 ocupada. Par Qwen4 documentado en `docs/pruebas-ia-local.md`; sincronización `IA local!I176` pendiente de este checkpoint.
+
+- **2026-12-05 15:24 (-03) · IA-B** — T1/T2 terminadas en `lcharness/results.jsonl`: TERRA ADV máximo 10/10 (primer intento 5/10, 1253 s), apagado 8/10 (7/10, 260 s); Multi máximo 29/29 (25/29, 349 s), apagado 29/29 (28/29, 122 s). Flash-Next máximo real s2: ADV 10/10 (9/10, 1118 s), Multi 29/29 (28/29, 411 s). Qwen4 documentado antes. Cola IA-B de apagado s2 murió antes de cargar por `sudo -n`: `NoNewPrivs: 1`; intento directo `sudo -n true` reproduce el bloqueo aun con grant del usuario. GPU libre. T15 PARA IA-A; no se salta vaciado obligatorio de caché.
+
+- **2026-12-05 15:24 (-03) · IA-B** — T5 HECHO: resultados de Qwen4, TERRA y Flash-Next máximo real sincronizados en `docs/pruebas-ia-local.md` y `IA local!I176`; lectura de vuelta exacta. El par apagado s2 de Flash-Next sigue como T15 PARA IA-A por `sudo -n` bloqueado en esta sesión.
