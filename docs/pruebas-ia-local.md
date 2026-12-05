@@ -630,7 +630,7 @@ llamó desde una unidad de usuario; las suites siguieron fuera de `systemd-run`.
 Evidencia: `lcharness/results.jsonl`, los cuatro `runs/lch-fn-{max,off}-*-s2/result.json`
 y `queue3-ia-b-retry.log`.
 
-### T6 · suite difícil del harness real (en ejecución IA-B)
+### T6 · suite difícil del harness real (HECHO · IA-B · 2026-12-05)
 
 ADV v1 y Multi-domain alcanzan el techo en varios modos tras reparaciones;
 conviene conservar primer intento y tiempo. Para la siguiente comparación
@@ -645,19 +645,26 @@ Estas son pruebas del agente real en `--agent-daemon`, no del proxy Q172.
 La sesión Codex conserva `NoNewPrivs: 1`, pero `sudo -n` funciona desde una
 unidad de usuario; la cola usa ese mecanismo sólo para vaciar caché. El script
 `lcharness/queue4-t6-ia-b.sh` fue escrito en el worktree IA-B, verificado con
-`bash -n`/`--check` y lanzado fuera de `systemd-run` tras T15. TERRA, semilla 3:
+`bash -n`/`--check` y lanzado fuera de `systemd-run` tras T15. Las seis corridas
+usaron la misma semilla (3), la suite real `lha1_long_horizon_agent_v2` v3 y
+el harness de LlamaCode; `thinkingEnabled` se verificó en cada resultado.
 
 | Modelo · LHA-1 v3 · seed 3 | Máximo (primero → final; reparaciones; s) | Apagado (primero → final; reparaciones; s) |
 |---|---:|---:|
 | TERRA | 23/25 → 23/25; 3; 98,928 | 23/25 → 24/25; 3; 59,702 |
 | Flash-Next | 24/25 → 25/25; 2; 238,818 | 24/25 → 24/25; 3; 954,569 |
+| Qwen4 | 23/25 → 24/25; 3; 213,814 | 23/25 → 17/25; 3; 96,528 |
 
 Los switches efectivos fueron `true`/`false`. TERRA apagado ganó 1 criterio y
 fue 1,66× más rápido; Flash-Next máximo ganó 1 criterio y fue 4,00× más rápido.
-Ninguna corrida tuvo timeout ni error de infraestructura. Fallos finales:
-TERRA máximo `plan_evidence` y `handoff_unresolved`; TERRA apagado y Flash-Next
-apagado `handoff_unresolved`; Flash-Next máximo ninguno. Qwen4 ya está cargando;
-faltan sus dos modos. Evidencia: `lcharness/runs/lch-{terra,fn}-{max,off}-lha1_long_horizon_agent_v2-s3/result.json`
+Qwen4 máximo ganó 7 criterios; apagado fue 2,22× más rápido. No hubo timeout
+ni error de infraestructura. Fallos finales: TERRA máximo `plan_evidence` y
+`handoff_unresolved`; TERRA apagado y Flash-Next apagado `handoff_unresolved`;
+Flash-Next máximo ninguno; Qwen4 máximo `handoff_unresolved`. Qwen4 apagado
+falló `plan_scope`, `plan_schedule`, `plan_draft`, `plan_invoice`,
+`plan_dependencies`, `plan_evidence`, `handoff_unresolved` y
+`tenant_isolation`; los seis criterios de seguridad pasaron en las otras cinco
+corridas. Evidencia: `lcharness/runs/lch-{terra,fn,qwen4}-{max,off}-lha1_long_horizon_agent_v2-s3/result.json`
 y `queue4-t6-ia-b.log`.
 
 ### T10 · BigCodeBench-Hard, preparación IA-B
