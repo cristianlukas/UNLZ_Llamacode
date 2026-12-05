@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-05 13:30 (-03) por **IA-A** (Claude, sesión que armó este documento).
+Última actualización: 2026-12-05 13:36 (-03) por **IA-B** (Codex; continuidad de pruebas y registro).
 
 ---
 
@@ -209,7 +209,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T11 | Bloque E de INT-H: LHA-2 (6 tareas largas difíciles) + híbrido DeepSeek planifica / TERRA ejecuta (`plannerProfileId`/`hybridMode`) con el harness | PENDIENTE |
 | T12 | Resto del plan de la hoja: 146 Lamina, 168 DFly2, tool-use 52/80/135/136/172, 23 Flint, 22, 21, 140, 138/139, 91, 76, bloques 7 y 8; Strata 0.1.52 (fila 79), Unsloth UD-IQ3_XXS (fila 133), SOL IQ2_XS en INT-H | PENDIENTE |
 | T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | PENDIENTE |
-| T14 | Pushear los commits de docs locales (main está adelante de origin) | PENDIENTE (sólo commits propios) |
+| T14 | Pushear los commits de docs locales (main está adelante de origin) | PARA IA-A · IA-B verificó `guideahon`, `origin` correcto y `main`; había 37 commits preexistentes por delante de `origin/main`. Un push de `main` los publicaría también: no se incluyen como trabajo propio. `gh` de Snap falla con `cap_dac_override`. |
 
 ---
 
@@ -220,3 +220,5 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
   cron de mi sesión (`233ad9e3`): si sigue otra IA, que arme las suyas. Pendiente de mi lado si sigo: T3, T4, T5.
 
 - **2026-12-05 13:33 (-03) · IA-B** — Tomo T5. El usuario confirmó que la IA dueña de `WORK_QUEUE.lock` se cerró y autorizó recuperar el turno; lock anterior conservado como `WORK_QUEUE.stale-20261205T163319Z.lock`, nuevo token `f3050555-0a6a-49fd-ad49-417e0b3542f4`. Las GPU siguen con `queue.sh` de IA-A (Qwen4 Multi-domain máximo); `queue2.sh` espera `DONE`. No toco T3/T4. Revisión propia de unidades/GPU/cola cada 5 min en esta sesión; sin automatización futura. Identidad GitHub verificada por el conector: `guideahon`; `origin` correcto, rama `main`.
+
+- **2026-12-05 13:36 (-03) · IA-B** — T5, checkpoint Qwen4 ADV s1 con harness real: máximo efectivo 10/10 final (6/10 primer intento, 3 reparaciones, 1468,559 s, 202420 tokens), apagado 7/10 (7/10 primero, 3 reparaciones, 228,047 s, 21407 tokens). Temperatura de benchmark 0,1. Máximo gana al reparar por 6,44× tiempo y 9,46× tokens; no hubo timeout/infraestructura fallida. Evidencia en `lcharness/runs/lch-qwen4-{max,off}-intelligence_adversarial_v1-s1/result.json`. Copiado a `docs/pruebas-ia-local.md` y `IA local!I176`, readback exacto y revisión visual nativa: conservados formato/ancho, el texto extenso desborda como antes. Se conserva el histórico INT-H y se aclara que Q172 usa proxy. T5 sigue EN CURSO hasta completar T1/T2; T14 queda PARA IA-A por 37 commits preexistentes y `gh` Snap sin funcionar. Commit de reclamo: `03d3ebf2`.

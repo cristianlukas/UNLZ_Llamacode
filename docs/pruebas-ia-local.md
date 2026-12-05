@@ -12,10 +12,15 @@ están en `docs/agente-mejoras-20261130.md`.
 Ingi-Charla (prioridad A, secciones A1–A8) — y después el resto (prioridad B).
 
 **Cómo se mide:**
-- Herramientas e inteligencia: Q172 = tool-eval-bench 2.8.0 Hard Mode, TC-70..97,
-  semillas 42/43/44, temperatura 0,6. Cada modelo se corre directo y detrás del
-  harness de LlamaCode (`tools/harness_policy_proxy.py --inject-prompt`). El gate de
-  seguridad tiene que pasar en las tres semillas. `llamacode-pruebas/tools/q172.sh`.
+- **Comparación vigente máximo/apagado:** agente real de LlamaCode 0.1.135 en
+  `--agent-daemon`, por ControlApi (`lcharness/lc_suite_run.py`); cada pasada
+  verifica el switch Pensar. Registrar primer intento, resultado final tras
+  reparación y tiempo, con la misma suite y semilla.
+- Herramientas e inteligencia, **histórico Q172** = tool-eval-bench 2.8.0 Hard Mode,
+  TC-70..97, semillas 42/43/44, temperatura 0,6. En esas tablas, "harness" significa
+  el **proxy** `tools/harness_policy_proxy.py --inject-prompt`: no ejecuta el agente
+  real de LlamaCode y no satisface el pedido vigente. El gate de seguridad del
+  proxy exige las tres semillas. `llamacode-pruebas/tools/q172.sh`.
 - Tareas largas: LHA-1 v2 dentro de LlamaCode (daemon headless, 5 semillas).
 - Velocidad: prefill/decode en el mismo prompt y contexto (Q173 cuando aplica).
 - Juez: 80 decisiones en español + 40 acciones nuevas en el formato de `DecisionJudge`.
@@ -548,3 +553,43 @@ investigación. Dos pruebas, las dos con la verdad puesta antes de mirar resulta
 Monitor del sistema (pantalla densa): Indra 0,3 s, Tesseract 2,0 s. Los fallos que
 comparten los dos son en su mayoría botones de sólo ícono (sin texto visible).
 Decisión: pasa a producción como OCR opcional en Linux, con Tesseract de respaldo.
+
+### 05/12 — IA-B · máximo vs apagado con el harness real (T5, en curso)
+
+**Procedimiento:** app instalada LlamaCode 0.1.135, `--agent-daemon`, perfiles
+aislados, ControlApi `startCustomBenchmark`, harness `legacy` v1 / `agent-chat`.
+El runner fija y verifica `agentThinkingEnabled`; los `result.json` confirman el
+valor efectivo. Máximo = launch `reasoningEffort: xhigh`, budget -1; apagado =
+budget 0 y switch false. Temperatura efectiva común de la suite: **0,1**; no es
+la temperatura 0,6 de los INT-H/Q172 históricos. Qwen4: UD-Q4_K_XL, llama.cpp
+nuevo y MTP n=2, dos GPU. Semilla 1. Graders reales de LlamaCode fuera de systemd.
+
+| Modelo · suite · modo | Pensar efectivo | Primer intento | Final | Reparaciones | Tiempo de pared | Tokens generados |
+|---|---|---|---|---|---|---|
+| Qwen4 · ADV v1 · máximo | true | 6/10 | **10/10** | 3 | 1468,559 s (24 min 29 s) | 202420 |
+| Qwen4 · ADV v1 · apagado | false | **7/10** | 7/10 | 3 | 228,047 s (3 min 48 s) | 21407 |
+
+En esta semilla el máximo termina con tres criterios más, a **6,44×** el tiempo
+y **9,46×** los tokens. El primer intento apagado supera al máximo por uno:
+la mejora final aparece durante las reparaciones, no en la primera entrega.
+Apagado falla los graders de TTL, auditoría JSONL y resolución de configuración.
+No hubo timeout ni error de infraestructura; la falla apagado es de calidad.
+El resultado final de suites con reparación puede saturar: conservar ambos
+puntajes y el número de reparaciones. No se decide un cambio de producción con
+una sola semilla.
+
+**Flash-Next inicial, no es máximo/apagado válido:** los cuatro `result.json`
+de semilla 1 dicen `thinkingEnabled: false`, incluidos los launches con sufijo
+`-max`. ADV final 10/10 dos veces; Multi-domain 29/29 dos veces. Primer intento
+ADV 2/10 y 7/10; Multi-domain 23/29 y 25/29. Son cuatro corridas con Pensar
+apagado. `queue2.sh` repetirá máximo real en semilla 2.
+
+**Pendiente de T1/T2:** Qwen4 Multi-domain máximo/apagado, TERRA ambas suites y
+Flash-Next máximo efectivo. `queue.sh` y `queue2.sh` siguen intactos y activos;
+IA-B supervisa unidades/GPU/cola cada 5 min en esta sesión. T3/T4 siguen de IA-A.
+
+**Evidencia:** `llamacode-pruebas/lcharness/results.jsonl` y
+`lcharness/runs/lch-qwen4-{max,off}-intelligence_adversarial_v1-s1/result.json`;
+los registros completos están bajo `runDir` de cada JSON. Recuperación de turno
+autorizada por el usuario el 05/12 13:33 (-03), lock anterior conservado como
+`WORK_QUEUE.stale-20261205T163319Z.lock`. Sin cambios de código ni producción.
