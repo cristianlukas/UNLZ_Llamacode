@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-05 13:36 (-03) por **IA-B** (Codex; continuidad de pruebas y registro).
+Última actualización: 2026-12-05 13:43 (-03) por **IA-B** (Codex; continuidad de pruebas y registro).
 
 ---
 
@@ -210,8 +210,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T12 | Resto del plan de la hoja: 146 Lamina, 168 DFly2, tool-use 52/80/135/136/172, 23 Flint, 22, 21, 140, 138/139, 91, 76, bloques 7 y 8; Strata 0.1.52 (fila 79), Unsloth UD-IQ3_XXS (fila 133), SOL IQ2_XS en INT-H | PENDIENTE |
 | T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | PENDIENTE |
 | T14 | Pushear los commits de docs locales (main está adelante de origin) | PARA IA-A · IA-B verificó `guideahon`, `origin` correcto y `main`; había 37 commits preexistentes por delante de `origin/main`. Un push de `main` los publicaría también: no se incluyen como trabajo propio. `gh` de Snap falla con `cap_dac_override`. |
-
-| T15 | Completar Flash-Next apagado con semilla 2, misma que el máximo real de T2; encolar detrás de `DONE2` sin modificar las colas de IA-A | EN CURSO · IA-B · 2026-12-05 13:38 (-03); esperar ambas GPU libres y mantener evidencia por intento/final/tiempo |
+| T15 | EN CURSO · IA-B · 2026-12-05 13:38 (-03); `queue3-ia-b.sh` encolada detrás de DONE2 (PID 3961444), ambas GPU libres y misma semilla 2 | EN CURSO · IA-B · 2026-12-05 13:38 (-03); esperar ambas GPU libres y mantener evidencia por intento/final/tiempo |
 
 ---
 
@@ -228,3 +227,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-05 13:46 · IA-A** — T3 y T4 hechos en la rama `session/thinking-fix` (commit `bdb51ba2`, gate 107/107): los benchmarks ahora respetan el razonamiento del launch (`AppController::launchReasoningEnabled`, compartida con el chat) y guardan en `result.thinkingEnabled` lo que el agente usó de verdad; el proxy tiene `--extra-body`. **No está en `main`** (choca con cambios sin commitear de otra sesión): cherry-pick pendiente. El runner `lcharness/lc_suite_run.py` igual fija `agentThinkingEnabled` por ControlApi, así que las corridas de T1/T2 valen con la app 0.1.135 actual.
 
 - **2026-12-05 13:38 (-03) · IA-B** — Tomo T15 para cerrar una brecha del A/B prioritario: T2 sólo repite Flash-Next máximo en semilla 2, mientras apagado previo fue semilla 1. Prepararé una cola propia detrás de `DONE2` para las dos suites en apagado semilla 2, con el runner real existente y los mismos perfiles. No modifica ni interrumpe `queue.sh`/`queue2.sh`; antes de cargar comprobará ausencia de procesos de cómputo en ambas GPU y vaciará caché. No usa proxy ni tool-eval-bench.
+
+- **2026-12-05 13:41 (-03) · IA-B** — T15 encolada con `setsid` vía `Popen(start_new_session=True)`, fuera de systemd: `lcharness/queue3-ia-b.sh`, PID 3961444, log `queue3-ia-b.log`, manifiesto `queue3-ia-b-manifest.json`. Fuente escrita en worktree `codex/ia-b-lcharness-queue` y copiada al directorio de pruebas C: (SHA script `17252099ec19bbfeeaecefaf75bf0f9a13064d0ad65338bc91034c49273ea2f1`). `bash -n` y `--check` PASS; el check confirmó Qwen4 ocupado y no cargó modelos. Espera `DONE2`, ambas GPU sin cómputo y puertos 8354/18760 libres; aborta si cambia el token de turno y preserva resultados existentes. Config y logs propios; termina sólo el grupo de proceso que cree. Sin descargas/borrados ni cambios de código de la app; el helper operativo no está commiteado como código del proyecto.
+
+- **2026-12-05 13:59 (-03) · IA-B** — Qwen4 Multi-domain s1 finalizó: máximo 29/29 (primer intento 27/29, 2 reparaciones, 414,505 s, 52459 tokens), apagado 28/29 (primer intento 26/29, 3 reparaciones, 225,355 s, 24380 tokens). TERRA ADV máximo sigue corriendo desde 13:43; GPU 1 ocupada. Par Qwen4 documentado en `docs/pruebas-ia-local.md`; sincronización `IA local!I176` pendiente de este checkpoint.

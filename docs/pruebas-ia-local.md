@@ -568,6 +568,8 @@ nuevo y MTP n=2, dos GPU. Semilla 1. Graders reales de LlamaCode fuera de system
 |---|---|---|---|---|---|---|
 | Qwen4 · ADV v1 · máximo | true | 6/10 | **10/10** | 3 | 1468,559 s (24 min 29 s) | 202420 |
 | Qwen4 · ADV v1 · apagado | false | **7/10** | 7/10 | 3 | 228,047 s (3 min 48 s) | 21407 |
+| Qwen4 · Multi-domain v1 · máximo | true | 27/29 | **29/29** | 2 | 414,505 s (6 min 55 s) | 52459 |
+| Qwen4 · Multi-domain v1 · apagado | false | 26/29 | 28/29 | 3 | 225,355 s (3 min 45 s) | 24380 |
 
 En esta semilla el máximo termina con tres criterios más, a **6,44×** el tiempo
 y **9,46×** los tokens. El primer intento apagado supera al máximo por uno:
@@ -584,7 +586,7 @@ de semilla 1 dicen `thinkingEnabled: false`, incluidos los launches con sufijo
 ADV 2/10 y 7/10; Multi-domain 23/29 y 25/29. Son cuatro corridas con Pensar
 apagado. `queue2.sh` repetirá máximo real en semilla 2.
 
-**Pendiente de T1/T2:** Qwen4 Multi-domain máximo/apagado, TERRA ambas suites y
+**Pendiente de T1/T2:** TERRA ambas suites y
 Flash-Next máximo efectivo. `queue.sh` y `queue2.sh` siguen intactos y activos;
 IA-B supervisa unidades/GPU/cola cada 5 min en esta sesión. T3/T4 siguen de IA-A.
 
@@ -593,3 +595,10 @@ IA-B supervisa unidades/GPU/cola cada 5 min en esta sesión. T3/T4 siguen de IA-
 los registros completos están bajo `runDir` de cada JSON. Recuperación de turno
 autorizada por el usuario el 05/12 13:33 (-03), lock anterior conservado como
 `WORK_QUEUE.stale-20261205T163319Z.lock`. Sin cambios de código ni producción.
+
+**Continuación apareada (T15, IA-B):** `lcharness/queue3-ia-b.sh` espera `DONE2`
+y ambas GPU libres, luego repite apagado en las dos suites con **semilla 2**,
+la misma del máximo real de T2. PID 3961444; log y manifiesto propios
+`queue3-ia-b.log` / `queue3-ia-b-manifest.json`. `bash -n` y check sin GPU PASS.
+El guard exige el token del turno IA-B, puertos libres y caché vaciada;
+no sobrescribe evidencia ni modifica las colas de IA-A.
