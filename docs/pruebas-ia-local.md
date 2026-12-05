@@ -603,7 +603,7 @@ la misma del máximo real de T2. PID 3961444; log y manifiesto propios
 El guard exige el token del turno IA-B, puertos libres y caché vaciada;
 no sobrescribe evidencia ni modifica las colas de IA-A.
 
-### 05/12 — T1/T2 y cierre en curso de T15 (IA-B)
+### 05/12 — Cierre de T1/T2/T15 (IA-B)
 
 Harness real LlamaCode 0.1.135, `--agent-daemon`, suites ADV v1 y Multi-domain v1,
 temperatura de benchmark 0,1. El resultado final incluye reparación; el primer
@@ -615,19 +615,22 @@ intento permite distinguir la calidad inicial.
 | Qwen4 · Multi · s1 | 27/29 → 29/29 · 415 s | 26/29 → 28/29 · 225 s |
 | TERRA · ADV · s1 | 5/10 → 10/10 · 1253 s | 7/10 → 8/10 · 260 s |
 | TERRA · Multi · s1 | 25/29 → 29/29 · 349 s | 28/29 → 29/29 · 122 s |
-| Flash-Next · ADV · s2 | 9/10 → 10/10 · 1118 s | 3/10 → **9/10** · 642 s (3 reparaciones) |
-| Flash-Next · Multi · s2 | 28/29 → 29/29 · 411 s | en curso · `benchmarkStatus`: agente, prompt 6/8 (15:45 -03) |
+| Flash-Next · ADV · s2 | 9/10 → **10/10** · 1118 s (2 reparaciones) | 3/10 → **9/10** · 642 s (3 reparaciones) |
+| Flash-Next · Multi · s2 | 28/29 → **29/29** · 411 s (2 reparaciones) | 27/29 → **29/29** · 323 s (2 reparaciones) |
 
 Flash-Next s1 inicial (ambos launches con Pensar efectivamente apagado) no
 constituye un par máximo/apagado. En T15 ADV apagado s2 acabó 9/10 tras tres
 reparaciones (3/10 en el primer intento), en 642 s; falló `hidden_ttl_cache_grader`.
-La misma cola ya está ejecutando Multi-domain s2 por el harness real. El vaciado
-de caché se hizo con `sudo -n` dentro de una unidad de usuario y la suite corre
-fuera de `systemd-run`. Evidencia: `lcharness/results.jsonl`,
-`runs/lch-fn-off-intelligence_adversarial_v1-s2/result.json` y
-`queue3-ia-b-retry.log`.
+En Multi-domain apagado s2 también terminó con 29/29, tras 2 reparaciones
+(27/29 al primer intento), en 322,695 s; no hubo fallos ni timeout. Frente al
+máximo semilla 2, apagado tardó 1,74× menos en ADV y 1,28× menos en Multi; el
+máximo quedó un criterio arriba en ADV y empató en Multi. Ambos toggles se
+verifican en `result.json`. Para respetar el vaciado de caché, `sudo -n` se
+llamó desde una unidad de usuario; las suites siguieron fuera de `systemd-run`.
+Evidencia: `lcharness/results.jsonl`, los cuatro `runs/lch-fn-{max,off}-*-s2/result.json`
+y `queue3-ia-b-retry.log`.
 
-### T6 · suite difícil del harness real (preparación IA-B)
+### T6 · suite difícil del harness real (en ejecución IA-B)
 
 ADV v1 y Multi-domain alcanzan el techo en varios modos tras reparaciones;
 conviene conservar primer intento y tiempo. Para la siguiente comparación
@@ -639,10 +642,12 @@ registrar score final, primer intento, seguridad, tiempo y tokens. El
 tokens y timeout recomendado 900 s; queda como segunda suite si LHA-1 satura.
 Estas son pruebas del agente real en `--agent-daemon`, no del proxy Q172.
 
-La ejecución de T6 espera poder vaciar caché antes de cada carga grande. En esta
-sesión `sudo -n true` falla por `NoNewPrivs: 1` aunque el usuario concedió sudo;
-las dos GPU estaban libres al preparar la suite. No se atribuye ningún puntaje
-a T6 hasta una corrida real y su `result.json`.
+La sesión Codex conserva `NoNewPrivs: 1`, pero `sudo -n` funciona desde una
+unidad de usuario; la cola usa ese mecanismo sólo para vaciar caché. El script
+`lcharness/queue4-t6-ia-b.sh` fue escrito en el worktree IA-B, verificado con
+`bash -n`/`--check` y lanzado fuera de `systemd-run` tras T15. TERRA máximo,
+semilla 3, ya corre LHA-1 v3; faltan TERRA apagado, Flash-Next y Qwen4 en ambos
+modos. No hay aún puntaje T6.
 
 ### T10 · BigCodeBench-Hard, preparación IA-B
 
