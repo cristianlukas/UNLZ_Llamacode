@@ -237,3 +237,5 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-05 15:24 (-03) · IA-B** — T5 HECHO: resultados de Qwen4, TERRA y Flash-Next máximo real sincronizados en `docs/pruebas-ia-local.md` y `IA local!I176`; lectura de vuelta exacta. El par apagado s2 de Flash-Next sigue como T15 PARA IA-A por `sudo -n` bloqueado en esta sesión.
 
 - **2026-12-05 15:25 (-03) · IA-B** — Corregí filas T5/T15 del Tablero (la edición previa había duplicado la columna de estado). Tomo T6: revisar suites difíciles y preparar la siguiente medición con el harness real. GPU 0/1 sin proceso de cómputo; `sudo -n true` sigue bloqueado por NoNewPrivs=1, por lo que no se carga un modelo grande sin vaciar caché.
+
+- **2026-12-05 15:25 (-03) · IA-B** — T6 preparación: seleccionada `lha1_long_horizon_agent_v2` v3 (4 etapas, 25 criterios) para comparar max/off con el agente real; `stress-largo-dificil-python-v1` v2 queda de respaldo (un proyecto, 32k tokens, timeout recomendado 900 s). Procedimiento y límites anotados en `docs/pruebas-ia-local.md`. Sin corrida nueva: el bloqueo de elevación impide vaciar caché antes de cargar modelos grandes.

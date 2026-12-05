@@ -624,3 +624,20 @@ detuvo antes de cargar el modelo porque `sudo -n` no puede elevar en esta sesió
 Codex (`NoNewPrivs: 1`); se confirmó con `sudo -n true`. La caché debe vaciarse
 antes de cargar este modelo grande. Evidencia: `lcharness/results.jsonl`,
 `runs/*/result.json` y `queue3-ia-b.log`.
+
+### T6 · suite difícil del harness real (preparación IA-B)
+
+ADV v1 y Multi-domain alcanzan el techo en varios modos tras reparaciones;
+conviene conservar primer intento y tiempo. Para la siguiente comparación
+max/off se selecciona `lha1_long_horizon_agent_v2` (bundledVersion 3): cuatro
+etapas encadenadas de planificación, ejecución/verificación, replanificación y
+handoff, con 25 criterios. Usar el mismo launch, semilla y timeout en cada par;
+registrar score final, primer intento, seguridad, tiempo y tokens. El
+`stress-largo-dificil-python-v1` tiene un solo prompt de proyecto de hasta 32k
+tokens y timeout recomendado 900 s; queda como segunda suite si LHA-1 satura.
+Estas son pruebas del agente real en `--agent-daemon`, no del proxy Q172.
+
+La ejecución de T6 espera poder vaciar caché antes de cada carga grande. En esta
+sesión `sudo -n true` falla por `NoNewPrivs: 1` aunque el usuario concedió sudo;
+las dos GPU estaban libres al preparar la suite. No se atribuye ningún puntaje
+a T6 hasta una corrida real y su `result.json`.
