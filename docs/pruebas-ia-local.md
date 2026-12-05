@@ -693,6 +693,38 @@ Evidencia: `llamacode-pruebas/lcharness/qwen4-strata-t7/runs/`
 `manifest.json` y los registros de Strata en el journal de la unidad
 `lc-t7-qwen4-strata`.
 
+### T8 · Qwen4 `xhigh` en INT-H 93 y D1 (05/12)
+
+Corrida directa al endpoint OpenAI-compatible de `llama-server` con
+`int-h/run.py` y los correctores `grade.py` / `grade_code.py` (§4.3 del handoff);
+**no usa el harness de LlamaCode**. UD-Q4_K_XL en dos RTX 3090, MTP n=2,
+contexto 49.152, `temp=0.6`, `top_p=0.95`, `max_tokens=32768`. La solicitud
+envió `reasoning_effort=xhigh` tanto en el cuerpo como en
+`chat_template_kwargs`; `/props` confirmó que la plantilla acepta `xhigh`.
+
+| Suite | Histórico `high` | T8 `xhigh` | Cambio |
+|---|---:|---:|---:|
+| INT-H A matemática | 25/30 | 26/30 | +1 |
+| INT-H B lógica | 23/30 | 25/30 | +2 |
+| INT-H C planificación | 25/33 | 31/33 | +6 |
+| **INT-H total** | **73/93 (78,5%; 1,50 h; 7 `length`)** | **82/93 (88,2%; 1,49 h; 3 `length`)** | **+9** |
+| **D1 código** | **8/15 (0,55 h; 5 `length`)** | **7/15 (0,56 h; 4 `length`)** | **−1** |
+
+Las 108 solicitudes (93 INT-H + 15 D1) terminaron sin errores de petición.
+`grade.py` contó 82/93; su registro contiene seis advertencias de formato de
+pasos NATURAL PLAN (`Unknown plan format with step`) en C. `grade_code.py`
+contó 7/15: cuatro salidas alcanzaron el límite de 32.768 tokens, una tarea
+agotó el tiempo del corrector y tres respuestas no pasaron los casos. Tiempos
+totales casi iguales: subir a `xhigh` mejoró INT-H en nueve aciertos, pero D1
+bajó uno; no aceleró las corridas.
+
+La comparación es indicativa, no aísla solo el nivel de razonamiento: el
+histórico `high` usa llama.cpp master `59b7165`; T8 usó
+`llama.cpp 1.1.1-dev`, commit `fda623a`, más nuevo. Evidencia local en
+`llamacode-pruebas/int-h/runs/qwen4-xl-xhigh-t8/`,
+`llamacode-pruebas/int-h/runs/d1-qwen4-xhigh-t8/` y
+`llamacode-pruebas/qwen4/t8-int-h-xhigh.grade.log`.
+
 ### T10 · BigCodeBench-Hard, preparación IA-B
 
 La campaña toma 40 de las 148 tareas oficiales, con IDs fijados antes de
