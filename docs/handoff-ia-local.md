@@ -241,3 +241,5 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-05 15:25 (-03) · IA-B** — T6 preparación: seleccionada `lha1_long_horizon_agent_v2` v3 (4 etapas, 25 criterios) para comparar max/off con el agente real; `stress-largo-dificil-python-v1` v2 queda de respaldo (un proyecto, 32k tokens, timeout recomendado 900 s). Procedimiento y límites anotados en `docs/pruebas-ia-local.md`. Sin corrida nueva: el bloqueo de elevación impide vaciar caché antes de cargar modelos grandes.
 
 - **2026-12-05 15:26 (-03) · IA-B** — T6 PARA IA-A con plan LHA-1 v3 en el doc; GPU libres, pero `sudo -n` sigue bloqueado por NoNewPrivs=1 y la regla exige vaciar caché antes de cargar modelos grandes. Tomo T10 para preparar BigCodeBench-Hard en venv propio sin GPU.
+
+- **2026-12-05 15:27 (-03) · IA-B** — T10: venv aislado creado en `llamacode-pruebas/bigcodebench-hard/venv` (Python 3.12.3, 15 MB); verificado que numpy/pandas/datasets/bigcodebench no heredan los paquetes rotos del sistema. Documentado el protocolo pendiente: fijar revisión e IDs de 40 tareas antes de inferencia y calibrar corrector. Sin descargas, GPU ni puntaje.

@@ -641,3 +641,15 @@ La ejecución de T6 espera poder vaciar caché antes de cada carga grande. En es
 sesión `sudo -n true` falla por `NoNewPrivs: 1` aunque el usuario concedió sudo;
 las dos GPU estaban libres al preparar la suite. No se atribuye ningún puntaje
 a T6 hasta una corrida real y su `result.json`.
+
+### T10 · BigCodeBench-Hard, preparación IA-B
+
+El proyecto oficial define `hard` como 148 tareas; la campaña usará 40 IDs
+preseleccionados y congelados antes de generar respuestas. La evaluación oficial
+requiere un entorno aislado para sus dependencias; no se deben usar el numpy ni
+el pandas rotos del Python del sistema. Se creó
+`llamacode-pruebas/bigcodebench-hard/venv` (Python 3.12.3, 15 MB), verificado
+sin paquetes del sistema y sin GPU. Aún faltan fijar revisión del dataset,
+elegir los 40 IDs, instalar dependencias de evaluación y validar el corrector
+con una solución de referencia y una vacía antes de medir modelos. No hay puntaje.
+Fuente del procedimiento: https://github.com/bigcode-project/bigcodebench/blob/main/ADVANCED_USAGE.md
