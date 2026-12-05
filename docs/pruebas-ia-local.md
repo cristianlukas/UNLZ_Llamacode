@@ -645,9 +645,18 @@ Estas son pruebas del agente real en `--agent-daemon`, no del proxy Q172.
 La sesión Codex conserva `NoNewPrivs: 1`, pero `sudo -n` funciona desde una
 unidad de usuario; la cola usa ese mecanismo sólo para vaciar caché. El script
 `lcharness/queue4-t6-ia-b.sh` fue escrito en el worktree IA-B, verificado con
-`bash -n`/`--check` y lanzado fuera de `systemd-run` tras T15. TERRA máximo,
-semilla 3, ya corre LHA-1 v3; faltan TERRA apagado, Flash-Next y Qwen4 en ambos
-modos. No hay aún puntaje T6.
+`bash -n`/`--check` y lanzado fuera de `systemd-run` tras T15. TERRA, semilla 3:
+
+| LHA-1 v3 · harness real | Primer intento | Final | Reparaciones | Tiempo | Pensar |
+|---|---:|---:|---:|---:|---|
+| Máximo | 23/25 | 23/25 | 3 | 98,928 s | true |
+| Apagado | 23/25 | 24/25 | 3 | 59,702 s | false |
+
+Apagado ganó un criterio final y terminó 1,66× más rápido. Sin timeout ni
+fallo de infraestructura. Ya se cargó Flash-Next para continuar; faltan las dos
+corridas de Flash-Next y Qwen4. Evidencia en
+`lcharness/runs/lch-terra-{max,off}-lha1_long_horizon_agent_v2-s3/result.json`
+y `queue4-t6-ia-b.log`.
 
 ### T10 · BigCodeBench-Hard, preparación IA-B
 
