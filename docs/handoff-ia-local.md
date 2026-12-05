@@ -198,7 +198,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 |---|---|---|
 | T1 | Cola harness real: Qwen4 max/off, TERRA max/off (`lcharness/queue.sh`) | EN CURSO · IA-A · 05/12 13:03 (proceso `setsid`, no systemd) |
 | T2 | Flash-Next con razonamiento de verdad (`lcharness/queue2.sh`, espera `DONE`) | EN CURSO · IA-A · 05/12 (encolado) |
-| T3 | Corregir bug §5 en LlamaCode + test + gate + commit en rama | EN CURSO · IA-A · 05/12 13:25 (worktree creado, falta código y test) |
+| T3 | Corregir bug §5 en LlamaCode + test + gate + commit en rama | EN CURSO · IA-A · 05/12 13:40 (código y test escritos: `AppController::launchReasoningEnabled` + slot `launchReasoningPolicyBeatsGlobalThinking`; gate corriendo con `XDG_CACHE_HOME=~/.cache/lc-thinkfix`, log `llamacode-pruebas/gate-thinkfix.log`) |
 | T4 | Commitear `--extra-body` del proxy + test (va con T3) | EN CURSO · IA-A (en el worktree) |
 | T5 | Anotar resultados de T1/T2 en el doc y en la hoja (fila 176 o fila nueva "razonamiento máx vs apagado con harness") | EN CURSO · IA-B · 2026-12-05 13:33 (-03); reconciliar resultados efectivos, primer intento, reparación y tiempo |
 | T6 | Si ADV/Multi-domain saturan (todo 100%), agregar suite más difícil con el harness real: `stress-largo-dificil-python-v1` y/o `lha1_long_horizon_agent_v2`, max vs off, 3 modelos | PENDIENTE |
