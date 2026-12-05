@@ -647,15 +647,17 @@ unidad de usuario; la cola usa ese mecanismo sólo para vaciar caché. El script
 `lcharness/queue4-t6-ia-b.sh` fue escrito en el worktree IA-B, verificado con
 `bash -n`/`--check` y lanzado fuera de `systemd-run` tras T15. TERRA, semilla 3:
 
-| LHA-1 v3 · harness real | Primer intento | Final | Reparaciones | Tiempo | Pensar |
-|---|---:|---:|---:|---:|---|
-| Máximo | 23/25 | 23/25 | 3 | 98,928 s | true |
-| Apagado | 23/25 | 24/25 | 3 | 59,702 s | false |
+| Modelo · LHA-1 v3 · seed 3 | Máximo (primero → final; reparaciones; s) | Apagado (primero → final; reparaciones; s) |
+|---|---:|---:|
+| TERRA | 23/25 → 23/25; 3; 98,928 | 23/25 → 24/25; 3; 59,702 |
+| Flash-Next | 24/25 → 25/25; 2; 238,818 | 24/25 → 24/25; 3; 954,569 |
 
-Apagado ganó un criterio final y terminó 1,66× más rápido. Sin timeout ni
-fallo de infraestructura. Ya se cargó Flash-Next para continuar; faltan las dos
-corridas de Flash-Next y Qwen4. Evidencia en
-`lcharness/runs/lch-terra-{max,off}-lha1_long_horizon_agent_v2-s3/result.json`
+Los switches efectivos fueron `true`/`false`. TERRA apagado ganó 1 criterio y
+fue 1,66× más rápido; Flash-Next máximo ganó 1 criterio y fue 4,00× más rápido.
+Ninguna corrida tuvo timeout ni error de infraestructura. Fallos finales:
+TERRA máximo `plan_evidence` y `handoff_unresolved`; TERRA apagado y Flash-Next
+apagado `handoff_unresolved`; Flash-Next máximo ninguno. Qwen4 ya está cargando;
+faltan sus dos modos. Evidencia: `lcharness/runs/lch-{terra,fn}-{max,off}-lha1_long_horizon_agent_v2-s3/result.json`
 y `queue4-t6-ia-b.log`.
 
 ### T10 · BigCodeBench-Hard, preparación IA-B
