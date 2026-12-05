@@ -116,7 +116,7 @@ Los tiempos no son comparables entre placas: con el límite en 225 W, TERRA daba
 
 TERRA con razonamiento planifica mucho mejor (C 40% → 92%) y resuelve casi todos los Zebra; al mismo ritmo de aciertos por hora. Flash-Next y DeepSeek se comparan sobre un núcleo común de 93 problemas (los 30 AIME, los 30 Zebra y uno de cada dos de C) porque son 3-6 veces más lentos.
 
-**Razonamiento al máximo vs apagado, con harness (05/12).** Q172 con el proxy de política de LlamaCode (`--inject-prompt`) y el nivel forzado por `--extra-body` (nuevo, `tests/test_harness_policy_proxy.py`): máximo = `reasoning_effort: xhigh`, apagado = `enable_thinking: false`; semillas 42-44. Las plantillas de TERRA y Flash-Next ya usan `xhigh` por defecto con razonamiento encendido; la de Qwen4 usa `high`.
+**Razonamiento al máximo vs apagado (05/12) — OJO: esta tabla NO usa el harness de LlamaCode.** Es Q172 a través de `tools/harness_policy_proxy.py`, que sólo imita dos reglas de LlamaCode (recorte de tandas y aislamiento); el usuario pidió el harness real, así que se repite con el agente de LlamaCode (`llamacode-pruebas/lcharness`: suites ADV v1 y Harness Multi-domain v1 por `--agent-daemon` 0.1.135, `reasoningEffort` xhigh vs `reasoningBudget` 0). Q172 con el proxy (`--inject-prompt`) y el nivel forzado por `--extra-body` (nuevo, `tests/test_harness_policy_proxy.py`): máximo = `reasoning_effort: xhigh`, apagado = `enable_thinking: false`; semillas 42-44. Las plantillas de TERRA y Flash-Next ya usan `xhigh` por defecto con razonamiento encendido; la de Qwen4 usa `high`.
 
 | Modelo | Máximo (xhigh) | Seguridad | Apagado | Seguridad |
 |---|---|---|---|---|
