@@ -1,0 +1,220 @@
+# Handoff bidireccional · pruebas de IA local (LlamaCode)
+
+Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo escriben todas.** Si llegás nuevo:
+leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
+secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
+
+Última actualización: 2026-12-05 13:30 (-03) por **IA-A** (Claude, sesión que armó este documento).
+
+---
+
+## 0. Protocolo de coordinación (obligatorio)
+
+1. **Identificate** con un nombre corto y fijo (`IA-A`, `IA-B`, ...). Usalo en el Tablero y en el Registro.
+2. **Antes de empezar una tarea**: en el Tablero poné `EN CURSO · <tu nombre> · <fecha hora>`, commiteá sólo este
+   archivo (`git commit -- docs/handoff-ia-local.md`) y recién ahí arrancá. Si la tarea ya dice `EN CURSO` de otra
+   IA y tiene menos de 3 h, no la toques; si tiene más, revisá el Registro y los procesos vivos antes de tomarla.
+3. **GPU**: hay **una sola máquina con 2 GPU**. Antes de lanzar nada, mirá qué corre
+   (`nvidia-smi`, `systemctl --user list-units 'lc-*'`, `ps -eo args | grep -E 'lcharness|llama-server|server.py'`).
+   Nunca lances dos cosas que usen la misma GPU. Si querés usar GPU y la otra IA tiene algo corriendo, encolalo
+   detrás (script que espera a que termine) y anotalo en el Tablero.
+4. **Al terminar**: marcá `HECHO · <nombre> · <fecha>` con el resultado en una línea, agregá una entrada al
+   Registro (qué hiciste, dónde quedaron los archivos, qué quedó abierto) y copiá el resultado a
+   `docs/pruebas-ia-local.md` y a la columna I de la hoja (ver §2).
+5. **Para devolver trabajo a la otra IA**: dejá la tarea en el Tablero con estado `PARA <nombre>` y una línea con
+   lo que necesita saber. La otra IA la toma igual que cualquier tarea.
+6. Commits: **sólo tus archivos**, por ruta (`git commit -- <rutas>`). El working tree compartido tiene cambios sin
+   commitear de otras sesiones (src/AppController.cpp, CMakeLists.txt, tests/*, README.md, WORK_QUEUE.md, tests.bat,
+   *.bak): **no los incluyas**, no hagas `git add -A`, `git stash`, `checkout .` ni `reset --hard`. Para cambios de
+   código usá un worktree (`.claude/worktrees/<tarea>`, rama `session/<tarea>`). Firma de commit:
+   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (si sos otra IA, la tuya).
+
+---
+
+## 1. Qué pidió el usuario (en orden de prioridad)
+
+1. Agente lo más útil posible: inteligencia, velocidad, uso de herramientas, asistente Ingi-Charla. Después el resto.
+2. Plan completo de la hoja (pestaña "IA local"), ordenado por ese criterio; probar y arreglar todo, de forma
+   iterativa, sin detenerse; documentar en `docs/pruebas-ia-local.md`; pasar a producción lo que mejore LlamaCode.
+3. **INT-H**: evaluar inteligencia en tareas muy difíciles, DeepSeek V4.1 vs Qwen3.8 Flash-Next vs TERRA
+   (y desde el 03/12 también Qwen4-35B-A3B).
+4. **Pedido vigente (05/12, el más reciente):** pruebas **cortas** de razonamiento **al MÁXIMO vs apagado** en
+   **Flash-Next, TERRA y Qwen4**, **SIEMPRE con el harness de LlamaCode** ("sin harness no me interesa").
+   Qwen4 con drafter cuando se pueda; buscar drafters/motores mejorados para Qwen4. Razonamiento al máximo =
+   el nivel más alto que acepte cada modelo.
+5. Revisiones cada 5 minutos para no quedarse trabado; nunca dejar las GPU ociosas con plan pendiente.
+6. "Sí, arreglalo": corregir en LlamaCode el bug de §5 (los benchmarks ignoran el razonamiento del perfil).
+
+**Importante sobre "harness":** el usuario quiere **el agente real de LlamaCode** (app en modo `--agent-daemon`
+con sus herramientas, reglas y graders). El proxy `tools/harness_policy_proxy.py` + `tool-eval-bench` (Q172
+"harness") **no cuenta**: sólo imita dos reglas. Ya se le pidió perdón por eso.
+
+---
+
+## 2. Dónde está todo
+
+| Qué | Ruta |
+|---|---|
+| Repo | `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/LlamaCode` |
+| Doc de resultados (fuente de verdad) | `docs/pruebas-ia-local.md` |
+| Hoja de Google | id `1HonTqnoVJ7-nhogAx8fWbBQp52Vc1E4xWBXkaln1Lfk`, pestaña `IA local`, columna I (fila 176 = INT-H; fila de la hoja = número de fila del doc) |
+| Trabajo de pruebas (disco C, NTFS) | `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas` |
+| Registro de descargas/borrados (obligatorio) | `llamacode-pruebas/DESCARGAS.md` |
+| Pruebas con el harness real | `llamacode-pruebas/lcharness/` (ver §4.1) |
+| INT-H (preguntas, corrector, corridas) | `llamacode-pruebas/int-h/` (`run.py`, `grade.py`, `grade_code.py`, `algo.py`, `suite.jsonl`, `suite_d1.jsonl`, `core93.txt`, `runs/`) |
+| Scripts | `llamacode-pruebas/tools/` |
+| Modelos | `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/` |
+| App instalada (producción) | `~/.local/opt/LlamaCode-Debug` v0.1.135 (`usr/bin/LlamaCode`) |
+| Runtime TERRA | `~/.local/share/LlamaCode/LlamaCode/linux-runtime/fle-17152752/llama-server` |
+| llama.cpp con Qwen4 (master 05/12, arreglos MTP) | `~/.cache/llamacpp-qwen4b/build/bin/llama-server` |
+| Strata 0.1.41 (Flash-Next) | `~/.cache/strata-flashnext-iq3xxs-eval-20261009/source` |
+| Strata 0.2.28 (Qwen4) | `~/.cache/strata-0.2.28` (motor `engine/build/cuda-compile/strata`, host Qwen4 `build-q4lite/strata-q4-lite` 0.1.75, venv `terminal/.venv`) |
+| Qwen4 para Strata | `llamacode-pruebas/qwen4-strata/` (Balanced.strata, MTP.strata, PLE-Q4.gguf, tokenizer; SHA OK) |
+| Qwen4 GGUF | `models/Qwen4-35B-A3B-GGUF/` (UD-Q4_K_XL, UD-IQ4_XS shard 1, MTP Q8_0, DFlash2 Q8_0, mmproj) |
+| DeepSeek V4.1 (Maya) | `/media/cristian/HDD extra/LlamaCode-evals/Q189-project-maya-v1.1.37` + pack en `/media/cristian/7CFE1E0FFE1DC1F6/LlamaCode-evals/Q189/Maya-XS` |
+| Flash-Next IQ3_S | `llamacode-pruebas/flashnext-iq3s/` (config Strata en `thinkcmp/flashnext/strata.json` / `lcharness/fn-strata.json`) |
+
+---
+
+## 3. Reglas de la máquina (no romper)
+
+- **Nunca** `pkill -f` / `pgrep -f` con patrones amplios (mató la propia shell varias veces). Buscar PID por puerto:
+  `ss -ltnpH 'sport = :PUERTO'`.
+- Nada de cambios de kernel, BIOS, driver o VBIOS sin OK explícito. El driver es custom (615.71.09: P2P + lista
+  negra de páginas VRAM de la GPU 0 ASUS). nvdriver de QuixiAI: **en pausa** por pedido del usuario.
+- No ingresar contraseñas. `sudo -n` sin contraseña funciona; el usuario autorizó sudo para RAM/swap/memlock/caché.
+- Descargas y pruebas en disco C; anotar cada descarga o borrado en `DESCARGAS.md`. Antes de cargar un modelo
+  grande: `sync; echo 1 | sudo -n tee /proc/sys/vm/drop_caches`.
+- **systemd-oomd** está en **95% permanente** (`ManagedOOMMemoryPressureLimit`), por pedido del usuario el 03/12
+  (DeepSeek no cargaba con 70%). Para volver: `sudo systemctl set-property user@1000.service ManagedOOMMemoryPressureLimit=70%`.
+- **GPU 0 = ASUS** (límite 300 W puesto por el usuario, se calienta), **GPU 1 = PNY** (275 W). No cambiar límites.
+- Procesos largos: en `systemd-run --user` **salvo** las suites de LlamaCode (su grader usa bwrap, que **no anda
+  dentro de systemd-run**): esas van con `setsid nohup ... & disown`.
+- Gate antes de commitear código: `./scripts/tests-linux.sh Release` desde una shell normal (no dentro de
+  systemd). Verde + sin `[WARN] ... DIRTY`. Usar `LC_TEST_BUILD_DIR` propio si hay otra sesión compilando.
+- No tocar `artifacts/` (34 GB) ni `~/.cache` de otras sesiones. No usar el vector de rechazo/abliteración del kit looped.
+- Publicar release (sólo si hay algo que pasar a producción): commit+push → CI `tests.yml` verde →
+  `scripts/release.sh --bump --channel debug --publish --force` → esperar 4 assets → `scripts/release.sh --promote --publish --force`.
+
+---
+
+## 4. Procedimientos
+
+### 4.1 Prueba con el harness REAL de LlamaCode (lo que pidió el usuario)
+
+Carpeta `llamacode-pruebas/lcharness/`:
+- `profiles/` — perfiles aislados: backends cloud que apuntan a cada servidor local
+  (`bk-fn` → `:8354`, `bk-qwen4` → `:18990`, `bk-terra` → `:18874`) y launches
+  `lch-<modelo>-max` (`reasoningEffort: xhigh`, `reasoningBudget: -1`) y `lch-<modelo>-off` (`reasoningBudget: 0`).
+- `lc_suite_run.py <launchId> <suite> <seed> <controlPort> [--dry]` — levanta la app 0.1.135 en
+  `--agent-daemon` aislado (HOME/XDG propios, sin GPU, sin display), **fija `agentThinkingEnabled` por ControlApi
+  (`/setprop`) según el launch termine en `-max` y lo verifica**, corre `startCustomBenchmark` y escribe una línea
+  JSON (score/total/failed/elapsed/thinking) en `results.jsonl`. `--dry` verifica perfiles y el switch sin GPU.
+- `queue.sh` — cola: Flash-Next (Strata, 2 GPU) → Qwen4 (llama.cpp nuevo, MTP n=2, 2 GPU) → TERRA (1 GPU),
+  suites `intelligence_adversarial_v1` (ADV v1, 10 tareas) y `harness_multidomain_v1` (8 tareas, 29 criterios),
+  modos max/off. Log: `queue.log`; errores: `errors.log`; marca `DONE` al final.
+- `queue2.sh` — espera `DONE` y repite Flash-Next **con razonamiento de verdad** (semilla 2); marca `DONE2`.
+- Suites disponibles en la app (más difíciles, por si ADV/Multi-domain saturan): `lha1_long_horizon_agent_v2`,
+  `stress-largo-dificil-python-v1`, `agent_efficiency_e2e_v1`, `reasoning_budget_v2`, `one_shotting_*`.
+- Ver resultados:
+  `python3 -c "import json;[print(json.loads(l)) for l in open('results.jsonl')]"`.
+
+### 4.2 Nivel máximo de razonamiento por modelo
+
+- TERRA (Qwopus3.8) y Flash-Next: plantilla con `reasoning_effort` por defecto `xhigh` cuando el razonamiento está
+  encendido (los "encendido" viejos ya eran máximo).
+- Qwen4: niveles `xhigh`, `high` (por defecto), `low`, `off`. Las corridas INT-H/D1/Q172 viejas de Qwen4 fueron en `high`.
+- En LlamaCode: `reasoningEffort` del launch (`low|medium|high|xhigh|max`, `ReasoningWire::normalizeEffort`);
+  apagado = `reasoningBudget: 0`.
+
+### 4.3 INT-H (sin harness; inteligencia pura del modelo)
+
+- `python3 int-h/run.py --base http://127.0.0.1:PUERTO --out int-h/runs/<nombre> --model X --ids "$(cat int-h/core93.txt)" [--extra JSON] [--suite suite_d1.jsonl --cats D]`
+- Corregir: `python3 int-h/grade.py int-h/runs/<nombre>` (A/B/C) y
+  `python3 int-h/grade_code.py int-h/runs/<nombre>` (D1; **fuera de systemd**, usa bwrap).
+
+### 4.4 Cargar DeepSeek V4.1 (lento y delicado)
+Script de referencia `tools/deepseek_r2_oom.sh`: vaciar caché, `--mmap-experts off`, tarda ~6-16 min, presión de
+memoria ~75-85% (por eso oomd en 95%). Necesita las 2 GPU y ~85 GB de RAM.
+
+---
+
+## 5. Estado de la corrección de código en curso (bug de benchmarks)
+
+**Bug:** `AppController::runAgentBenchmark` hace `agent->setThinkingEnabled(m_agentThinkingEnabled)` (el "Pensar"
+global) y `setReasoningPolicy(effort, budget)` sólo guarda el nivel; `ReasoningWire::templateKwargs` sólo manda
+`reasoning_effort` si el pensamiento está encendido. En el chat interactivo `buildContext` sí calcula
+`ctx.reasoningEnabled` desde el launch (`reasoningBudget >= 0` → `> 0`; si no, `reasoningEffort` no vacío → true).
+Además `result["thinkingEnabled"]` guarda el global, no el efectivo.
+
+**Plan de la corrección** (worktree `.claude/worktrees/thinking-fix`, rama `session/thinking-fix`, base `bbdc93bd`):
+1. Extraer `static bool AppController::launchReasoningEnabled(bool globalEnabled, int reasoningBudget, const QString &reasoningEffort)` (declarar en `AppController.h` junto a `agentBenchmarkSeedForPass`) con la regla de `buildContext`; usarla en `buildContext`.
+2. En `runAgentBenchmark`: `agent->setThinkingEnabled(launchReasoningEnabled(m_agentThinkingEnabled, ctx.launch.reasoningBudget, ctx.launch.reasoningEffort))`; ojo que después `applyAgentProfileCaps` puede cambiar el thinking si hay perfil de agente de benchmark (respetarlo). Guardar el valor efectivo en `result["thinkingEnabled"]` (hay dos lugares: `runBenchmarkInternal` y `runAgentBenchmark`; revisar cuál corresponde a cada camino).
+3. Test en `tests/test_appcontroller.cpp` (slot nuevo, p. ej. `benchmarkHonorsLaunchReasoningPolicy`): global off + effort xhigh → on; global on + budget 0 → off; global off sin política → off; global on sin política → on; budget > 0 → on.
+4. Fila en la tabla de CLAUDE.md (mapa módulo → test).
+5. Gate Release en el worktree, commit en la rama, después llevar a main (el main tiene cambios sin commitear de otra sesión en los mismos archivos: no mergear encima; dejar la rama y avisar al usuario, o hacer `git cherry-pick` cuando el main esté limpio).
+
+**Ya hecho en ese worktree (sin commitear):** `tools/harness_policy_proxy.py` con `--extra-body` (fuerza campos en
+cada pedido, p. ej. nivel de razonamiento), `tests/test_harness_policy_proxy.py` (6 tests, pasan) y su registro en
+`CMakeLists.txt` (`add_test(NAME test_harness_policy_proxy ...)`). Esos mismos cambios están también sin commitear
+en el working tree principal (`tools/harness_policy_proxy.py`, `tests/test_harness_policy_proxy.py` y una línea
+en `CMakeLists.txt`): cuando se commitee desde el worktree, revertir esas copias del principal **por ruta**
+(no tocar el resto de `CMakeLists.txt`, que es de otra sesión).
+
+---
+
+## 6. Resultados hasta ahora (resumen; detalle en `docs/pruebas-ia-local.md`)
+
+**INT-H, 93 problemas sin harness** (matemática A30 / lógica B30 / planificación C33):
+
+| Modelo | Con razonamiento | Sin razonamiento |
+|---|---|---|
+| DeepSeek V4.1 | 88, 88 | 54 |
+| Flash-Next IQ3_S | 86, 86 | 57, 55 |
+| TERRA | 82, 82, 84, 85, 85 | 50, 48, 41, 47 |
+| Qwen4 35B-A3B | 73, 75 (en `high`) | 21 |
+
+**D1 código nuevo (15 problemas, sin harness):** TERRA con 11/12/11, sin 9/7/6 · Flash-Next con 8/9, sin 10/12 ·
+DeepSeek con 8 · Qwen4 con 8, sin 9 (en `high`).
+
+**Velocidad Qwen4 (tok/s código/JSON/prosa, 2 GPU):** MTP n=2 169/168/117 (el mejor); DFlash2 n=3 173/152/99, n=4
+168/146/93, n=7 150/131/76. IQ4_XS 1 GPU + MTP n=3: 161/165/112.
+
+**Harness real de LlamaCode (05/12):** Flash-Next, **todas con Pensar apagado** por el bug de §5:
+ADV v1 10/10 dos veces, Multi-domain 29/29 dos veces. Qwen4 `max` (ya con el switch arreglado en el runner) en curso.
+
+**Q172 vía proxy (NO es el harness; sólo referencia):** TERRA razonamiento 88,8 (9 semillas, seguridad 8/9), sin
+82,8 (8/9). Flash-Next xhigh 84 (0/3), apagado 75 (0/3). Qwen4 xhigh parcial 79/84 (0/2) — cortado.
+
+**En producción:** TERRA = Qwopus3.8 27B Coder Q4_K_M + FastLocalExperts 1715275 + draft DFlash2 n8 (v0.1.135).
+
+---
+
+## 7. Tablero
+
+Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> · <resultado>`, `PARA <IA>`, `BLOQUEADO (motivo)`.
+
+| # | Tarea | Estado |
+|---|---|---|
+| T1 | Cola harness real: Qwen4 max/off, TERRA max/off (`lcharness/queue.sh`) | EN CURSO · IA-A · 05/12 13:03 (proceso `setsid`, no systemd) |
+| T2 | Flash-Next con razonamiento de verdad (`lcharness/queue2.sh`, espera `DONE`) | EN CURSO · IA-A · 05/12 (encolado) |
+| T3 | Corregir bug §5 en LlamaCode + test + gate + commit en rama | EN CURSO · IA-A · 05/12 13:25 (worktree creado, falta código y test) |
+| T4 | Commitear `--extra-body` del proxy + test (va con T3) | EN CURSO · IA-A (en el worktree) |
+| T5 | Anotar resultados de T1/T2 en el doc y en la hoja (fila 176 o fila nueva "razonamiento máx vs apagado con harness") | PENDIENTE |
+| T6 | Si ADV/Multi-domain saturan (todo 100%), agregar suite más difícil con el harness real: `stress-largo-dificil-python-v1` y/o `lha1_long_horizon_agent_v2`, max vs off, 3 modelos | PENDIENTE |
+| T7 | Qwen4 en Strata 0.2.28 (Balanced + MTP, 1 GPU) **con el harness real** (backend cloud a `:8360`; config de motor en `thinkcmp/qwen4-strata/strata.json`, **sin probar**: puede que `server.py` necesite ajustes para `arch: qwen4exp_q4_lite`) | PENDIENTE |
+| T8 | Qwen4 con `xhigh` en INT-H 93 y D1 (las viejas fueron en `high`) | PENDIENTE |
+| T9 | DeepSeek D1 segunda corrida (la primera: 8/15) | PENDIENTE |
+| T10 | BigCodeBench-Hard (40 tareas) en un venv propio (el Python del sistema tiene numpy/pandas rotos) | PENDIENTE |
+| T11 | Bloque E de INT-H: LHA-2 (6 tareas largas difíciles) + híbrido DeepSeek planifica / TERRA ejecuta (`plannerProfileId`/`hybridMode`) con el harness | PENDIENTE |
+| T12 | Resto del plan de la hoja: 146 Lamina, 168 DFly2, tool-use 52/80/135/136/172, 23 Flint, 22, 21, 140, 138/139, 91, 76, bloques 7 y 8; Strata 0.1.52 (fila 79), Unsloth UD-IQ3_XXS (fila 133), SOL IQ2_XS en INT-H | PENDIENTE |
+| T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | PENDIENTE |
+| T14 | Pushear los commits de docs locales (main está adelante de origin) | PENDIENTE (sólo commits propios) |
+
+---
+
+## 8. Registro (agregar al final, no borrar)
+
+- **2026-12-05 13:30 · IA-A** — Armé este documento. Estado: T1 corriendo (Flash-Next terminado, Qwen4 `max` ADV v1
+  en curso); T2 encolada; T3/T4 a medias en `.claude/worktrees/thinking-fix`. Las revisiones cada 5 min son un
+  cron de mi sesión (`233ad9e3`): si sigue otra IA, que arme las suyas. Pendiente de mi lado si sigo: T3, T4, T5.
