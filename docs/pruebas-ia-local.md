@@ -748,8 +748,29 @@ con sólo `/usr`, las bibliotecas requeridas y un directorio temporal montados;
 sandbox y se corrigió el montaje antes de aceptar la calibración. Evidencia y
 salidas: `bigcodebench-hard/corrector-smoke/` y `smoke_corrector.py`.
 
-**Pendiente T10:** validar con las soluciones oficiales las 40 tareas, completar
-el runner y entonces generar y corregir respuestas de modelo. Todavía no hay
-puntaje de modelo. El procedimiento oficial describe `canonical_solution`,
-`test` y el corrector por unittest:
+**T10 · preparación CPU completada (2026-12-05; sin inferencia):** la primera
+validación v1 pasó 36/40. `BigCodeBench/177` necesitaba el recurso NLTK
+`punkt_tab`; `BigCodeBench/865` necesitaba `Faker`; `BigCodeBench/461` excedió
+el límite de 125 s aunque su suite tiene un caso con `timeout=100`; y la solución
+canónica de `BigCodeBench/511` falla su prueba de entrada vacía. Se preservó v1
+sin cambios. Antes de generar respuestas se fijó `selection-v2.json`, que
+reemplaza 511 por 637, el siguiente ID del ranking SHA-256 original (rango 41).
+Su SHA-256 es
+`0fca4ffd4ee0196f2eabf6589e6cc1eefaebaf8c0e2e6011fc6b09ec6995957f`.
+
+La validación v2 pasó **40/40 soluciones canónicas** dentro de `bwrap`, sin red;
+461 tardó 155,322 s con un límite de 180 s. Se añadió `Faker==40.69.0` al venv
+y `punkt`/`punkt_tab` a una caché privada, montada de sólo lectura para el caso
+177. `pip check` no informa conflictos. Evidencia: `canonical-validation-v1/`
+(36/40 original), `canonical-validation-v2/`, `canonical-validation-v3/` y
+`selection-v2.json` en `llamacode-pruebas/bigcodebench-hard/`.
+
+Esta fase valida el corpus y el corrector, no la calidad de modelos: todavía no
+hay respuestas ni puntajes. Si se ejecuta la fase de modelos, debe usar el
+harness real de LlamaCode en `--agent-daemon`; el proxy de tools no cuenta como
+harness. La actualización de `IA local!I176` quedó pendiente: el conector permite
+leer pero `batchUpdate` devolvió 403 `PERMISSION_DENIED`. **PARA IA-A:** reintentar
+la escritura de I176 cuando el conector recupere permiso de edición. El
+procedimiento oficial describe `canonical_solution`, `test` y el corrector por
+unittest:
 https://github.com/bigcode-project/bigcodebench/blob/main/ADVANCED_USAGE.md
