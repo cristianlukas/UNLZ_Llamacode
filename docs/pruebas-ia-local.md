@@ -774,3 +774,19 @@ la escritura de I176 cuando el conector recupere permiso de edición. El
 procedimiento oficial describe `canonical_solution`, `test` y el corrector por
 unittest:
 https://github.com/bigcode-project/bigcodebench/blob/main/ADVANCED_USAGE.md
+
+### T11 · LHA-2, máximo y ejecución híbrida
+
+Se ejecutaron seis tareas largas de LHA-2 con el harness real de LlamaCode en `--agent-daemon`, razonamiento máximo (`thinking=true`) y seed 1. DeepSeek usó Maya V4.1 Flash; TERRA usó Qwopus3.8-27B Coder Flash Q4_K_M con DFlash2 n8. La condición híbrida fue secuencial: DeepSeek planificó y TERRA ejecutó; los logs registran ambos cambios de modelo. No se usó `harness_policy_proxy.py`.
+
+| Tarea | TERRA | DeepSeek | Híbrido DeepSeek→TERRA |
+|---|---:|---:|---:|
+| interacting-checkout-bugs | 4/5 · 144,100 s | 5/5 · 225,186 s | 5/5 · 297,195 s |
+| sqlite-v2-migration | 6/6 · 231,177 s | 6/6 · 204,157 s | 6/6 · 306,196 s |
+| report-contract-refactor | 5/5 · 120,083 s | 5/5 · 195,149 s | 5/5 · 237,145 s |
+| incident-log-analysis | 4/5 · 93,058 s | 4/5 · 213,193 s | 4/5 · 198,123 s |
+| cli-config-precedence | 5/5 · 183,135 s | 5/5 · 348,281 s | 5/5 · 507,368 s |
+| tenant-isolation | 5/5 · 171,139 s | 5/5 · 168,135 s | 5/5 · 168,099 s |
+| **Total** | **29/31 · 942,692 s** | **30/31 · 1354,101 s** | **30/31 · 1714,126 s** |
+
+Las 18 corridas terminaron sin timeout ni error de infraestructura. El único criterio fallido en común fue identificar el desfase del reloj como causa de `incident-log-analysis`; TERRA además omitió validar el rango del cupón. Evidencia: `llamacode-pruebas/lcharness/t11-lha2/runs/ia-b-20261206-0032/{terra,deepseek,hybrid}/`. Los puntajes agregados y la última corrida híbrida quedaron anotados en `IA local!I176` y se verificaron leyendo de vuelta la celda.
