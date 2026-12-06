@@ -261,7 +261,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 |---|---|---|---|
 | 135 | Open WebUI 0.13.x + Open Terminal 0.17.x — Computer Use | ⬜ pendiente | Mismo pedido de computer use que LlamaCode en sandbox |
 | 136 | pi-agent-computer-use — alexshpunt | ⬜ pendiente | Windows; en Linux revisar diseño |
-| 80 | Unsloth Desktop Browser Use — agentes locales | 🟡 en curso | 06/12: paquete 0.1.929-beta y runtime preparados de forma aislada; backend local respondió health/liveness 200 y reportó 0 modelos. Sin tareas Browser Use ni inferencia aún. Comparación pendiente hasta completar el flujo inicial y disponer de GPU libre. |
+| 80 | Unsloth Desktop Browser Use — agentes locales | 🟡 en curso | 06/12: paquete 0.1.929-beta y runtime preparados de forma aislada; backend local respondió health/liveness 200 y reportó 0 modelos. Fixture local lista: 5/5 rutas HTTP 200. Sin tareas Browser Use ni inferencia aún; comparación pendiente hasta completar flujo inicial y disponer de GPU libre. |
 | 72 | LOCUS — Locate Once, Check Until Settled (0.8B / 2B) | ✅ hecho | 30/11: 24/32 inglés, 20/32 español; no-go como localizador único |
 | 37 | NVIDIA OpenShell | 🔒 bloqueado | 30/11: binarios v0.1.10 bajados y verificados (SHA-256), pero su instalador pone paquetes del sistema con sudo + servicio systemd + gateway mTLS con Docker: necesita que vos corras el sudo. Diseño: política por sandbox (fs/red/credenciales); LlamaCode ya aísla run_shell de workers con bwrap, más liviano por comando |
 
@@ -845,3 +845,8 @@ backend cerró limpiamente a las 04:29 (-03). No se cargó modelo, no se ejecut�
 Browser Use ni hubo inferencia o uso de GPU. La comparación con las tools de
 LlamaCode sigue pendiente; antes de cargar el modelo se volverá a revisar la cola
 y el estado de ambas GPU.
+
+La fixture existente de Northstar/CloudBox/FitTrail/Atlas/Visual Check también
+se verificó en CPU: sus cinco rutas devolvieron HTTP 200 y el contenido esperado.
+El servidor `site_server.py` quedó detenido tras el smoke; esto valida la fixture,
+no la calidad del agente.
