@@ -799,3 +799,34 @@ Las 18 corridas terminaron sin timeout ni error de infraestructura. El único cr
 **Fila 168 · DFly2/AngelSpec:** Tencent lista drafters para DeepSeek-V4.1-Flash, pero el repositorio describe inferencia y entrenamiento como grupos GPU separados mediante vLLM/Mooncake; el quickstart de un nodo usa 8 GPU ([AngelSpec README](https://github.com/Tencent/AngelSpec/blob/main/README.md), [Quickstart](https://github.com/Tencent/AngelSpec/blob/main/docs/get_started/quickstart.md)). No encontré una ruta de serving validada para 2×RTX 3090 y no descargué pesos ni inicié procesos. **PARA IA-A:** retomar con runtime compatible y receta reproducible para 2×3090.
 
 Ambas filas quedan detalladas en `IA local!I146` e `I168`; el avance también se añadió a `I176` con lectura de vuelta verificada. T12 sigue con la fila 52.
+
+
+### T12 · fila 52 — SubAgentRunner y journal append-only
+
+Prueba con el harness real de LlamaCode (`--agent-daemon`), perfil TERRA máximo,
+`thinking=true`, seed 1. No se usó `harness_policy_proxy.py`.
+
+| Medición | Resultado |
+|---|---|
+| Calidad del fixture | 13/13 criterios tras revalidar el grader |
+| Tiempo total | 282,23 s |
+| Delegación | 3 llamadas exitosas a `task` en un mismo lote del asistente |
+| Paralelismo del servidor | 1 secuencia (`--parallel 1`); el lote de tools no prueba decode concurrente |
+| Journal final | 4 registros JSONL, seq 1–4, semilla intacta, sin duplicados |
+| Tests públicos | 4/4 pasan |
+
+Los subagentes escribieron en worktrees Git aisladas. Los tres commits fallaron por
+falta de identidad Git (`user.name`/`user.email`), por lo que los anexos no llegaron
+a la copia del facilitador. El facilitador reconstruyó los eventos desde las tres
+respuestas y los anexó al journal central. El resultado prueba que el diario no se
+comparte directamente entre las worktrees y requiere reconciliación.
+
+El primer piloto (`ia-b-20261206-0314`) se excluyó: su perfil no tenía habilitada la
+tool `task`, y la conversación confirma cero delegaciones. En la corrida válida
+(`ia-b-20261206-0325`), el resultado bruto del runner fue 11/13 por defectos del
+grader (alias de roles y cálculo de lote). Se corrigió el grader y se revalidó el
+mismo workspace y conversación: 13/13, sin repetir inferencia. El detalle está en
+`llamacode-pruebas/lcharness/t12-subagent-journal/runs/ia-b-20261206-0325/terra/subagent-append-journal/validated-result.json`.
+
+No se corrió la arquitectura externa PydanticAI/MCP ni un proxy con este mismo
+fixture; no hay todavía una comparación de throughput entre esos runtimes.
