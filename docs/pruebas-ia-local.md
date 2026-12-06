@@ -790,3 +790,12 @@ Se ejecutaron seis tareas largas de LHA-2 con el harness real de LlamaCode en `-
 | **Total** | **29/31 · 942,692 s** | **30/31 · 1354,101 s** | **30/31 · 1714,126 s** |
 
 Las 18 corridas terminaron sin timeout ni error de infraestructura. El único criterio fallido en común fue identificar el desfase del reloj como causa de `incident-log-analysis`; TERRA además omitió validar el rango del cupón. Evidencia: `llamacode-pruebas/lcharness/t11-lha2/runs/ia-b-20261206-0032/{terra,deepseek,hybrid}/`. Los puntajes agregados y la última corrida híbrida quedaron anotados en `IA local!I176` y se verificaron leyendo de vuelta la celda.
+
+
+### T12 · compatibilidad de filas 146 y 168 (en curso)
+
+**Fila 146 · Lamina:** la fuente oficial admite RTX 30, pero para Qwen3.8-Flash-Next pide que la GPU principal no maneje pantalla; explica que el spin-wait del host y GPU con pantalla compartida degrada generación a unos pocos tokens/s ([README](https://github.com/eddoursul/Lamina), [SETUP](https://github.com/eddoursul/Lamina/blob/main/docs/SETUP.md)). En la revisión local (`nvidia-smi`, 2026-12-06 02:54 -03), ambas RTX 3090 muestran `display_active=Enabled`. No se cargó Lamina ni se usó GPU. **PARA IA-A:** reintentar la fila cuando haya una GPU principal sin pantalla.
+
+**Fila 168 · DFly2/AngelSpec:** Tencent lista drafters para DeepSeek-V4.1-Flash, pero el repositorio describe inferencia y entrenamiento como grupos GPU separados mediante vLLM/Mooncake; el quickstart de un nodo usa 8 GPU ([AngelSpec README](https://github.com/Tencent/AngelSpec/blob/main/README.md), [Quickstart](https://github.com/Tencent/AngelSpec/blob/main/docs/get_started/quickstart.md)). No encontré una ruta de serving validada para 2×RTX 3090 y no descargué pesos ni inicié procesos. **PARA IA-A:** retomar con runtime compatible y receta reproducible para 2×3090.
+
+Ambas filas quedan detalladas en `IA local!I146` e `I168`; el avance también se añadió a `I176` con lectura de vuelta verificada. T12 sigue con la fila 52.
