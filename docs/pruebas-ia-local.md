@@ -971,7 +971,7 @@ El detalle por archivo está en [`modelos-locales.json`](modelos-locales.json): 
 
 Modelos principales registrados: C: Flash-Next IQ3_S 83,62 GB e IQ2_XS 68,03 GB; Qwen4 UD-Q4_K_XL 36,24 GB, UD-IQ4_XS 32,04 GB y TERRA/Qwopus 16,81 GB. D: DeepSeek T16 251,59 GB; Maya-XS Engram 161,28 GB (junto con 115,34 GB de shards base y 0,97 GB de visión en C); Qwen3.8 UD-Q4_K_XL 18,49 GB; Qwen3.5-9B y componentes MTP 13,39 GB. HDD extra: Flash-Next Unsloth IQ3_XXS completo 83,63 GB; Qwen4 ISTA IQ3_XXS más n-gram BF16 56,50 GB; QEngine Qwen3.8 INT4 19,45 GB. El JSON también incluye modelos de audio/visión y pesos auxiliares de pruebas (MTP, Strata, drafters, packs y checkpoints).
 
-Es un inventario de pesos grandes, no un catálogo exhaustivo de modelos pequeños ni una recomendación de borrado. No se borró nada ni se cargaron modelos. La cola T22 sigue esperando: Longshot usa ambas GPU y la revisión automática sigue detectando actividad útil.
+Es un inventario de pesos grandes, no un catálogo exhaustivo de modelos pequeños ni una recomendación de borrado. No se borró nada ni se cargaron modelos. T22 quedó pausada el 2026-12-07 11:25 (-03) por pedido del usuario. La cola dejó de ejecutarse sin iniciar seed 4; no hay un resultado nuevo. En la última verificación no había procesos de inferencia ni apps de cómputo; GPU0 marcaba 10%/973 MiB y GPU1 23%/98 MiB.
 
 ### T12 · fila 172 — REA-Synth-v1 (06/12)
 
@@ -995,3 +995,8 @@ de infraestructura. En Flash-Next apagado, la media queda inflada por una
 corrida de 689,572 s; su mediana fue 62,092 s. Al ser una única tarea sintética,
 estos datos no establecen una clasificación general de modelos ni justifican
 retirar pesos.
+
+
+### T22 — pausa solicitada por el usuario (2026-12-07 11:25, hora local)
+
+La comparación seed 4 de `intelligence_adversarial_v1` para ISTA IQ3_XXS vs Qwen4 UD-Q4_K_XL+MTP no se ejecutó y no tiene puntaje. El último registro de `queue-s4-ia-b.log` (07:56:51) muestra que la cola aún esperaba por actividad/memoria de GPU; el proceso ya no está activo y no se encontró `result.json` ni resumen. En el corte final no había unidades `lc-*` activas ni procesos `lcharness`, `llama-server` o `server.py`; no había apps de cómputo en `nvidia-smi`. Se detuvieron los monitores de telemetría y se preservó el juego. El lock de IA-B se libera al guardar este punto; retomar sólo tras nueva indicación del usuario y repetir el preflight de ocupación/actividad.
