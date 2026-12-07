@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-07T01:01:05-03:00",
+  "updated_at": "2026-12-07T04:37:09-03:00",
   "updated_by": "IA-B",
   "units": "GB as reported by the scan; approximate unless exact bytes are provided",
   "scope": {
@@ -33,11 +33,11 @@
     {"asset": "KVARK Sparkle 1.0 Q4_K_M evaluation GGUF", "volume": "HDD extra", "size_gb": 16.81, "evidence": "Q172 screen stopped for TC-92; no exact active profile reference or open process was found in the reviewed set. Its removal does not establish general quality or speed inferiority."}
   ],
   "candidates": [
-    {"asset": "Qwen3.8 UD-Q4_K_XL active copy", "volume": "D:", "size_gb": 17.56, "evidence": "TC-92 reproduced in three Tool-Eval runs; modelStableId=119 resolves to this D copy and 12 saved profiles reference it.", "decision": "priority retirement candidate after migrating or archiving the 12 profiles; do not unlink yet"},
+    {"asset": "Qwen3.8 UD-Q4_K_XL active copy", "volume": "D:", "size_gb": 17.56, "evidence": "Q172 base: 81.7/100 with 1/3 security versus TERRA 83.3/100 with 3/3; modelStableId=119 resolves here and 12 saved profiles reference it. An archived PeritoSoft launcher log records this exact GGUF path launched on 2026-08-21; current use is unresolved. TC-92 screens were Tool-Eval, not the real LlamaCode harness.", "decision": "hold: verify current PeritoSoft configuration and migrate/archive all 12 LlamaCode profiles before considering retirement"},
     {"asset": "Qwen3.8 INT4 QEngine", "volume": "HDD extra", "size_gb": 20.7, "evidence": "Test blocked by memory headroom: 1.4 GB available against 1.5 GB required.", "decision": "remove only if retry is abandoned"},
     {"asset": "Pip, HF XET, and ccache caches", "volume": "D:, C:, /", "size_gb": 5.16, "evidence": "Pip 3.3 GB, HF XET 1.2 GB, ccache 656 MB; regenerable.", "decision": "candidate to clean when no downloads or builds are active; not cleaned"},
     {"asset": "Docker/containerd reclaimable image data", "volume": "ext4 image file hosted on D:", "size_gb": 21.45, "evidence": "Docker reports reclaimable image data and 343.7 MB in stopped containers; ext4 backing file is fully allocated on D:.", "decision": "not pruned; may free ext4 internal space without returning it to D:"},
-    {"asset": "LFM2.5-8B-A1B GGUF", "size_gb": 5.16, "evidence": "Q172: 25 without reasoning, 41 with reasoning; about 350 tok/s; failed tool use.", "decision": "retain if fast tool-free profile is useful; not dominated on speed"},
+    {"asset": "LFM2.5-8B-A1B GGUF", "size_gb": 5.16, "evidence": "Q172: 25/100 without reasoning, 41/100 with reasoning; about 350 tok/s; no-go with tools. No --agent-daemon receipt, LlamaCode profile, PeritoSoft reference, active process, or open descriptor found; nlink=1.", "decision": "retain for now: no real-harness result and its speed may be useful without tools, so it is not dominated overall"},
     {"asset": "Gemma 4 12B QAT plus mmproj", "size_gb": 7.15, "evidence": "Q172: 68/100, security 0/3, weaker and slower audio than Parakeet/Nemotron; PeritoSoft logs show VLM use through 2026-11-30.", "decision": "preserve until PeritoSoft configuration is migrated and verified"},
     {"asset": "DeepSeek T16", "size_gb": 251.59, "evidence": "TC-92 failure and no speed measurement; quality 89/100 versus ASTRA 73/100.", "decision": "retain pending safety/role decision; not inferior in quality"}
   ],
