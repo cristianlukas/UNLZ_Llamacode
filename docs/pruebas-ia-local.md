@@ -924,7 +924,7 @@ Se retiró sólo la copia redundante de Unlimited-OCR en `/media/cristian/Disco 
 | TQW de PeritoSoft: cuatro GGUF temporales `tmp_tqw_phase2_*` | 22,72 GB | Ignorados por Git y sin uso abierto, pero el plan deja pendiente repetir N≥5; conservar. |
 | Qwen3.8 Unsloth UD3.1 (Q208, copia evaluativa de HDD extra) | 17,66 GB | **GGUF retirado** tras 3 fallos críticos TC-92 (Q208 apagado, Q223 encendido seed42, Q224 seed43). La copia activa de 17,56 GB en D está ligada por `modelStableId=119` a 12 perfiles y se conserva. Informes y tokenizer preservados. Los fallos fueron pruebas aisladas de Tool-Eval; no constituyen Q172 válido ni comparación del harness real de LlamaCode. |
 | Qwen3.8 Flash-Next Unsloth IQ3_XXS (fila 133) | 83,6 GB | Sigue pendiente; conservar. |
-| Qwen4 ISTA IQ3_XXS | 56,5 GB | Corrida interrumpida antes del último prompt; sin puntaje, conservar hasta completar o cancelar la prueba. |
+| Qwen4 ISTA IQ3_XXS | 56,50 GB | El intento previo seed 3 no dejó `result.json` y no cuenta como puntaje. Seed 4 ADV v1 máximo/apagado frente al Qwen4 actual quedó en cola para el harness real; conservar hasta completar la comparación. |
 | Qwen3.8 INT4 QEngine | ~20,7 GB | Prueba bloqueada por margen de memoria; candidato si se abandona el reintento. No borrado. |
 | DeepSeek T16 | 251,59 GB | TC-92 no-go y velocidad sin medir; calidad 89/100 frente a 73/100 de ASTRA. No es inferior por calidad; conservar mientras se decide seguimiento de seguridad. |
 
