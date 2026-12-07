@@ -66,6 +66,10 @@ Con los shards IQ3_S en el HDD, Strata leía la tabla de n-gramas (PLE, 28,8 GB)
 
 Con `--mmap-experts on` (como estaba el perfil, porque antes la copia llenaba el swap y systemd-oomd mataba el proceso) Maya leía los expertos y las tablas Engram (161 GB en Disco local) al azar del NVMe y daba **1,3–2,3 tok/s**. Sin swap y con `--mmap-experts off` (copia ~81 GB de expertos a RAM, 99 GB usados de 123) da **38,8 tok/s** en el decode con razonamiento, el doble de los 19,6 de la hoja "Modelos locales por peso". `--reserve-mib` tiene que quedar en 4096: con 1536 falla el `cudaMalloc` en la ASUS (páginas de VRAM en cuarentena).
 
+### T13 · Validación aislada de visión con `--mmap-experts off` (06/12)
+
+Sin cambiar el perfil de producción (`sys-charla-jarvis-deepseek-maya-xs`, que conserva `--mmap-experts on`), corrí dos smokes aislados sobre Maya-XS con visión habilitada y `--reserve-mib 4096` en ambas RTX 3090. A contexto 49.152, la imagen de `assets/app_icon.png` recibió HTTP 200 en 9,21 s; a contexto 262.144, HTTP 200 en 8,87 s. En ambos casos contestó correctamente que aparece una llama/alpaca con lentes verdes y azules. En la corrida de 262k, los 11.807 expertos del carril CPU (81,6 GB) terminaron de copiarse a RAM en 471,9 s; generó 93 tokens a 29,51 tok/s y el servidor cerró con SIGTERM limpio. No encontré eventos OOM en los intervalos revisados. No se registró RSS pico ni se hizo una comparación pareada contra `mmap on`, así que esto valida carga y respuesta con visión, no superioridad de rendimiento. Evidencia: `llamacode-pruebas/int-h/runs/t13-mmap-off-vision-20261206-0554/` y `llamacode-pruebas/int-h/runs/t13-mmap-off-vision-20261206-1747/`.
+
 ### nvdriver (QuixiAI, driver de kernel en Rust) — en pausa (02/12)
 
 Revisado y **no se prueba por ahora** (decisión del usuario). En esta PC reemplazaría el driver propio (615.71.09 + P2P aikitoria + bloqueo de las 1.636 páginas malas de la ASUS): perdería esa protección y pide el userspace CUDA 580/620. Las ganancias grandes son de V100 (HBM +26%); en 3090 el P2P ya lo tenemos. Si se retoma: sólo en una VM VFIO con la PNY.
