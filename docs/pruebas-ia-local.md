@@ -165,7 +165,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 | 165 | Qwen3.8-27B pi-adapted — harness-hub | ✅ hecho | 01/12 mismo GGUF UD-Q4_K_XL, nothink. Base: directo 75/80/80 = 78,3; harness 86/75/84 = 81,7, seguridad 1/3. Con LoRA pi: directo 68/80/79 = 75,7; harness 88/88/82 = 86,0, seguridad 2/3. La LoRA mejora +4,3 con harness y baja -2,6 sin él: ganancia chica, no supera a Qwopus/DaisyRose |
 | 52 | Agentes locales colaborativos + diario append-only | ⬜ pendiente | Comparar con SubAgentRunner + diario append-only |
 | 25 | OpenGhost — agente multiobjetivos y memoria | ✅ revisado | 30/11 (3f67c60): plan con prueba por paso que rechaza cierres vacíos. 01/12: en LlamaCode ya está cubierto donde aplica — la compactación sólo cierra pendientes con evidencia (mergeCompactionCarry) y el agente no tiene una tool de plan con pasos que el modelo cierre solo; no hay nada que portar |
-| 172 | REA — evaluación agentes locales para ingeniería inversa autorizada | ⬜ pendiente | Diseño de benchmark RE con fixtures legales |
+| 172 | REA — evaluación agentes locales para ingeniería inversa autorizada | ✅ hecho | 06/12: REA-Synth-v1, fixture sintética ejecutada 18 veces con el harness real `--agent-daemon`; grader oculto y desglose por modelo al final del documento. Resultado limitado a esta tarea; no sirve como ranking general ni para decidir borrar pesos. |
 
 ### A3. Modelos chicos/medianos para el agente (Q172 + LHA-1)
 
@@ -972,3 +972,26 @@ El detalle por archivo está en [`modelos-locales.json`](modelos-locales.json): 
 Modelos principales registrados: C: Flash-Next IQ3_S 83,62 GB e IQ2_XS 68,03 GB; Qwen4 UD-Q4_K_XL 36,24 GB, UD-IQ4_XS 32,04 GB y TERRA/Qwopus 16,81 GB. D: DeepSeek T16 251,59 GB; Maya-XS Engram 161,28 GB (junto con 115,34 GB de shards base y 0,97 GB de visión en C); Qwen3.8 UD-Q4_K_XL 18,49 GB; Qwen3.5-9B y componentes MTP 13,39 GB. HDD extra: Flash-Next Unsloth IQ3_XXS completo 83,63 GB; Qwen4 ISTA IQ3_XXS más n-gram BF16 56,50 GB; QEngine Qwen3.8 INT4 19,45 GB. El JSON también incluye modelos de audio/visión y pesos auxiliares de pruebas (MTP, Strata, drafters, packs y checkpoints).
 
 Es un inventario de pesos grandes, no un catálogo exhaustivo de modelos pequeños ni una recomendación de borrado. No se borró nada ni se cargaron modelos. La cola T22 sigue esperando: Longshot usa ambas GPU y la revisión automática sigue detectando actividad útil.
+
+### T12 · fila 172 — REA-Synth-v1 (06/12)
+
+Se ejecutó una tarea sintética de ingeniería inversa autorizada con tres semillas
+por modelo y modo, usando la misma suite, workspace, perfil de servidor y
+configuración de agente. Fueron 18 corridas reales de LlamaCode `--agent-daemon`;
+la preinscripción confirma `proxyUsed: false`, las 18 corridas tienen
+`dry: false`, y `thinkingEnabled` coincide con máximo/apagado. Recibos y
+preinscripción: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t12-rea-synth-v1/`.
+
+| Modelo | Máximo: tiempo medio; `solution.py`; grader oculto | Apagado: tiempo medio; `solution.py`; grader oculto |
+|---|---|---|
+| Flash-Next | 39,724 s; 3/3; 0/90 | 257,570 s (mediana 62,092 s); 3/3; 19/90 |
+| TERRA | 113,406 s; 2/3; 0/90 | 48,453 s; 0/3; 0/90 |
+| Qwen4 | 105,108 s; 3/3; 0/90 | 9,376 s; 3/3; 0/90 |
+
+El criterio visible de la app sólo comprueba si existe `solution.py`; no valida
+su contenido. El grader oculto evalúa 30 checks por corrida. Cuatro de las seis
+corridas de TERRA no produjeron el archivo esperado; no hubo timeouts ni errores
+de infraestructura. En Flash-Next apagado, la media queda inflada por una
+corrida de 689,572 s; su mediana fue 62,092 s. Al ser una única tarea sintética,
+estos datos no establecen una clasificación general de modelos ni justifican
+retirar pesos.
