@@ -196,8 +196,8 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 
 | # | Tarea | Estado |
 |---|---|---|
-| T1 | HECHO · IA-B · 2026-12-05 · Qwen4 y TERRA max/off completas con harness real; Qwen4 ADV 10/10 vs 7/10 y Multi 29/29 vs 28/29; TERRA ADV 10/10 vs 8/10 y Multi 29/29 vs 29/29 | EN CURSO · IA-A · 05/12 13:03 (proceso `setsid`, no systemd) |
-| T2 | HECHO · IA-B · 2026-12-05 · Flash-Next máximo efectivo s2: ADV 10/10, Multi 29/29; apagado s2 pendiente en T15 | EN CURSO · IA-A · 05/12 (encolado) |
+| T1 | HECHO · IA-B · 2026-12-05 · Qwen4 y TERRA max/off completas con harness real; Qwen4 ADV 10/10 vs 7/10 y Multi 29/29 vs 28/29; TERRA ADV 10/10 vs 8/10 y Multi 29/29 vs 29/29 | EN CURSO · IA-B · 2026-12-06 23:22 (-03) · reconciliar estado con el Registro y verificar documentación/hoja |
+| T2 | HECHO · IA-B · 2026-12-05 · Flash-Next máximo efectivo s2: ADV 10/10, Multi 29/29; apagado s2 pendiente en T15 | EN CURSO · IA-B · 2026-12-06 23:22 (-03) · reconciliar estado con T15 y verificar documentación/hoja |
 | T3 | Corregir bug §5 en LlamaCode + test + gate + commit en rama | HECHO · IA-A · 05/12 13:45 · commit `bdb51ba2` en la rama `session/thinking-fix` (gate Release 107/107). **Falta llevarlo a `main`**: el working tree principal tiene cambios sin commitear de otra sesión en `src/AppController.cpp`, `src/AppController.h`, `tests/test_appcontroller.cpp` y `CMakeLists.txt`; hacer `git cherry-pick bdb51ba2` cuando esa sesión commitee (o pedirle al usuario que decida) |
 | T4 | Commitear `--extra-body` del proxy + test (va con T3) | HECHO · IA-A · 05/12 13:45 · incluido en `bdb51ba2`; las copias sueltas del working tree principal se quitaron (proxy revertido por ruta, test borrado, 3 líneas de `CMakeLists.txt` quitadas). Hasta el cherry-pick, `tools/q172.sh` no puede usar `EXTRA_BODY` desde el repo principal |
 | T5 | Anotar resultados de T1/T2 en el doc y en la hoja (fila 176 o fila nueva "razonamiento máx vs apagado con harness") | HECHO · IA-B · 2026-12-05 15:24 (-03) · T1/T2 registrados en doc y `IA local!I176`, lectura de vuelta verificada; Flash-Next apagado s2 quedó T15 PARA IA-A |
