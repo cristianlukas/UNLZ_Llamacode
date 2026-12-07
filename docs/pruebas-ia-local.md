@@ -634,6 +634,10 @@ llamó desde una unidad de usuario; las suites siguieron fuera de `systemd-run`.
 Evidencia: `lcharness/results.jsonl`, los cuatro `runs/lch-fn-{max,off}-*-s2/result.json`
 y `queue3-ia-b-retry.log`.
 
+El 06/12 se concilió el Tablero con esta evidencia y la columna `IA local!I176`:
+T1 y T2 quedaron `HECHO · IA-B`; Flash-Next apagado semilla 2, antes asignado a
+T15, ya completa el par requerido. No se repitieron corridas.
+
 ### T6 · suite difícil del harness real (HECHO · IA-B · 2026-12-05)
 
 ADV v1 y Multi-domain alcanzan el techo en varios modos tras reparaciones;
