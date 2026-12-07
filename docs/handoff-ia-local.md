@@ -211,6 +211,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T13 | Perfil DeepSeek de producción (`sys-charla-jarvis-deepseek-maya-xs`) sigue con `--mmap-experts on`: validar `off` con visión antes de cambiar | EN CURSO · IA-B · 2026-12-06 05:50 (-03) · prueba aislada con `--mmap-experts off` y visión; no cambiar el perfil de producción sin validar respuesta y memoria |
 | T14 | Pushear los commits de docs locales (main está adelante de origin) | PARA IA-A · IA-B verificó `guideahon`, `origin` correcto y `main`; había 37 commits preexistentes por delante de `origin/main`. Un push de `main` los publicaría también: no se incluyen como trabajo propio. `gh` de Snap falla con `cap_dac_override`. |
 | T15 | Completar Flash-Next apagado con semilla 2, misma que el máximo real de T2; encolar detrás de `DONE2` sin modificar las colas de IA-A | HECHO · IA-B · 2026-12-05 · harness real s2: ADV 9/10 (642 s), Multi 29/29 (323 s); T5/sheet I176 actualizado |
+| T16 | Inventariar en todos los discos pesos, runtimes, builds y caches de IA; clasificar candidatos a retiro tras revisar resultados, referencias, hardlinks y uso activo | EN CURSO · IA-B · 2026-12-06 22:33 (-03) · barrido de raíz, C, D, HDD extra y Docker; verificando pruebas pendientes y referencias antes de cerrar |
 
 ---
 
