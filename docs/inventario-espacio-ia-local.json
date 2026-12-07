@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-07T00:10:00-03:00",
+  "updated_at": "2026-12-07T01:01:05-03:00",
   "updated_by": "IA-B",
   "units": "GB as reported by the scan; approximate unless exact bytes are provided",
   "scope": {
@@ -22,7 +22,7 @@
     {"volume": "D:", "path": "Models/llamacpp", "size_gb": 100.96, "contents": ["Qwen3.8", "Qwen3.5", "auxiliary models"], "decision": "review closed evaluations individually; do not prune tree"},
     {"volume": "D:", "path": "LlamaCode-cache", "size_gb": 115.49, "contents": ["sources", "builds", "environments", "model assets"], "decision": "review individually; do not prune tree"},
     {"volume": "D:", "path": "LlamaCode-evals/Q189", "size_gb": 161.28, "contents": ["DeepSeek Maya-XS production model"], "decision": "preserve; combined Q189 set on C and D is about 277.60 GB"},
-    {"volume": "HDD extra", "path": "LlamaCode-evals", "size_gb": 146.85, "contents": ["Flash-Next Unsloth IQ3_XXS 83.63 GB, row 133 pending", "Qwen4 ISTA IQ3_XXS 56.50 GB, interrupted test"], "decision": "preserve until evaluations complete or are cancelled"},
+    {"volume": "HDD extra", "path": "LlamaCode-evals", "size_gb": 146.85, "contents": ["Flash-Next Unsloth IQ3_XXS 83.63 GB, row 133 pending", "Qwen4 ISTA IQ3_XXS 56.50 GB, T22 seed 4 queued; seed 3 incomplete"], "decision": "preserve until evaluations complete or are cancelled"},
     {"volume": "HDD extra", "path": "Modelos-eval", "size_gb": 90.42, "contents": ["QEngine Qwen3.8 INT4 about 20.7 GB"], "decision": "QEngine is a candidate only if retry is abandoned"},
     {"volume": "/", "path": "/home/cristian/.cache", "size_gb": 41.01, "contents": ["Longshot cache 8.08 GB, currently used by the user"], "decision": "preserve game cache; inspect other subdirectories individually"},
     {"volume": "/", "path": "LlamaCode runtime data", "size_gb": 1.5, "contents": ["application runtime data"], "decision": "preserve"}
@@ -43,7 +43,7 @@
   ],
   "preserve_pending": [
     {"asset": "Flash-Next Unsloth IQ3_XXS", "size_gb": 83.63, "reason": "row 133 pending"},
-    {"asset": "Qwen4 ISTA IQ3_XXS", "size_gb": 56.50, "reason": "test interrupted before final prompt; no final score"},
+    {"asset": "Qwen4 ISTA IQ3_XXS", "size_gb": 56.49883184, "exact_bytes": 56498831840, "paths": ["/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/ngram/Qwen4-35B-A3B-ngram-BF16.gguf"], "status": "EN COLA · IA-B · 2026-12-07 00:55 (-03)", "queue_pid": 1091637, "comparison": "Seed 4, intelligence_adversarial_v1, max/off for ISTA IQ3_XXS and current Qwen4 UD-Q4_K_XL+MTP. Real LlamaCode --agent-daemon/ControlApi; four --dry preflights passed.", "reason": "Prior seed 3 attempt is incomplete and has no result.json. Queue waits for both GPUs, currently used by Longshot; no inference started. Preserve until the matched comparison completes. Remove only if valid quality/speed evidence shows objective inferiority and profiles, processes, hardlinks and shared n-gram references are checked."},
     {"asset": "Flash-Next IQ2_XS", "size_gb": 69.58, "reason": "T12 includes SOL IQ2_XS in INT-H"},
     {"asset": "PeritoSoft TQW temporary GGUFs", "size_gb": 22.72, "reason": "four files; repeat with N>=5 pending"},
     {"asset": "Qwen3.5-9B and MTP", "size_gb": 13.39, "reason": "PeritoSoft primary model; two identical mmproj files could be deduplicated only after repointing consumers"},
