@@ -957,3 +957,18 @@ El corte observado fue C: ~16 GB libres (100% usado, redondeado), D: ~66 GB (97%
 | `~/.cache/longshot` | 8,08 GB | Caché del juego activo del usuario; preservar. |
 
 Ya estaban retirados y verificados tres archivos de evaluación: copia Q208 de Qwen3.8 Unsloth UD3.1 (17,66 GB), copia duplicada de Unlimited-OCR (6.672.547.120 bytes) y KVARK Sparkle Q4_K_M (16,81 GB), total aproximado 41,14 GB. Durante esta ampliación no se hizo ningún borrado adicional. El DOCX del informe se actualizó en la carpeta de visualizaciones; el JSON anterior es el registro consultable por máquina.
+
+## 2026-12-07 · IA-B · T17 — Listado de pesos locales
+
+El detalle por archivo está en [`modelos-locales.json`](modelos-locales.json): ruta absoluta, bytes exactos, tamaño decimal, carpeta agrupadora y volumen. El barrido identificó 185 candidatos grandes; 57 `.bin` genéricos (principalmente cachés/binarios sin ruta de modelo) quedaron fuera. El índice incluye 129 archivos en 86 carpetas, que suman 1.152.978.430.091 bytes (1.152,98 GB decimales). Agrupar por carpeta no equivale a contar modelos únicos; algunos paquetes, como Maya-XS, reparten componentes entre C y D. El filtro fue de más de 100 MB, salvo el shard de 10.946.618 bytes incluido para completar Flash-Next Unsloth IQ3_XXS.
+
+| Volumen | Archivos incluidos | Tamaño sumado |
+|---|---:|---:|
+| C: | 54 | 438,93 GB |
+| D: | 50 | 531,31 GB |
+| HDD extra | 21 | 180,62 GB |
+| `/` (Linux) | 4 | 2,12 GB |
+
+Modelos principales registrados: C: Flash-Next IQ3_S 83,62 GB e IQ2_XS 68,03 GB; Qwen4 UD-Q4_K_XL 36,24 GB, UD-IQ4_XS 32,04 GB y TERRA/Qwopus 16,81 GB. D: DeepSeek T16 251,59 GB; Maya-XS Engram 161,28 GB (junto con 115,34 GB de shards base y 0,97 GB de visión en C); Qwen3.8 UD-Q4_K_XL 18,49 GB; Qwen3.5-9B y componentes MTP 13,39 GB. HDD extra: Flash-Next Unsloth IQ3_XXS completo 83,63 GB; Qwen4 ISTA IQ3_XXS más n-gram BF16 56,50 GB; QEngine Qwen3.8 INT4 19,45 GB. El JSON también incluye modelos de audio/visión y pesos auxiliares de pruebas (MTP, Strata, drafters, packs y checkpoints).
+
+Es un inventario de pesos grandes, no un catálogo exhaustivo de modelos pequeños ni una recomendación de borrado. No se borró nada ni se cargaron modelos. La cola T22 sigue esperando: Longshot usa ambas GPU y la revisión automática sigue detectando actividad útil.
