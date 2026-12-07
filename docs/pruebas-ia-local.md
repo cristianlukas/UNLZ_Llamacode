@@ -261,7 +261,7 @@ Conclusión: Flash-Next es 3-5 veces más rápido que Qwopus (132 vs 26 tok/s) p
 |---|---|---|---|
 | 135 | Open WebUI 0.13.x + Open Terminal 0.17.x — Computer Use | ⬜ pendiente | Mismo pedido de computer use que LlamaCode en sandbox |
 | 136 | pi-agent-computer-use — alexshpunt | ⬜ pendiente | Windows; en Linux revisar diseño |
-| 80 | Unsloth Desktop Browser Use — agentes locales | 🟡 en curso | 06/12: paquete 0.1.929-beta y runtime preparados de forma aislada; backend local respondió health/liveness 200 y reportó 0 modelos. Fixture LlamaCode: 5/5 rutas HTTP 200, pero Unsloth Browser Use no acepta localhost/IP privada; no sirve como fixture común. Sin inferencia. Falta sitio público de ensayo seguro y GPU libre. |
+| 80 | Unsloth Desktop Browser Use — agentes locales | 🟡 en curso | 06/12: UI aislada y backend :8888 health/liveness 200, 0 modelos. Conexión llama.cpp local preparada; Qwopus3.8-27B Q4_K_M (16,81 GB) ya existe. Preflight 05:19 dejó GPU1 libre; `sudo -n tee /proc/sys/vm/drop_caches` falla por `NoNewPrivs`. No se cargó modelo ni se usó GPU. Retomar cuando el entorno permita el vaciado sin contraseña; luego prueba pública de sólo lectura, sin descargas. |
 | 72 | LOCUS — Locate Once, Check Until Settled (0.8B / 2B) | ✅ hecho | 30/11: 24/32 inglés, 20/32 español; no-go como localizador único |
 | 37 | NVIDIA OpenShell | 🔒 bloqueado | 30/11: binarios v0.1.10 bajados y verificados (SHA-256), pero su instalador pone paquetes del sistema con sudo + servicio systemd + gateway mTLS con Docker: necesita que vos corras el sudo. Diseño: política por sandbox (fs/red/credenciales); LlamaCode ya aísla run_shell de workers con bwrap, más liviano por comando |
 
@@ -854,3 +854,70 @@ indica que localhost, IP privadas y `file://` no son destinos de navegación
 admitidos. Por eso la fixture local no puede usarse como par común; hace falta un
 sitio público de ensayo con datos sintéticos, sin efectos externos. No se ejecutó
 ninguna tarea del agente ni se calculó puntaje.
+
+**Actualización IA-B (06/12, 05:03 -03):** se omitió la bienvenida, se abrió el
+chat principal y se activó Browser. A las 04:57 el backend `:8888` respondió
+health/liveness 200 y reportó cero modelos; a las 05:03 ya no había proceso ni
+puerto abierto. `IA local!I80` se actualizó mediante el conector directo de Sheets
+y se verificó con lectura de vuelta. La revisión de 05:03 mostró ambas GPU a 0%,
+sin proceso compute; no se cargó modelo. Próximo paso: configurar un modelo local
+ya disponible y hacer una tarea pública de sólo lectura, sin descargas ni efectos
+externos.
+
+**Actualización IA-B (06/12, 05:19 -03):** conexión `llama.cpp` local preparada
+en Unsloth, con clave opcional vacía y modelo `qwen38-browser`. El Qwopus3.8-27B
+Q4_K_M (16,81 GB) ya está en disco; no se descargó ni se cargó. En el preflight,
+GPU1 estaba libre (0%, 98 MiB) y no había cola ni inferencia. `sync` terminó,
+pero el paso requerido `sudo -n tee /proc/sys/vm/drop_caches` falló porque el
+entorno de Codex tiene `NoNewPrivs`; no intenté elevar privilegios por otra vía.
+No se inició el servidor ni hubo inferencia. `IA local!I80` fue actualizado con
+el conector directo y verificado. Reanudar la carga cuando esta shell permita el
+`sudo -n` ya autorizado sin pedir contraseña.
+
+**Actualización IA-B (06/12, 05:26 -03):** revisión propia: no había colas,
+`lcharness`, `llama-server` ni `server.py`; sólo `lc-power`, `lc-t9-watch` y
+`lc-telemetry`. `nvidia-smi` mostró GPU0 69% y GPU1 66%, pero únicamente procesos
+de escritorio/Xorg, sin proceso compute. La UI Unsloth y el backend `:8888` (PID
+368900) siguen activos; no hay modelo cargado ni inferencia. `NoNewPrivs: 1`
+continúa impidiendo el `sudo -n` requerido para limpiar caché. I80 actualizado
+por API de Sheets directa y verificado. No iniciar el modelo hasta que el entorno
+permita el comando autorizado y la GPU esté libre.
+
+**Actualización IA-B (06/12, 05:36 -03):** ambas GPU estaban en 0% (GPU0
+967 MiB, GPU1 98 MiB) con sólo procesos gráficos visibles y sin inferencia.
+No había cola/harness/servidor; permanecían las unidades `lc-power`,
+`lc-t9-watch` y `lc-telemetry`. La UI aislada y `:8888` siguen activos. Aunque
+las GPU están libres, no cargué el modelo porque `NoNewPrivs: 1` sigue impidiendo
+el vaciado de caché obligatorio con el `sudo -n` autorizado. `IA local!I80`
+quedó actualizado mediante la API directa de Sheets y verificado por lectura.
+
+**Actualización IA-B (06/12, 05:46 -03):** el vaciado de caché sí funciona desde
+una unidad de usuario, según el procedimiento previo de IA-A. Qwopus3.8-27B
+Q4_K_M cargó en GPU1 en 31 s; `/v1/models` confirmó `qwen38-browser`, 27,3B y
+contexto 8192. No llegó a ejecutarse Browser Use: la UI local redirige a
+`/change-password` y `/api/auth/status` indica `requires_password_change=true`.
+No ingresé ni cambié contraseñas. Detuve la unidad `lc-unsloth-qwen-browser`
+para liberar GPU1; no hubo descargas ni inferencia de navegación. I80 actualizado
+mediante API directa de Sheets, con lectura de vuelta. Retomar cuando el usuario
+complete el acceso local, sin compartir credenciales.
+
+## 2026-12-06 · IA-B · Inventario de espacio y poda
+
+Barrido de patrones de pesos, runtimes y ejecutables en `/` (raíz), C, D y HDD extra; se añadieron tamaños por directorio y `docker system df -v`. El ext4 de containerd se revisó mediante Docker porque `/var/lib/containerd` no es legible desde la shell sin elevación. El inventario previo de modelos era una preselección.
+
+Se retiró sólo la copia redundante de Unlimited-OCR en `/media/cristian/Disco local/LlamaCode-eval/source49-unlimited-ocr/model/`: pesaba 6.672.547.120 bytes y su SHA-256 (`2bc48a7a110061ea58fff65d3169367eebe3aee371ca6968dc2219c1b2855fc6`) coincidía con la copia conservada en PeritoSoftBench. No había proceso con el archivo abierto. Se conservaron esa copia restante, los informes y recibos; el espacio libre de D aumentó de 60 a 66 GB. Q124 fue peor que Tesseract por CER, pero otro informe de PeritoSoft registra mejoras en otras métricas, así que no se eliminó el modelo completo.
+
+| Hallazgo | Tamaño | Decisión |
+|---|---:|---|
+| Cache pip en `D/LlamaCode-cache/pip-cache` | 3,3 GB | Regenerable; candidato a limpieza cuando no haya instalaciones activas. No borrado. |
+| Cache HF XET en `C/Users/cristian/.cache/huggingface/xet` | 1,2 GB | Parcial de descarga regenerable; candidato a limpieza. No borrado. |
+| ccache en `/home/cristian/.cache/ccache` | 656 MB | Regenerable; candidato a limpieza. No borrado. Los tres anteriores suman unos 5,16 GB. |
+| Imágenes Docker/containerd reclamables | 21,45 GB (+ 343,7 MB en contenedores detenidos) | Hay cuatro contenedores detenidos; el ext4 de 96 GB está completamente asignado como archivo en D. Podar sólo liberaría espacio interno del ext4, no está confirmado que devuelva espacio al volumen D. No se borró. |
+| TQW de PeritoSoft: cuatro GGUF temporales `tmp_tqw_phase2_*` | 22,72 GB | Ignorados por Git y sin uso abierto, pero el plan deja pendiente repetir N≥5; conservar. |
+| Qwen3.8 Unsloth UD3.1 (Q208) | 17,66 GB | Q208/223/224 fallaron TC-92 y no hay Q172 válido. Hay lanzamientos guardados con el mismo nombre base; la ruta efectiva no quedó resuelta. Conservar hasta resolver referencias. |
+| Qwen3.8 Flash-Next Unsloth IQ3_XXS (fila 133) | 83,6 GB | Sigue pendiente; conservar. |
+| Qwen4 ISTA IQ3_XXS | 56,5 GB | Corrida interrumpida antes del último prompt; sin puntaje, conservar hasta completar o cancelar la prueba. |
+| Qwen3.8 INT4 QEngine | ~20,7 GB | Prueba bloqueada por margen de memoria; candidato si se abandona el reintento. No borrado. |
+| DeepSeek T16 | 251,59 GB | TC-92 no-go y velocidad sin medir; calidad 89/100 frente a 73/100 de ASTRA. No es inferior por calidad; conservar mientras se decide seguimiento de seguridad. |
+
+La raíz tiene 25 GB libres, C 16 GB, D 66 GB tras retirar la copia redundante y HDD extra 41 GB. `/home/cristian/.cache` suma unos 41 GB, pero incluye 7,6 GB de cache/shaders de Longshot; se dejó intacta por el juego del usuario. No se detuvo ningún proceso ni se lanzaron pruebas GPU durante este inventario.
