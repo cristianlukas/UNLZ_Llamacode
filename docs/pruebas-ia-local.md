@@ -933,3 +933,27 @@ La raíz tiene 25 GB libres, C 16 GB, D 66 GB tras retirar la copia redundante y
 ### Seguimiento de referencias Qwen3.8 UD-Q4_K_XL (06/12)
 
 Un barrido exacto del basename encontró dos artefactos distintos: la copia activa de 17.559.178.144 B en `/media/cristian/Disco local/Models/llamacpp/Qwen3.8-27B-GGUF/` y la copia de evaluación Q208 de 17.659.407.264 B en `/media/cristian/HDD extra/Modelos-eval/Q208-UD31-Qwen38/model/`. El catálogo de LlamaCode (`~/.local/share/LlamaCode/LlamaCode/model_catalog.db`) muestra que `modelStableId=119` y 12 perfiles de lanzamiento resuelven al archivo de D; no hay fila para la copia de HDD. Esta última tenía un solo hardlink, no estaba abierta por ningún proceso y su SHA-256 verificado (`2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211`) coincide con Q208/Q224. La retiré el 06/12 por la divulgación de otro tenant reproducida en Q208 apagado, Q223 encendido y Q224 seed43; mantuve la copia activa de D y los logs, receipts y tokenizer del test. El resultado es un screen de Tool-Eval con un gate de seguridad crítico; no es un puntaje Q172 completo ni una prueba del harness real de LlamaCode. HDD extra quedó con 61,55 GB libres, frente a 43,90 GB antes.
+
+## 2026-12-07 · IA-B · Inventario ampliado para decidir retiros
+
+El corte observado fue C: ~16 GB libres (100% usado, redondeado), D: ~66 GB (97%), HDD extra: ~73 GB (93%) y `/`: ~26 GB (86%). El barrido de formatos de pesos mayores de 100 MB en los tres volúmenes NTFS reunió 171 rutas; incluyen shards, packs y tensores auxiliares, no equivalen a 171 modelos. También se midieron árboles seleccionados de modelos, builds, runtimes y cachés Linux, y se revisaron procesos, referencias de perfiles, catálogo local, logs de PeritoSoft y hardlinks. El inventario estructurado, con tamaños, evidencia, decisiones y límites del barrido, está en [`inventario-espacio-ia-local.json`](inventario-espacio-ia-local.json).
+
+| Activo o hallazgo | Tamaño | Decisión vigente |
+|---|---:|---|
+| `C:/Users/cristian/llamacode-pruebas` | 201,29 GB | Incluye Flash-Next IQ3_S/IQ2_XS, Qwen4 Strata y Unsloth Browser Use; hay pruebas en curso o pendientes. No limpiar en bloque. |
+| Modelos LlamaCode en C | 78,96 GB | Qwen4 60,10 GB, Qwopus/TERRA 16,81 GB y drafter 2,06 GB; conservar para perfiles/pruebas. |
+| Maya-XS Q189 en C y D | 277,60 GB | Perfil de producción; conservar. |
+| `D:/Models/llamacpp` + `D:/LlamaCode-cache` | 216,45 GB | Modelos, fuentes, builds y entornos; revisar artefactos individuales, no podar los árboles. |
+| `HDD extra/LlamaCode-evals` | 146,85 GB | Flash-Next Unsloth IQ3_XXS (83,63 GB, fila 133) y Qwen4 ISTA IQ3_XXS (56,50 GB, test interrumpido); conservar hasta completar/cancelar. |
+| Qwen3.8 UD-Q4_K_XL activo en D | 17,56 GB | TC-92 repetido; `modelStableId=119` referencia este archivo desde 12 perfiles. Candidato prioritario solo tras migrar/archivar los perfiles. |
+| Qwen3.8 INT4 QEngine | ~20,7 GB | Bloqueado por margen de memoria (1,4 GB frente a 1,5 GB requeridos); retirar solo si se abandona el reintento. |
+| Pip, HF XET, ccache | ~5,16 GB | Regenerables; candidato de limpieza cuando no haya descargas/builds. No se limpiaron. |
+| Contenido Docker reclamable | 21,45 GB | Está dentro de un ext4 cuyo archivo está asignado en D; podar podría liberar espacio interno sin devolverlo a D. No podado. |
+| Copias exactas de componentes | ~23,88 GB potenciales | Identidad verificada por hash; son archivos distintos (`nlink=1` en lo comprobado), no hardlinks. No retirar sin repuntar y revalidar cada consumidor. |
+| LFM2.5-8B-A1B | 5,16 GB | Q172: 25 sin razonamiento, 41 con; ~350 tok/s y falla con tools. Mantener si sirve el perfil rápido sin tools. |
+| Gemma 4 12B QAT + mmproj | 7,15 GB | Q172 68/100 y 0/3 seguridad; audio inferior a Parakeet/Nemotron, pero PeritoSoft lo usó como VLM hasta 30/11. Mantener hasta migrar/verificar. |
+| DeepSeek T16 | 251,59 GB | TC-92, velocidad sin medir; 89/100 vs ASTRA 73/100. No es inferior por calidad; conservar mientras se decide su rol/seguimiento de seguridad. |
+| TQW temporales PeritoSoft | 22,72 GB | Cuatro GGUF con repetición N≥5 pendiente; conservar. |
+| `~/.cache/longshot` | 8,08 GB | Caché del juego activo del usuario; preservar. |
+
+Ya estaban retirados y verificados tres archivos de evaluación: copia Q208 de Qwen3.8 Unsloth UD3.1 (17,66 GB), copia duplicada de Unlimited-OCR (6.672.547.120 bytes) y KVARK Sparkle Q4_K_M (16,81 GB), total aproximado 41,14 GB. Durante esta ampliación no se hizo ningún borrado adicional. El DOCX del informe se actualizó en la carpeta de visualizaciones; el JSON anterior es el registro consultable por máquina.
