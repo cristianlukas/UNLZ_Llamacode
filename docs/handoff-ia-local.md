@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-08 17:12 (-03) por **IA-B** (T27 cerrada; T26 reabierta con suite corta).
+Última actualización: 2026-12-08 19:26 (-03) por **IA-B** (T27/T26 cerradas; T30 compactación en curso; T31 promoción Q5 reclamada).
 
 ---
 
@@ -220,6 +220,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T28 | Revisar crit/crit-hub (IA local! fila 4): localizar engines con soporte SM86 comprobado y evaluar si hay una prueba local segura | HECHO · IA-B · 2026-12-08 · auditadas siete fichas oficiales: dos requieren sm_120 y cinco sm_120a; ninguna declara SM86/RTX 3090. No hay candidato local viable. Sin descarga, instalación ni GPU. |
 | T29 | Inventariar descargas IA del 7–8/12 en C/D/H y limpiar fuentes redundantes tras verificar hardlinks/consumidores | HECHO · IA-B · 2026-12-08 · retirados 23 shards BF16 y 11 nombres de shards FP8 PLE fuente; se liberaron 77.087.154.176 bytes asignados (71,793 GiB). D pasó de 51 a 122 GiB libres. Candidato W4A16/DFlash2, runtime y recibos conservados; Q5 de T26 queda pendiente, sin veredicto de calidad. Índices/carpetas fuente se conservaron porque la reanudación T27 usa el candidato existente; regenerar la cuantización requeriría redescarga. Sin GPU. Manifiesto `source-prune-manifest-20261208.json` en el árbol T27. |
 | T30 | Revisar imágenes/containers Docker sin uso y compactar el backing ext4 `/media/cristian/Disco local/.llamacode-containerd.ext4` | EN CURSO · IA-B · 2026-12-08 18:23 (-03) · reabierta por pedido explícito: reauditar contenedores/imágenes tras T27, retirar solo residuos demostrados sin consumidor y evaluar compactación offline segura. No borrar el backing ext4 completo ni tocar modelos en uso. |
+| T31 | Promover Qwen4 UD-Q5_K_XL probado en T26 como perfil productivo de LlamaCode; comprobar raíces/perfiles/consumidores, retirar solo los pesos Q4 exclusivos y sincronizar documentación/hoja | EN CURSO · IA-B · 2026-12-08 19:26 (-03) · pedido explícito del usuario tras revisar la comparación real de semilla 9. |
 
 ---
 
