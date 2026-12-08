@@ -1043,7 +1043,7 @@ Cada sidecar suma 16/20 criterios entre ambos modos. El 1207 gana tres criterios
 
 Fallos finales: el MTP anterior en Apagado falló `hidden_ttl_cache_grader`, `hidden_scheduler_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Máximo falló `hidden_ttl_cache_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Apagado falló sólo `hidden_jsonl_audit_grader`. No hubo timeout ni fallo de infraestructura. Los cuatro `result.json`, la preinscripción, logs de servidor y monitor de corrida están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t25-qwen4-mtp1207/`. Resultado sincronizado en `IA local!I199`.
 
-### T26 · comparación Q5_K_XL vs Q4_K_XL bloqueada por control inválido (2026-12-08)
+### T26 · comparación Q5_K_XL vs Q4_K_XL — reabierta con suite corta (2026-12-08)
 
 El control Qwen4 UD-Q4_K_XL se ejecutó con LlamaCode 0.1.135 `--agent-daemon` y ControlApi, `intelligence_adversarial_v1`, semilla 6, PLE BF16 compartida, contexto 49.152, KV F16 y sin MTP/speculative para aislar la cuantización. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
 
@@ -1055,9 +1055,9 @@ El control Qwen4 UD-Q4_K_XL se ejecutó con LlamaCode 0.1.135 `--agent-daemon` y
 | Tiempo E2E | 3600,535 s | 2411,929 s |
 | Estado | timeout; inválido | válido; falló `hidden_jsonl_audit_grader` |
 
-Máximo agotó el límite de 3600 s y no produjo un puntaje; no es un fallo de calidad. Apagado terminó en unos 40 min. No cargué Q5 porque el control Máximo no es válido, así que T26 no aporta una comparación Q5 vs Q4 ni justifica retirar un modelo. Se conserva como parcial bloqueado; para reabrirlo hace falta una suite más corta o revisar el límite con una preinscripción nueva. Los resultados JSON y logs están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/`. La GPU pasó al control T27 Q4+MTP1207; W4A16/DFlash2 espera detrás, también con el harness real.
+Máximo agotó el límite de 3600 s y no produjo un puntaje; no es un fallo de calidad. Apagado terminó en 2411,929 s. No cargué Q5 porque faltaba un control Máximo válido. Reabro la comparación con `reasoning_budget_v2` (6 tareas pequeñas de razonamiento/agencia), semilla 9, para mantener Máximo/Apagado y completar primero el control Q4 antes de cargar Q5. Esta revisión usa otra suite y sus puntajes no se combinan con ADV v1. Preinscripción y recibos originales siguen en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/`; la nueva revisión tendrá subcarpeta propia.
 
-### T27 · Qwen4 W4A16 lulakien/vLLM TP2 + DFlash2 — parcial, pausado por el usuario (2026-12-08)
+### T27 · Qwen4 W4A16 lulakien/vLLM TP2 + DFlash2 — cierre con decisión por modo (2026-12-08)
 
 Prueba con LlamaCode 0.1.135, app en --agent-daemon, ControlApi e intelligence_adversarial_v1; no se usó harness_policy_proxy.py ni tool-eval-bench. El candidato es Qwen4-35B-A3B cuantizado W4A16 con PLE FP8, vLLM TP2 y DFlash2.
 
@@ -1065,18 +1065,22 @@ Prueba con LlamaCode 0.1.135, app en --agent-daemon, ControlApi e intelligence_a
 |---|---:|---|---:|---:|---:|---|
 | Qwen4 UD-Q4_K_XL + MTP 1207 (control) | 7 | MÁXIMO | 0/0 | 0 | 3600,637 s | Inválido: timeout |
 | Qwen4 UD-Q4_K_XL + MTP 1207 (control) | 7 | APAGADO | 10/10 | 3 | 759,675 s | Válido |
+| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | 8 | MÁXIMO | 0/0 | 0 | 3600,541 s | Inválido: timeout |
+| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | 8 | APAGADO | 7/10 | 3 | 1207,836 s | Válido; falló `hidden_ttl_cache_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader` |
 | Qwen4 W4A16 + DFlash2 | 7 | MÁXIMO | 2/10 | 3 | 455,056 s | Válido; sin fallo de transporte |
 | Qwen4 W4A16 + DFlash2 | 7 | APAGADO | 10/10 | 2 | 204,249 s | Válido |
 | Qwen4 W4A16 + DFlash2 | 8 | MÁXIMO | 10/10 | 2 | 518,569 s | Válido; 8/10 en primer intento |
-| Qwen4 W4A16 + DFlash2 | 8 | APAGADO | — | — | — | Pendiente: el usuario pidió pausar antes de iniciarlo |
+| Qwen4 W4A16 + DFlash2 | 8 | APAGADO | 10/10 | 2 | 206,259 s | Válido; 7/10 en primer intento |
 
-En seed 7, APAGADO dio el mismo 10/10 que el control y fue 3,72× más rápido en tiempo E2E. MÁXIMO del candidato varió de 2/10 a 10/10 entre semillas; el control MÁXIMO expiró, así que todavía no hay evidencia para sustituir todos los perfiles Qwen4. El candidato merece seguir evaluándose en APAGADO y conservarse por ahora.
+En APAGADO el candidato superó o igualó al control en las dos semillas: seed 7 terminó 10/10 igual que Q4+MTP1207 y fue **3,72× más rápido** (204,249 vs 759,675 s); seed 8 terminó 10/10 frente a 7/10 del control y fue **5,86× más rápido** (206,259 vs 1207,836 s). Para el perfil APAGADO, recomiendo promover W4A16/DFlash2 como reemplazo en esta suite corta, después de la validación operativa habitual. Esto no justifica borrar los pesos Q4: siguen dando servicio al modo MÁXIMO y a otros perfiles.
+
+En MÁXIMO, Q4+MTP1207 expiró en ambas semillas (3600,637 y 3600,541 s; ambos 0/0 inválidos); el candidato completó en 455,056 y 518,569 s, pero su calidad varió de 2/10 a 10/10. No hay puntuación válida de control para comparar calidad ni base para retirar el perfil Q4 MÁXIMO. Conclusión de T27: reemplazo recomendado sólo para APAGADO en ADV v1; mantener Q4 para MÁXIMO y conservar el candidato hasta acumular más evidencia sobre ese modo. No se borró ningún modelo.
 
 La repetición MÁXIMO seed 8 escribió un resultado válido del harness (timedOut=false, transportAfterEvaluation=false). El wrapper recibió SIGTERM a las 12:25:10 (-03) y salió 143 tras el cleanup; el benchmark finalizó en 518,569 s y el contenedor vLLM se detuvo. No hubo proceso de inferencia al pausar.
 
 Las corridas iniciales siguen excluidas: tres MÁXIMO con transporte roto (4/10, 2/10 y 0/10) y cuatro fallos de admisión/extensión KV a 49K/36K. Las 256/546 tok/s y 5,95 s publicados por el autor son cifras upstream, no mediciones de esta máquina.
 
-**Para continuar:** correr APAGADO seed 8 desde /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/retry-round5-36k-kv3g-seed8/, conservar el JSON MÁXIMO existente y luego decidir si hace falta un control MÁXIMO con una suite más corta. Al pausar T27 no se habían borrado pesos del candidato ni cambiado perfiles productivos; T29 retiró después sólo fuentes de cuantización redundantes, como se detalla a continuación. Recibos y logs están en llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/.
+El par del candidato seed 8 y el control de esa semilla están completos. El recibo de control MÁXIMO seed 8 confirmó otro timeout sin puntaje; control y candidato APAGADO son válidos. El runner apagó y eliminó su servidor al terminar; las GPUs quedaron sin procesos de inferencia. Se conservaron modelos, perfiles y recibos, ya que Q4 sigue necesario para MÁXIMO y no hay una eliminación segura de pesos compartidos.
 
 ### T28 · auditoría de motores crit-hub para SM86 (2026-12-08)
 
