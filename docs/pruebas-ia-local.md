@@ -1027,3 +1027,18 @@ Se eliminaron los dos GGUF IQ2_XS (68.026.093.024 bytes) y el tensor Strata dens
 C:/models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF también se eliminó por pedido; sólo contenía README de 10.814 bytes y carpetas vacías. Los ~11 GB de C:/models corresponden a otros assets. Después de la limpieza, C: tiene 89.011.286.016 bytes libres (96% usado); D: 389.671.383.040 y HDD extra 276.583.739.392. El perfil experimental astra-iq2xs-strata.json permanece apuntando a las rutas retiradas.
 
 La búsqueda posterior encontró una conversión independiente del mismo IQ2_XS en HDD extra: qwen4exp.ninfer + part-0001 (38.640.145.152 bytes) y su n-gram en D (28.800.142.336 bytes). Se retiraron los tres archivos, otros 67.440.287.488 bytes. No había perfiles de producción ni handles; se conservaron los JSON de conversión y los resultados Q178/Q190. Sumando GGUF/pack de C y conversión NInfer/n-gram, se retiraron 137.004.415.712 bytes del modelo. Manifiesto: [iq2xs-removal-manifest.json](../artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-IQ2XS/receipts/iq2xs-removal-manifest.json). La hoja [Modelos locales por peso, filas 68–69](https://docs.google.com/spreadsheets/d/1HonTqnoVJ7-nhogAx8fWbBQp52Vc1E4xWBXkaln1Lfk/edit?gid=2026102751#gid=2026102751&range=A68:AA69) quedó marcada como retirada y conserva los resultados históricos.
+
+### T25 · Qwen4 MTP Q8_0 anterior vs revisión 1207 (2026-12-08)
+
+Comparación pareada con LlamaCode 0.1.135 `--agent-daemon` y ControlApi, suite `intelligence_adversarial_v1`, semilla 5. Se mantuvieron el target Unsloth Qwen4-35B-A3B UD-Q4_K_XL, el binario llama.cpp 1.1.1-dev (`fda623a`), contexto 49.152, KV, profundidad MTP 2, perfiles y harness; se ejecutaron Máximo y Apagado para cada sidecar. No se usó el proxy ni `tool-eval-bench`. El sidecar 1207 se probó desde una copia aislada; SHA-256 `09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6`.
+
+| Sidecar MTP | Modo | Primer intento | Puntaje final | Reparaciones | Tiempo E2E |
+|---|---|---:|---:|---:|---:|
+| Anterior | Máximo | 8/10 | 10/10 | 2 | 1.044,354 s |
+| Anterior | Apagado | 6/10 | 6/10 | 3 | 490,079 s |
+| 1207 | Máximo | 7/10 | 7/10 | 3 | 1.114,492 s |
+| 1207 | Apagado | 7/10 | 9/10 | 3 | 577,578 s |
+
+Cada sidecar suma 16/20 criterios entre ambos modos. El 1207 gana tres criterios en Apagado y pierde tres en Máximo; su tiempo combinado fue 1.692,070 s vs 1.534,433 s, un 10,27% más. En los logs del servidor, la aceptación ponderada de tokens draft mejoró de 75,88% a 83,91% y el decode medio pasó de 147,72 a 166,11 tok/s, pero esto no redujo el tiempo E2E de esta suite. No se declara superioridad general ni se retira ninguno: es una sola semilla y el resultado es mixto.
+
+Fallos finales: el MTP anterior en Apagado falló `hidden_ttl_cache_grader`, `hidden_scheduler_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Máximo falló `hidden_ttl_cache_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Apagado falló sólo `hidden_jsonl_audit_grader`. No hubo timeout ni fallo de infraestructura. Los cuatro `result.json`, la preinscripción, logs de servidor y monitor de corrida están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t25-qwen4-mtp1207/`. Resultado sincronizado en `IA local!I199`.
