@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-07",
-  "updated_by": "Codex",
+  "updated_at": "2026-12-08",
+  "updated_by": "IA-B",
   "units": "GB as reported by the scan; approximate unless exact bytes are provided",
   "scope": {
     "volumes": [
@@ -10,37 +10,37 @@
       "D: NTFS",
       "HDD extra NTFS"
     ],
-    "method": "Read-only scan of common model/checkpoint formats larger than 100 MB on the three mounted NTFS data volumes, plus targeted Linux model/runtime/build/cache trees, profile references, active processes, and Docker storage accounting.",
+    "method": "Read-only scan of common model/checkpoint formats larger than 100 MB on the three mounted NTFS data volumes, plus targeted Linux model/runtime/build/cache trees, profile references, active processes, and Docker storage accounting. Revisión de archivos recientes con fecha 2026-12-07/08 en C/D/H, referencias, procesos, Docker y hardlinks; poda selectiva de fuentes convertidas con manifiesto externo.",
     "limitations": "The 171 matching paths include shards, packs, auxiliary tensors, and test assets; they are not 171 distinct models. This index catalogs large trees, candidates, verified duplicate groups, and completed retirements rather than every small config, tokenizer, OS file, or each matching path.",
-    "gpu": "The Strata PLE retest used GPU 1 sequentially; its server and runner were closed after completion and no CUDA compute process remained. No Longshot process or cache was stopped or removed."
+    "gpu": "The Strata PLE retest used GPU 1 sequentially; its server and runner were closed after completion and no CUDA compute process remained. No Longshot process or cache was stopped or removed. En la revisión T29 no hubo unidades lc-*, servidores, harness, contenedores activos ni uso de GPU."
   },
   "free_space": [
     {
       "volume": "C:",
       "filesystem": "NTFS",
-      "free_gb": 89.006497792,
+      "free_gb": 80.722231296,
       "used_percent_rounded": 96,
       "priority": "high"
     },
     {
       "volume": "D:",
       "filesystem": "NTFS",
-      "free_gb": 389.67138304,
-      "used_percent_rounded": 79,
-      "priority": "medium"
+      "free_gb": 130.850320384,
+      "used_percent_rounded": 93,
+      "priority": "high"
     },
     {
       "volume": "HDD extra",
       "filesystem": "NTFS",
-      "free_gb": 276.583739392,
-      "used_percent_rounded": 73,
+      "free_gb": 192.423800832,
+      "used_percent_rounded": 81,
       "priority": "medium"
     },
     {
       "volume": "/",
       "filesystem": "ext4",
-      "free_gb": 22.72,
-      "used_percent_rounded": 88,
+      "free_gb": 24.969490432,
+      "used_percent_rounded": 87,
       "priority": "medium"
     }
   ],
@@ -143,6 +143,15 @@
         "application runtime data"
       ],
       "decision": "preserve"
+    },
+    {
+      "volume": "D:",
+      "path": "/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27",
+      "size_gb": 46.7981824,
+      "contents": [
+        "W4A16 FP8-PLE candidate; DFlash2 drafter; upstream recipe, vLLM cache and metadata. BF16/FP8 source payloads pruned; indexes/markers retained."
+      ],
+      "decision": "preserve for paused real-harness T27; candidate is complete; source re-quantization requires re-download"
     }
   ],
   "retired_files": [
@@ -322,6 +331,18 @@
       ],
       "evidence": "Separate Q178/Q190 evaluation conversion (`qwen4exp.ninfer` + part-0001) and its IQ2_XS n-gram cache. No matching application profile reference or open handle was found. Removed after explicit authorization; conversion JSON, tokenizers/indexes elsewhere, and historical benchmark results were kept.",
       "decision": "Removed 2026-12-07; see Q-20261207-MODEL-PRUNE-IQ2XS receipt."
+    },
+    {
+      "asset": "Qwen4 W4A16 conversion-source shards BF16 + FP8 PLE (T27)",
+      "volume": "D:",
+      "size_gb": 77.087154176,
+      "exact_bytes": 77087154176,
+      "paths": [
+        "/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-bf16/*.safetensors",
+        "/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-fp8/*.safetensors"
+      ],
+      "evidence": "Removed 23 unique BF16 source shards (75,245,842,872 logical/allocated bytes) and 11 source FP8 PLE filenames. Ten FP8 files were hardlinks to the retained candidate; only one FP8 shard was unique (1,841,242,112 allocated bytes). Pre-delete check confirmed no lc-* services, model/harness processes, running containers or open file handles; the retry runner requires the source directories/indexes and existing candidate, not source payloads. Candidate index and all 23 W4A16 + 11 PLE output shards remain. D free space measured by df rose from 51 to 122 GiB. Manifiesto: /media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-prune-manifest-20261208.json.",
+      "decision": "Removed 2026-12-08 as redundant conversion inputs; candidate and benchmark evidence retained."
     }
   ],
   "candidates": [
@@ -433,7 +454,9 @@
     "rule": "Deletion requires matched inferiority for the evaluated use or no operational readiness/production reference. Evaluation logs, configs, caches, packs and receipts are retained.",
     "new_deletions_in_expanded_scan_gb": 278.435229376,
     "retirement_total_note": "Earlier retirements remain approximately 41.14 GB; subsequent 07/12 reviews added 87.601564624 GB and 278.435229376 GB; the IQ2_XS follow-up adds 137.004415712 GB of model files plus an 10,814-byte README. Cumulative approximately 544.18 GB.",
-    "cumulative_retirements_total_gb_approx": 544.18
+    "cumulative_retirements_total_gb_approx": 544.18,
+    "matching_large_weight_paths_asof": "2026-12-07 full scan; not recounted in the selective T29 cleanup.",
+    "latest_disk_cleanup": "2026-12-08: removed 34 source shard paths from the T27 Qwen4 W4A16 conversion inputs; freed 77,087,154,176 allocated bytes on D (71.793 GiB)."
   },
   "latest_model_pruning_review": {
     "date": "2026-12-07",
@@ -442,5 +465,16 @@
     "review": "docs/model-pruning-review-20261207.md",
     "manifest": "artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-IQ2XS/receipts/iq2xs-removal-manifest.json",
     "additional_non_weight_bytes": 10814
+  },
+  "latest_disk_cleanup_review": {
+    "date": "2026-12-08",
+    "worker": "IA-B",
+    "files_removed": 34,
+    "exact_bytes_freed_allocated": 77087154176,
+    "disk": "D:",
+    "free_before_gib_reported": 51,
+    "free_after_gib_reported": 122,
+    "manifest": "/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-prune-manifest-20261208.json",
+    "quality_verdict": "none; this retires redundant source payloads only, not the W4A16 candidate or untested Q5 model"
   }
 }

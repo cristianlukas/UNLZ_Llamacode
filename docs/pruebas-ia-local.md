@@ -1076,8 +1076,25 @@ La repetición MÁXIMO seed 8 escribió un resultado válido del harness (timedO
 
 Las corridas iniciales siguen excluidas: tres MÁXIMO con transporte roto (4/10, 2/10 y 0/10) y cuatro fallos de admisión/extensión KV a 49K/36K. Las 256/546 tok/s y 5,95 s publicados por el autor son cifras upstream, no mediciones de esta máquina.
 
-**Para continuar:** correr APAGADO seed 8 desde /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/retry-round5-36k-kv3g-seed8/, conservar el JSON MÁXIMO existente y luego decidir si hace falta un control MÁXIMO con una suite más corta. No se borraron pesos ni se cambiaron perfiles productivos. Recibos y logs están en llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/.
+**Para continuar:** correr APAGADO seed 8 desde /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/retry-round5-36k-kv3g-seed8/, conservar el JSON MÁXIMO existente y luego decidir si hace falta un control MÁXIMO con una suite más corta. Al pausar T27 no se habían borrado pesos del candidato ni cambiado perfiles productivos; T29 retiró después sólo fuentes de cuantización redundantes, como se detalla a continuación. Recibos y logs están en llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/.
 
 ### T28 · auditoría de motores crit-hub para SM86 (2026-12-08)
 
 Inspeccioné las siete fichas oficiales card.yaml del catálogo: las dos fichas de Dualshok3 requieren sm_120 y las cinco de crit-labs requieren sm_120a. No hay ficha para sm_86/RTX 3090; los casos de crit publicados se midieron en RTX 5090. Por eso no hay un motor del catálogo que probar en nuestras 2×RTX 3090 y no instalé ni descargué nada ni usé GPU. Reconsiderar si el catálogo agrega una ficha Ampere con checkpoint y resultados verificables. Fuentes primarias: [crit-hub](https://github.com/crit-labs/crit-hub), [crit](https://github.com/crit-labs/crit).
+
+### T29 · revisión de descargas IA del 7–8/12 y limpieza (2026-12-08)
+
+Revisé los archivos grandes recientes en C, D y HDD extra, más procesos, unidades `lc-*`, contenedores, referencias de PeritoSoft/LlamaCode, índices de pesos, hardlinks y descriptores abiertos. No había servidor, harness ni contenedor de inferencia en ejecución. La limpieza no usó GPU.
+
+| Volumen / elemento | Tamaño o espacio | Decisión |
+|---|---:|---|
+| D: shards BF16 fuente del candidato W4A16 (23 archivos, shards 11–33) | 75.245.842.872 bytes (70,081 GiB) | Borrados: sólo servían para generar el candidato ya cuantizado; `nlink=1`, sin consumidor activo. |
+| D: fuente FP8 PLE (11 nombres de shard) | 21.049.107.805 bytes lógicos; sólo 1.841.242.112 bytes asignados eran únicos | Borrados los nombres de origen; los 10 primeros eran hardlinks y sus datos siguen en el candidato. |
+| D: espacio único recuperado | 77.087.154.176 bytes (71,793 GiB) | `df` subió de 51 a 122 GiB libres. |
+| C: sidecar MTP1207 de Qwen4 | 2.006.806.528 bytes | Conservar: perfil y pruebas Qwen4. C: quedó con 76 GiB libres. |
+| HDD extra: Qwen4 Q5_K_XL + engram para T26 | 84.159.938.560 bytes | Conservar: el control Q4 fue inválido en Máximo y Q5 no llegó a probarse; no hay evidencia de inferioridad. |
+| D: W4A16 cuantizado + DFlash2, repo y caché | candidato completo; carpeta del experimento 46.798.182.400 bytes | Conservar para la continuación T27, incluida APAGADO seed 8. La imagen vLLM fijada por digest también se conserva. |
+
+Se conservaron los índices y directorios `source-bf16`/`source-fp8` porque el script de reanudación los comprueba y omite la cuantización cuando ya existe el índice del candidato. Cada carpeta lleva `PAYLOAD_PRUNED.txt`: ya no es un checkpoint de origen completo. Si se necesitara volver a cuantizar desde cero, habría que descargar otra vez la fuente BF16. El manifiesto con cada ruta, bytes y hardlink previo está en `/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-prune-manifest-20261208.json`.
+
+No borré la base viva ni el backup recientes de PeritoSoft. Tampoco borré el instalador de GTA de 158.281.613.312 bytes: es ajeno a IA y de usuario. El archivo de respaldo de containerd en D (156.766.306.304 bytes) contiene imágenes previas; se conservó porque incluye la imagen vLLM de T27 y capas ajenas. Los modelos Q5 de T26 y W4A16 de T27 no se clasifican como inferiores: T26 sigue bloqueada y T27 continúa pausada por pedido del usuario. Próximo paso de T27 al reanudar: APAGADO seed 8 con el candidato ya generado.
