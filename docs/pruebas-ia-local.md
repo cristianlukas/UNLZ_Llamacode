@@ -1057,22 +1057,26 @@ El control Qwen4 UD-Q4_K_XL se ejecutó con LlamaCode 0.1.135 `--agent-daemon` y
 
 Máximo agotó el límite de 3600 s y no produjo un puntaje; no es un fallo de calidad. Apagado terminó en unos 40 min. No cargué Q5 porque el control Máximo no es válido, así que T26 no aporta una comparación Q5 vs Q4 ni justifica retirar un modelo. Se conserva como parcial bloqueado; para reabrirlo hace falta una suite más corta o revisar el límite con una preinscripción nueva. Los resultados JSON y logs están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/`. La GPU pasó al control T27 Q4+MTP1207; W4A16/DFlash2 espera detrás, también con el harness real.
 
-### T27 · Qwen4 W4A16 lulakien/vLLM TP2 + DFlash2 — sin comparación válida (2026-12-08)
+### T27 · Qwen4 W4A16 lulakien/vLLM TP2 + DFlash2 — parcial, pausado por el usuario (2026-12-08)
 
-Prueba priorizada por el usuario contra Qwen4 UD-Q4_K_XL + MTP 1207, con `intelligence_adversarial_v1`, semilla 7 y el harness real de LlamaCode 0.1.135 (`--agent-daemon`/ControlApi). No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
+Prueba con LlamaCode 0.1.135, app en --agent-daemon, ControlApi e intelligence_adversarial_v1; no se usó harness_policy_proxy.py ni tool-eval-bench. El candidato es Qwen4-35B-A3B cuantizado W4A16 con PLE FP8, vLLM TP2 y DFlash2.
 
-| Modelo | Modo | Puntaje final | Reparaciones | Tiempo E2E | Validez |
-|---|---|---:|---:|---:|---|
-| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | Máximo | 0/0 | 0 | 3600,637 s | Inválido: timeout |
-| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | Apagado | 10/10 | 3 | 759,675 s | Válido |
-| Qwen4 W4A16 + DFlash2 (candidato) | Máximo | — | — | — | No hubo corrida válida |
-| Qwen4 W4A16 + DFlash2 (candidato) | Apagado | — | — | — | No iniciado |
+| Modelo | Semilla | Modo | Puntaje final | Reparaciones | E2E | Validez |
+|---|---:|---|---:|---:|---:|---|
+| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | 7 | MÁXIMO | 0/0 | 0 | 3600,637 s | Inválido: timeout |
+| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | 7 | APAGADO | 10/10 | 3 | 759,675 s | Válido |
+| Qwen4 W4A16 + DFlash2 | 7 | MÁXIMO | 2/10 | 3 | 455,056 s | Válido; sin fallo de transporte |
+| Qwen4 W4A16 + DFlash2 | 7 | APAGADO | 10/10 | 2 | 204,249 s | Válido |
+| Qwen4 W4A16 + DFlash2 | 8 | MÁXIMO | 10/10 | 2 | 518,569 s | Válido; 8/10 en primer intento |
+| Qwen4 W4A16 + DFlash2 | 8 | APAGADO | — | — | — | Pendiente: el usuario pidió pausar antes de iniciarlo |
 
-Tres ejecuciones del candidato llegaron al harness en Máximo con el perfil inicial de 49K, BF16 KV y `MNBT=8192`, pero terminaron con `transportAfterEvaluation=true` y la política del benchmark las invalida: 4/10 en 301,147 s; 2/10 en 105,889 s; y 0/10 en 3,399 s. Las trazas de la segunda y tercera registran OOM en QSA prefill y W8 GEMM, respectivamente. No deben contarse como calidad ni como velocidad comparable. Luego se hicieron cuatro intentos de arranque sin iniciar el harness: (4) BF16 KV, 49K, `UTIL=0.90`; (5) BF16 KV, 36K, `UTIL=0.94`; (6) FP8 KV del modelo destino y BF16 en DFlash2, 49K; (7) la misma KV FP8 a 36K. Los cuatro fallaron con OOM al extender la caché KV. En el sexto, vLLM calculó 8,42 GiB requeridos frente a 8,18 GiB disponibles tras reservar activaciones; en el séptimo, el worker de GPU0 no pudo extender 7,12 GiB aunque GPU1 sí completó esa extensión. No se ejecutó Apagado para el candidato.
+En seed 7, APAGADO dio el mismo 10/10 que el control y fue 3,72× más rápido en tiempo E2E. MÁXIMO del candidato varió de 2/10 a 10/10 entre semillas; el control MÁXIMO expiró, así que todavía no hay evidencia para sustituir todos los perfiles Qwen4. El candidato merece seguir evaluándose en APAGADO y conservarse por ahora.
 
-Por tanto, no hay comparación local de calidad/tiempo E2E que permita recomendar reemplazo o borrado. Los 256/546 tok/s de prosa/código y el TTFT de 5,95 s son cifras publicadas por el autor, no mediciones de esta máquina. Se conserva el candidato sin cambiar perfiles ni borrar pesos. El resultado queda `PARA IA-A`: reabrir con una configuración de memoria nueva y preinscrita o cuando haya más margen de VRAM; no reutilizar los puntajes inválidos como resultado.
+La repetición MÁXIMO seed 8 escribió un resultado válido del harness (timedOut=false, transportAfterEvaluation=false). El wrapper recibió SIGTERM a las 12:25:10 (-03) y salió 143 tras el cleanup; el benchmark finalizó en 518,569 s y el contenedor vLLM se detuvo. No hubo proceso de inferencia al pausar.
 
-La preinscripción y los logs están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/`, incluidos los siete directorios de `attempts/`.
+Las corridas iniciales siguen excluidas: tres MÁXIMO con transporte roto (4/10, 2/10 y 0/10) y cuatro fallos de admisión/extensión KV a 49K/36K. Las 256/546 tok/s y 5,95 s publicados por el autor son cifras upstream, no mediciones de esta máquina.
+
+**Para continuar:** correr APAGADO seed 8 desde /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/retry-round5-36k-kv3g-seed8/, conservar el JSON MÁXIMO existente y luego decidir si hace falta un control MÁXIMO con una suite más corta. No se borraron pesos ni se cambiaron perfiles productivos. Recibos y logs están en llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/.
 
 ### T28 · auditoría de motores crit-hub para SM86 (2026-12-08)
 
