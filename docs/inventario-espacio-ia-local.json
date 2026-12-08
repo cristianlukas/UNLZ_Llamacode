@@ -18,28 +18,28 @@
     {
       "volume": "C:",
       "filesystem": "NTFS",
-      "free_gb": 80.722231296,
-      "used_percent_rounded": 96,
+      "free_gb": 105.376743424,
+      "used_percent_rounded": 95,
       "priority": "high"
     },
     {
       "volume": "D:",
       "filesystem": "NTFS",
-      "free_gb": 130.850320384,
+      "free_gb": 130.847322112,
       "used_percent_rounded": 93,
       "priority": "high"
     },
     {
       "volume": "HDD extra",
       "filesystem": "NTFS",
-      "free_gb": 192.423800832,
-      "used_percent_rounded": 81,
+      "free_gb": 35.657490432,
+      "used_percent_rounded": 97,
       "priority": "medium"
     },
     {
       "volume": "/",
       "filesystem": "ext4",
-      "free_gb": 24.969490432,
+      "free_gb": 24.735338496,
       "used_percent_rounded": 87,
       "priority": "medium"
     }
@@ -59,13 +59,13 @@
     {
       "volume": "C:",
       "path": "LlamaCode model directory",
-      "size_gb": 78.96,
+      "size_gb": 54.244442999,
       "contents": [
-        "Qwen4 variants 60.10 GB",
+        "Qwen4 variants 35.38 GB (Q4_K_XL retired; Q5 production resides on HDD extra)",
         "Qwopus/TERRA 16.81 GB",
         "DFlash2 drafter 2.06 GB"
       ],
-      "decision": "preserve for active profiles and priority tests"
+      "decision": "preserve remaining active variants; Qwen4 Q5_K_XL product profile is registered from HDD extra."
     },
     {
       "volume": "C:",
@@ -152,6 +152,16 @@
         "W4A16 FP8-PLE candidate; DFlash2 drafter; upstream recipe, vLLM cache and metadata. BF16/FP8 source payloads pruned; indexes/markers retained."
       ],
       "decision": "preserve for paused real-harness T27; candidate is complete; source re-quantization requires re-download"
+    },
+    {
+      "volume": "HDD extra",
+      "path": "/media/cristian/HDD extra/Modelos-eval/Qwen4-Q5-KXL-T26",
+      "size_gb": 84.159918592,
+      "contents": [
+        "Qwen4 Q5_K_XL shards 43.20 GB",
+        "shared BF16 engram PLE 40.96 GB"
+      ],
+      "decision": "preserve as the recommended Qwen4 production profile in Linux LlamaCode; profile and PLE references verified."
     }
   ],
   "retired_files": [
@@ -343,6 +353,20 @@
       ],
       "evidence": "Removed 23 unique BF16 source shards (75,245,842,872 logical/allocated bytes) and 11 source FP8 PLE filenames. Ten FP8 files were hardlinks to the retained candidate; only one FP8 shard was unique (1,841,242,112 allocated bytes). Pre-delete check confirmed no lc-* services, model/harness processes, running containers or open file handles; the retry runner requires the source directories/indexes and existing candidate, not source payloads. Candidate index and all 23 W4A16 + 11 PLE output shards remain. D free space measured by df rose from 51 to 122 GiB. Manifiesto: /media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-prune-manifest-20261208.json.",
       "decision": "Removed 2026-12-08 as redundant conversion inputs; candidate and benchmark evidence retained."
+    },
+    {
+      "asset": "Qwen4 UD-Q4_K_XL shards (T26 control)",
+      "volume": "C:",
+      "size_gb": 24.719106144,
+      "exact_bytes": 24719106144,
+      "logical_bytes": 36239364384,
+      "shared_hardlink_bytes_not_freed": 11520258240,
+      "paths": [
+        "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+        "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
+      ],
+      "evidence": "T26 real-harness seed 9: Q5 tied 4/5 in Máximo, passed 5/5 vs Q4 3/5 in Apagado, and was faster in Máximo; user explicitly chose Q5 as productive. Before deletion no LlamaCode/llama-server process, open handle, active LlamaCode profile or PeritoSoft reference. Shard 2 shared inode with UD-IQ4_XS; that file was preserved. T26 receipts/logs kept.",
+      "decision": "Removed 2026-12-08 by explicit user instruction; Q5 product profile registered in the Linux app."
     }
   ],
   "candidates": [
@@ -392,8 +416,8 @@
       "reason": "PeritoSoft primary model; two identical mmproj files could be deduplicated only after repointing consumers"
     },
     {
-      "asset": "Qwen4, Qwopus/TERRA, Flash-Next IQ3_S, DeepSeek Maya-XS",
-      "reason": "active profiles, production use, or pending tests"
+      "asset": "Qwen4 Q5_K_XL productivo; Qwopus/TERRA, Flash-Next IQ3_S y DeepSeek Maya-XS",
+      "reason": "Qwen4 Q5_K_XL is now the recommended LlamaCode launch profile; Q4_K_XL retired by user decision. Retain PLE and engine runtime; other assets remain active or pending."
     },
     {
       "asset": "Longshot game cache",
@@ -447,24 +471,28 @@
     }
   ],
   "summary": {
-    "matching_large_weight_paths": 151,
+    "matching_large_weight_paths": 152,
     "theoretical_duplicate_excess_gb": 23.88,
     "previous_retirements_total_gb": 41.14,
     "new_deletions_in_expanded_scan": 10,
     "rule": "Deletion requires matched inferiority for the evaluated use or no operational readiness/production reference. Evaluation logs, configs, caches, packs and receipts are retained.",
     "new_deletions_in_expanded_scan_gb": 278.435229376,
-    "retirement_total_note": "Earlier retirements remain approximately 41.14 GB; subsequent 07/12 reviews added 87.601564624 GB and 278.435229376 GB; the IQ2_XS follow-up adds 137.004415712 GB of model files plus an 10,814-byte README. Cumulative approximately 544.18 GB.",
-    "cumulative_retirements_total_gb_approx": 544.18,
-    "matching_large_weight_paths_asof": "2026-12-07 full scan; not recounted in the selective T29 cleanup.",
-    "latest_disk_cleanup": "2026-12-08: removed 34 source shard paths from the T27 Qwen4 W4A16 conversion inputs; freed 77,087,154,176 allocated bytes on D (71.793 GiB)."
+    "retirement_total_note": "Earlier retirements remain approximately 41.14 GB; subsequent 07/12 reviews added 87.601564624 GB and 278.435229376 GB; the IQ2_XS follow-up adds 137.004415712 GB of model files plus an 10,814-byte README. Cumulative approximately 544.18 GB. T31 adds 24.719106144 GB unique Q4 data retired (the 11.520258240 GB shared shard-2 link was not counted twice).",
+    "cumulative_retirements_total_gb_approx": 568.9,
+    "matching_large_weight_paths_asof": "2026-12-08 selective update: Q4 two paths removed; Q5 three production components added; remaining inventory not fully rescanned.",
+    "latest_disk_cleanup": "2026-12-08: removed 34 source shard paths from the T27 Qwen4 W4A16 conversion inputs; freed 77,087,154,176 allocated bytes on D (71.793 GiB).",
+    "latest_qwen4_product_profile": "Qwen4 Q5_K_XL · Productivo; 49,152 ctx; llama.cpp 1.1.1-dev fda623a; model+PLE stored on HDD extra."
   },
   "latest_model_pruning_review": {
-    "date": "2026-12-07",
-    "files_removed": 6,
-    "exact_bytes": 137004415712,
-    "review": "docs/model-pruning-review-20261207.md",
-    "manifest": "artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-IQ2XS/receipts/iq2xs-removal-manifest.json",
-    "additional_non_weight_bytes": 10814
+    "date": "2026-12-08",
+    "files_removed": 2,
+    "exact_bytes": 24719106144,
+    "logical_bytes_removed": 36239364384,
+    "shared_hardlink_bytes_not_freed": 11520258240,
+    "review": "docs/pruebas-ia-local.md#t26",
+    "manifest": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/q4-retirement-manifest-20261208.json",
+    "prior_review": "docs/model-pruning-review-20261207.md",
+    "decision": "Q5 profile promoted per explicit user instruction; one-seed comparison remains narrow."
   },
   "latest_disk_cleanup_review": {
     "date": "2026-12-08",
@@ -499,6 +527,23 @@
     "disk_D_free_before_bytes": 130850320384,
     "disk_D_free_after_bytes": 130850320384,
     "status": "Image cleanup completed; physical backing-file compaction not achieved. NTFS3 mount uses prealloc, fallocate hole punching failed; see handoff T30.",
-    "manifest": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/docker-cleanup-20261208/manifest-before.json"
+    "manifest": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/docker-cleanup-20261208/manifest-before.json",
+    "offline_restart_state": {
+      "checked_at_local": "2026-12-08 20:01 -03:00",
+      "var_lib_containerd_mounted": false,
+      "systemd": {
+        "docker.service": "inactive",
+        "docker.socket": "inactive",
+        "containerd.service": "inactive",
+        "var-lib-containerd.mount": "failed"
+      },
+      "backing_file_original_size_bytes": 156766306304,
+      "backing_file_original_modified_or_compacted": false,
+      "backup_same_logical_size_bytes": 156766306304,
+      "backup_byte_verification": "not performed",
+      "restart_failure": "sudo blocked because NoNewPrivileges is set in this execution environment",
+      "host_recovery_command": "sudo systemctl start var-lib-containerd.mount containerd.service docker.socket docker.service",
+      "status": "Offline compaction not achieved. Original backing file remains untouched; mount is absent and Docker/containerd units are stopped. Host restart is pending."
+    }
   }
 }

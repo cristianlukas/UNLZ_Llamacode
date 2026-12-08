@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-07",
-  "updated_by": "Codex",
+  "updated_at": "2026-12-08",
+  "updated_by": "IA-B",
   "units": {
     "bytes": "exact file lengths from stat",
     "gb": "decimal GB (1 GB = 1,000,000,000 bytes)"
@@ -13,26 +13,33 @@
       "/media/cristian/HDD extra (NTFS)",
       "/home/cristian under / (ext4)"
     ],
-    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. The small Unsloth companion shard previously added manually was removed with the exact four-shard evaluation checkpoint on 2026-12-07. Its associated Strata dense.bin pack was also removed after verifying that its config pointed only to those shards.",
+    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. The small Unsloth companion shard previously added manually was removed with the exact four-shard evaluation checkpoint on 2026-12-07. Its associated Strata dense.bin pack was also removed after verifying that its config pointed only to those shards. Selective T31 reconciliation on 2026-12-08: removed two Q4_K_XL file paths and added Q5_K_XL shards plus its BF16 engram PLE; the rest was not globally rescanned.",
     "grouping": "Files are grouped by their containing directory. A model package may span directories; group totals are stored-file totals for that directory, not a promise that each directory is one model.",
     "excluded": "Unrelated graphics/game shader caches and generic binaries; Windows/Steam/Xbox system/game trees were pruned. Docker image contents were not unpacked into per-file model entries.",
     "limitations": "This is a large-weight inventory, not a complete catalog of every small model/config/tokenizer. Files below 100 MB are generally omitted; the 10.9 MB companion shard and associated Strata dense.bin pack were removed with the Flash-Next Unsloth IQ3_XXS evaluation group. Apparent byte totals count each path and are not deduplicated by content; this list does not imply any asset is safe to delete.",
-    "gpu": "The inventory was recalculated after the authorized comparative model runs. The A/B used GPUs; no model server or inference process remained active during the final filesystem check."
+    "gpu": "T31 only registered the Q5 profile and removed unused Q4 files after process/handle checks; no inference or GPU use."
   },
   "summary": {
-    "raw_large_candidate_paths": 168,
-    "filtered_weight_and_model_asset_files": 104,
-    "directory_groups": 72,
+    "raw_large_candidate_paths": 169,
+    "filtered_weight_and_model_asset_files": 105,
+    "directory_groups": 73,
     "excluded_generic_bin_paths": 57,
-    "total_bytes": 632265381121,
-    "total_gb_decimal": 632.265381121,
+    "total_bytes": 680185915329,
+    "total_gb_decimal": 680.185915329,
     "volume_summary": [
       {
+        "volume": "/",
+        "file_count": 4,
+        "group_count": 4,
+        "total_bytes": 2123921310,
+        "total_gb_decimal": 2.12392131
+      },
+      {
         "volume": "C:",
-        "file_count": 50,
-        "group_count": 34,
-        "total_bytes": 367880063822,
-        "total_gb_decimal": 367.880063822
+        "file_count": 48,
+        "group_count": 33,
+        "total_bytes": 331640699438,
+        "total_gb_decimal": 331.640699438
       },
       {
         "volume": "D:",
@@ -43,17 +50,10 @@
       },
       {
         "volume": "HDD extra",
-        "file_count": 13,
-        "group_count": 10,
-        "total_bytes": 21039223248,
-        "total_gb_decimal": 21.039223248
-      },
-      {
-        "volume": "/",
-        "file_count": 4,
-        "group_count": 4,
-        "total_bytes": 2123921310,
-        "total_gb_decimal": 2.12392131
+        "file_count": 16,
+        "group_count": 12,
+        "total_bytes": 105199121840,
+        "total_gb_decimal": 105.19912184
       }
     ]
   },
@@ -169,28 +169,6 @@
           "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq3s/gguf/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
           "size_bytes": 28800138432,
           "size_gb_decimal": 28.800138432
-        }
-      ]
-    },
-    {
-      "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL",
-      "group_name": "UD-Q4_K_XL",
-      "file_count": 2,
-      "total_bytes": 36239364384,
-      "total_gb_decimal": 36.239364384,
-      "files": [
-        {
-          "name": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
-          "size_bytes": 24719106144,
-          "size_gb_decimal": 24.719106144
-        },
-        {
-          "name": "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
-          "size_bytes": 11520258240,
-          "size_gb_decimal": 11.52025824
         }
       ]
     },
@@ -1401,6 +1379,46 @@
           "size_gb_decimal": 0.7077888
         }
       ]
+    },
+    {
+      "volume": "HDD extra",
+      "location": "/media/cristian/HDD extra/Modelos-eval/Qwen4-Q5-KXL-T26/UD-Q5_K_XL",
+      "group_name": "UD-Q5_K_XL",
+      "file_count": 2,
+      "total_bytes": 43198980896,
+      "total_gb_decimal": 43.198980896,
+      "files": [
+        {
+          "name": "Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf",
+          "path": "/media/cristian/HDD extra/Modelos-eval/Qwen4-Q5-KXL-T26/UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf",
+          "size_bytes": 27838636640,
+          "size_gb_decimal": 27.83863664
+        },
+        {
+          "name": "Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf",
+          "path": "/media/cristian/HDD extra/Modelos-eval/Qwen4-Q5-KXL-T26/UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf",
+          "size_bytes": 15360344256,
+          "size_gb_decimal": 15.360344256
+        }
+      ],
+      "usage": "Qwen4 Q5_K_XL Productivo en LlamaCode; engram PLE compartido"
+    },
+    {
+      "volume": "HDD extra",
+      "location": "/media/cristian/HDD extra/Modelos-eval/Qwen4-Q5-KXL-T26/engram",
+      "group_name": "engram",
+      "file_count": 1,
+      "total_bytes": 40960917696,
+      "total_gb_decimal": 40.960917696,
+      "files": [
+        {
+          "name": "Qwen4-35B-A3B-engram-BF16.gguf_file",
+          "path": "/media/cristian/HDD extra/Modelos-eval/Qwen4-Q5-KXL-T26/engram/Qwen4-35B-A3B-engram-BF16.gguf_file",
+          "size_bytes": 40960917696,
+          "size_gb_decimal": 40.960917696
+        }
+      ],
+      "usage": "Qwen4 Q5_K_XL Productivo en LlamaCode; engram PLE compartido"
     }
   ]
 }
