@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-08 20:01 (-03) por **IA-B** (T31 cerrada; T30 compactación offline pendiente y servicios Docker por reactivar).
+Última actualización: 2026-12-08 20:13 (-03) por **IA-B** (T31 cerrada; T32 DFlash2 Qwen4 reclamada; T30 compactación offline pendiente y servicios Docker por reactivar).
 
 ---
 
@@ -221,6 +221,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T29 | Inventariar descargas IA del 7–8/12 en C/D/H y limpiar fuentes redundantes tras verificar hardlinks/consumidores | HECHO · IA-B · 2026-12-08 · retirados 23 shards BF16 y 11 nombres de shards FP8 PLE fuente; se liberaron 77.087.154.176 bytes asignados (71,793 GiB). D pasó de 51 a 122 GiB libres. Candidato W4A16/DFlash2, runtime y recibos conservados; Q5 de T26 queda pendiente, sin veredicto de calidad. Índices/carpetas fuente se conservaron porque la reanudación T27 usa el candidato existente; regenerar la cuantización requeriría redescarga. Sin GPU. Manifiesto `source-prune-manifest-20261208.json` en el árbol T27. |
 | T30 | Revisar imágenes/containers Docker sin uso y compactar el backing ext4 `/media/cristian/Disco local/.llamacode-containerd.ext4` | EN CURSO · IA-B · 2026-12-08 18:23 (-03) · poda de imágenes hecha; compactación física pendiente. El backing original sigue intacto y con tamaño asignado completo. Desmonté el ext4 para inspección offline; no pude reactivar el montaje/servicios porque el entorno bloquea sudo por `NoNewPrivileges`. Requiere reinicio desde el host: `sudo systemctl start var-lib-containerd.mount containerd.service docker.socket docker.service`. No borrar el backup ni afirmar espacio recuperado. |
 | T31 | Promover Qwen4 UD-Q5_K_XL probado en T26 como perfil productivo de LlamaCode; comprobar raíces/perfiles/consumidores, retirar solo los pesos Q4 exclusivos y sincronizar documentación/hoja | HECHO · IA-B · 2026-12-08 · Q5 quedó como único lanzamiento marcado mejor/favorito en la app Linux, con runtime llama.cpp validado y PLE BF16. Se retiró Q4 de C: 24.719.106.144 B liberados; shard 2 compartido con IQ4_XS preservado. Documentación y hoja I196 sincronizadas. Perfil verificado, aún no arrancado ni probado en GPU. |
+| T32 | Fila 186: comparar Qwen4 Q5 con DFlash2 Q8_0 frente a MTP 1207 y sin speculative, MAX/OFF en código/prosa con el harness real; runtime experimental aislado | EN CURSO · IA-B · 2026-12-08 20:13 (-03) · preflight CPU confirma que el runtime productivo fda623a no contiene la integración Qwen4 de DFlash2; PR oficial #33695 sigue abierto. Preparar build aislado desde worktree del PR; GPU sólo tras despejar actividad gráfica, recuperar el permiso de vaciar caché y verificar el modelo/flags. |
 
 ---
 
