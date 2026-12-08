@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-08 11:06 (-03) por **IA-B** (T28/fila 4 completada; catálogo oficial sin engines SM86).
+Última actualización: 2026-12-08 11:08 (-03) por **IA-B** (T28 cerrada; T27 reabierta para un ensayo 16K).
 
 ---
 
@@ -216,7 +216,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T18 | Retirar modelos con no-go explícito y sin uso, tras verificar PeritoSoft, perfiles, hardlinks y procesos | HECHO · IA-B · 2026-12-07 · LFM2.5-8B-A1B: Q172 25/100 sin razonamiento, 41/100 con; ~350 tok/s y no-go con tools. No hay referencia de perfil, uso PeritoSoft, proceso ni descriptor abierto; nlink=1. No se borra: no se encontró recibo `--agent-daemon` y su velocidad podría servir sin tools, así que no está dominado en conjunto. |
 | T25 | Qwen4 MTP Q8_0 anterior vs actualización oficial 1207, mismo target Q4, ADV v1 seed 5, Max/Off con harness real | HECHO · IA-B · 2026-12-08 · ambos sidecars 16/20 combinados; 1207 intercambia tres criterios entre modos y fue 10,27% más lento E2E. Una semilla, sin ganador general. Detalle en `docs/pruebas-ia-local.md` y `IA local!I199`. |
 | T26 | Qwen4 Q5_K_XL vs Q4_K_XL (fila 196), ADV v1 seed 6, Max/Off, harness real; mismo PLE/KV y sin MTP/speculative para aislar cuantización | BLOQUEADO · IA-B · 2026-12-08 · Q4 Max expiró a 3600,535 s con 0/0 inválido; Q4 Off logró 9/10 en 2411,929 s. No se cargó Q5: no hay control Max válido. Reabrir sólo con una suite corta o un límite revisado. Detalle en `docs/pruebas-ia-local.md` e `IA local!I196`. |
-| T27 | Receta Qwen4 W4A16 lulakien/vLLM TP2 (fila 205) vs Qwen4 UD-Q4_K_XL + MTP 1207: ADV v1 seed 7, Máximo/Apagado con harness real; comparar calidad y tiempo E2E antes de considerar sustituir un perfil | PARA IA-A · IA-B no obtuvo comparación válida: Q4+MTP1207 Máximo expiró inválido (0/0, 3600,637 s), Apagado válido 10/10 (759,675 s). W4A16/DFlash2 tuvo 3 corridas Máximo inválidas por caída/OOM (4/10, 2/10, 0/10) y 4 inicios vLLM fallidos al extender KV con BF16/FP8 a 49K/36K; Apagado no se inició. No hay base de calidad/velocidad para sustituir ni borrar. Reabrir con un plan nuevo de memoria; evidencia en `llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/attempts/` y `preregistration.json`. |
+| T27 | Receta Qwen4 W4A16 lulakien/vLLM TP2 Round 5 (fila 205) vs Qwen4 UD-Q4_K_XL + MTP 1207: ADV v1 seed 7, Máximo/Apagado con harness real; decidir si puede reemplazar un perfil | EN CURSO · IA-B · 2026-12-08 11:08 (-03) · reabrí por prioridad del usuario; un ensayo corto con contexto 16K/MNBT 2048 para reducir VRAM, comparar el mismo harness real y detener tras un fallo de carga. |
 | T28 | Revisar crit/crit-hub (IA local! fila 4): localizar engines con soporte SM86 comprobado y evaluar si hay una prueba local segura | HECHO · IA-B · 2026-12-08 · auditadas siete fichas oficiales: dos requieren sm_120 y cinco sm_120a; ninguna declara SM86/RTX 3090. No hay candidato local viable. Sin descarga, instalación ni GPU. |
 
 ---
