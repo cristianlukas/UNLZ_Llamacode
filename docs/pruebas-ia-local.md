@@ -1043,19 +1043,20 @@ Cada sidecar suma 16/20 criterios entre ambos modos. El 1207 gana tres criterios
 
 Fallos finales: el MTP anterior en Apagado falló `hidden_ttl_cache_grader`, `hidden_scheduler_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Máximo falló `hidden_ttl_cache_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Apagado falló sólo `hidden_jsonl_audit_grader`. No hubo timeout ni fallo de infraestructura. Los cuatro `result.json`, la preinscripción, logs de servidor y monitor de corrida están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t25-qwen4-mtp1207/`. Resultado sincronizado en `IA local!I199`.
 
-### T26 · comparación Q5_K_XL vs Q4_K_XL — reabierta con suite corta (2026-12-08)
+### T26 · comparación Q5_K_XL vs Q4_K_XL — cerrada con suite corta (2026-12-08)
 
-El control Qwen4 UD-Q4_K_XL se ejecutó con LlamaCode 0.1.135 `--agent-daemon` y ControlApi, `intelligence_adversarial_v1`, semilla 6, PLE BF16 compartida, contexto 49.152, KV F16 y sin MTP/speculative para aislar la cuantización. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
+Comparación Qwen4 con LlamaCode 0.1.135 en `--agent-daemon` y ControlApi, `reasoning_budget_v2`, semilla 9. La suite define seis tareas y puntúa cinco criterios. Ambos quants usaron el mismo PLE BF16 compartido, contexto 49.152, KV F16 y llama.cpp sin MTP/speculative. No se usaron `harness_policy_proxy.py` ni `tool-eval-bench`; los resultados no se mezclan con ADV v1.
 
-| Control Q4_K_XL | Máximo | Apagado |
-|---|---:|---:|
-| Puntaje primer intento | 0/0 | 7/10 |
-| Puntaje final | 0/0 | 9/10 |
-| Reparaciones | 0 | 3 |
-| Tiempo E2E | 3600,535 s | 2411,929 s |
-| Estado | timeout; inválido | válido; falló `hidden_jsonl_audit_grader` |
+| Cuantización | Modo | Calidad final | Criterios fallidos | Reparaciones | E2E | Promedio tok/s |
+|---|---|---:|---|---:|---:|---:|
+| Q4_K_XL | MÁXIMO | 4/5 | reasoning_logic | 0 | 842,303 s | 25,571 |
+| Q5_K_XL | MÁXIMO | 4/5 | reasoning_logic | 0 | 714,349 s | 29,533 |
+| Q4_K_XL | APAGADO | 3/5 | math_arithmetic, reasoning_logic | 0 | 105,740 s | 30,115 |
+| Q5_K_XL | APAGADO | 5/5 | — | 0 | 137,656 s | 36,194 |
 
-Máximo agotó el límite de 3600 s y no produjo un puntaje; no es un fallo de calidad. Apagado terminó en 2411,929 s. No cargué Q5 porque faltaba un control Máximo válido. Reabro la comparación con `reasoning_budget_v2` (6 tareas pequeñas de razonamiento/agencia), semilla 9, para mantener Máximo/Apagado y completar primero el control Q4 antes de cargar Q5. Esta revisión usa otra suite y sus puntajes no se combinan con ADV v1. Preinscripción y recibos originales siguen en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/`; la nueva revisión tendrá subcarpeta propia.
+Las cuatro corridas fueron válidas, sin timeout ni error de infraestructura. En MÁXIMO, Q5 igualó la calidad de Q4, falló el mismo criterio, terminó 15,2% antes y elevó el promedio de generación 15,5%. En APAGADO, Q5 pasó dos criterios más y promedió 20,2% más tok/s, pero tardó 30,2% más en tiempo E2E. Con una semilla, Q5 no domina a Q4 en ambos ejes: conservo ambos pesos. Sólo retiré los directorios vacíos `tmp` y `xdg-cache` de las cuatro carpetas de corrida; mantuve intactos JSON, logs y perfiles.
+
+El antecedente ADV v1 seed 6 se conserva arriba: el control Q4 Máximo expiró a 3600,535 s (0/0 inválido) y Apagado logró 9/10 en 2411,929 s; no se cargó Q5 entonces. Los cuatro recibos de esta reapertura y la preinscripción están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/reasoning-budget-v2-seed9/`. Resultado sincronizado en `IA local!I196`.
 
 ### T27 · Qwen4 W4A16 lulakien/vLLM TP2 + DFlash2 — cierre con decisión por modo (2026-12-08)
 
