@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-08 03:46 (-03) por **IA-B** (T25/fila 199 completada; comparación de MTP Q8_0 anterior vs 1207 con harness real).
+Última actualización: 2026-12-08 03:50 (-03) por **IA-B** (T25/fila 199 completada; T26/fila 196 reclamada para comparación Q5_K_XL vs Q4_K_XL).
 
 ---
 
@@ -214,6 +214,8 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T16 | Inventariar en todos los discos pesos, runtimes, builds y caches de IA; clasificar candidatos a retiro tras revisar resultados, referencias, hardlinks y uso activo | HECHO · IA-B · 2026-12-07 · cruce ampliado de C/D/HDD extra/raíz; inventario estructurado en `docs/inventario-espacio-ia-local.json`, resultados en `docs/pruebas-ia-local.md` y reporte actualizado. Se encontraron 171 rutas de pesos (>100 MB; no modelos únicos), ~23,88 GB potencialmente duplicados y ~5,16 GB de cachés regenerables. Sin borrados nuevos. Qwen3.8 UD-Q4_K_XL (17,56 GB) queda en espera: 12 perfiles LlamaCode lo referencian y el log de PeritoSoft registra un lanzamiento histórico de esa ruta; verificar ambos usos antes de retirarlo. QEngine (~20,7 GB) sólo si se abandona el reintento. |
 | T17 | Publicar un listado consultable de modelos locales con peso exacto, shards/componentes y ubicación por volumen | HECHO · IA-B · 2026-12-07 · `docs/modelos-locales.json`: 129 archivos de pesos/componentes en 86 carpetas, bytes exactos y rutas por volumen; 1.152,98 GB decimales sumados. El corte cubre archivos >100 MB más un shard pequeño necesario para completar Flash-Next Unsloth; no es un catálogo de modelos pequeños ni cuenta modelos únicos. Sin inferencia ni borrados; `IA local!I198` resume el cierre. |
 | T18 | Retirar modelos con no-go explícito y sin uso, tras verificar PeritoSoft, perfiles, hardlinks y procesos | HECHO · IA-B · 2026-12-07 · LFM2.5-8B-A1B: Q172 25/100 sin razonamiento, 41/100 con; ~350 tok/s y no-go con tools. No hay referencia de perfil, uso PeritoSoft, proceso ni descriptor abierto; nlink=1. No se borra: no se encontró recibo `--agent-daemon` y su velocidad podría servir sin tools, así que no está dominado en conjunto. |
+| T25 | Qwen4 MTP Q8_0 anterior vs actualización oficial 1207, mismo target Q4, ADV v1 seed 5, Max/Off con harness real | HECHO · IA-B · 2026-12-08 · ambos sidecars 16/20 combinados; 1207 intercambia tres criterios entre modos y fue 10,27% más lento E2E. Una semilla, sin ganador general. Detalle en `docs/pruebas-ia-local.md` y `IA local!I199`. |
+| T26 | Qwen4 Q5_K_XL vs Q4_K_XL (fila 196), ADV v1 seed 6, Max/Off, harness real; mismo PLE/KV y sin MTP/speculative para aislar cuantización | EN CURSO · IA-B · 2026-12-08 03:50 (-03) · validar upstream/hash, fit de disco/RAM/VRAM y fuente de PLE común antes de descargar/cargar; no asumir que los paquetes completos mantienen el mismo PLE. GPU sólo tras preflight y limpieza de caché. |
 
 ---
 
