@@ -1073,3 +1073,7 @@ Tres ejecuciones del candidato llegaron al harness en Máximo con el perfil inic
 Por tanto, no hay comparación local de calidad/tiempo E2E que permita recomendar reemplazo o borrado. Los 256/546 tok/s de prosa/código y el TTFT de 5,95 s son cifras publicadas por el autor, no mediciones de esta máquina. Se conserva el candidato sin cambiar perfiles ni borrar pesos. El resultado queda `PARA IA-A`: reabrir con una configuración de memoria nueva y preinscrita o cuando haya más margen de VRAM; no reutilizar los puntajes inválidos como resultado.
 
 La preinscripción y los logs están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/`, incluidos los siete directorios de `attempts/`.
+
+### T28 · auditoría de motores crit-hub para SM86 (2026-12-08)
+
+Inspeccioné las siete fichas oficiales card.yaml del catálogo: las dos fichas de Dualshok3 requieren sm_120 y las cinco de crit-labs requieren sm_120a. No hay ficha para sm_86/RTX 3090; los casos de crit publicados se midieron en RTX 5090. Por eso no hay un motor del catálogo que probar en nuestras 2×RTX 3090 y no instalé ni descargué nada ni usé GPU. Reconsiderar si el catálogo agrega una ficha Ampere con checkpoint y resultados verificables. Fuentes primarias: [crit-hub](https://github.com/crit-labs/crit-hub), [crit](https://github.com/crit-labs/crit).
