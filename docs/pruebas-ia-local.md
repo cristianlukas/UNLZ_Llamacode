@@ -1056,3 +1056,20 @@ El control Qwen4 UD-Q4_K_XL se ejecutó con LlamaCode 0.1.135 `--agent-daemon` y
 | Estado | timeout; inválido | válido; falló `hidden_jsonl_audit_grader` |
 
 Máximo agotó el límite de 3600 s y no produjo un puntaje; no es un fallo de calidad. Apagado terminó en unos 40 min. No cargué Q5 porque el control Máximo no es válido, así que T26 no aporta una comparación Q5 vs Q4 ni justifica retirar un modelo. Se conserva como parcial bloqueado; para reabrirlo hace falta una suite más corta o revisar el límite con una preinscripción nueva. Los resultados JSON y logs están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/`. La GPU pasó al control T27 Q4+MTP1207; W4A16/DFlash2 espera detrás, también con el harness real.
+
+### T27 · Qwen4 W4A16 lulakien/vLLM TP2 + DFlash2 — sin comparación válida (2026-12-08)
+
+Prueba priorizada por el usuario contra Qwen4 UD-Q4_K_XL + MTP 1207, con `intelligence_adversarial_v1`, semilla 7 y el harness real de LlamaCode 0.1.135 (`--agent-daemon`/ControlApi). No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
+
+| Modelo | Modo | Puntaje final | Reparaciones | Tiempo E2E | Validez |
+|---|---|---:|---:|---:|---|
+| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | Máximo | 0/0 | 0 | 3600,637 s | Inválido: timeout |
+| Qwen4 UD-Q4_K_XL + MTP 1207 (control) | Apagado | 10/10 | 3 | 759,675 s | Válido |
+| Qwen4 W4A16 + DFlash2 (candidato) | Máximo | — | — | — | No hubo corrida válida |
+| Qwen4 W4A16 + DFlash2 (candidato) | Apagado | — | — | — | No iniciado |
+
+Tres ejecuciones del candidato llegaron al harness en Máximo con el perfil inicial de 49K, BF16 KV y `MNBT=8192`, pero terminaron con `transportAfterEvaluation=true` y la política del benchmark las invalida: 4/10 en 301,147 s; 2/10 en 105,889 s; y 0/10 en 3,399 s. Las trazas de la segunda y tercera registran OOM en QSA prefill y W8 GEMM, respectivamente. No deben contarse como calidad ni como velocidad comparable. Luego se hicieron cuatro intentos de arranque sin iniciar el harness: (4) BF16 KV, 49K, `UTIL=0.90`; (5) BF16 KV, 36K, `UTIL=0.94`; (6) FP8 KV del modelo destino y BF16 en DFlash2, 49K; (7) la misma KV FP8 a 36K. Los cuatro fallaron con OOM al extender la caché KV. En el sexto, vLLM calculó 8,42 GiB requeridos frente a 8,18 GiB disponibles tras reservar activaciones; en el séptimo, el worker de GPU0 no pudo extender 7,12 GiB aunque GPU1 sí completó esa extensión. No se ejecutó Apagado para el candidato.
+
+Por tanto, no hay comparación local de calidad/tiempo E2E que permita recomendar reemplazo o borrado. Los 256/546 tok/s de prosa/código y el TTFT de 5,95 s son cifras publicadas por el autor, no mediciones de esta máquina. Se conserva el candidato sin cambiar perfiles ni borrar pesos. El resultado queda `PARA IA-A`: reabrir con una configuración de memoria nueva y preinscrita o cuando haya más margen de VRAM; no reutilizar los puntajes inválidos como resultado.
+
+La preinscripción y los logs están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t27-qwen4-w4a16-lulakien/`, incluidos los siete directorios de `attempts/`.
