@@ -476,5 +476,29 @@
     "free_after_gib_reported": 122,
     "manifest": "/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-prune-manifest-20261208.json",
     "quality_verdict": "none; this retires redundant source payloads only, not the W4A16 candidate or untested Q5 model"
+  },
+  "latest_containerd_cleanup_review": {
+    "date": "2026-12-08",
+    "worker": "IA-B",
+    "removed_images": [
+      "qwen38-flash-next-2x3090:v0.3.0-perrank",
+      "qwen38-flash-next-2x3090:locked",
+      "qwen38-flash-next-2x3090:template-test",
+      "qwen38-flash-next-2x3090:vision-nomtpp",
+      "sha256:fb2189cef48d",
+      "sha256:e73683556e84"
+    ],
+    "docker_system_df_estimated_unique_bytes": 37395300000,
+    "containerd_ext4_free_before_bytes": 15084752896,
+    "containerd_ext4_free_after_bytes": 17035116544,
+    "containerd_ext4_free_delta_bytes": 1950363648,
+    "fstrim_reported_bytes": 24353222656,
+    "backing_file_logical_bytes": 156766306304,
+    "backing_file_allocated_before_bytes": 156766306304,
+    "backing_file_allocated_after_bytes": 156766306304,
+    "disk_D_free_before_bytes": 130850320384,
+    "disk_D_free_after_bytes": 130850320384,
+    "status": "Image cleanup completed; physical backing-file compaction not achieved. NTFS3 mount uses prealloc, fallocate hole punching failed; see handoff T30.",
+    "manifest": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/docker-cleanup-20261208/manifest-before.json"
   }
 }

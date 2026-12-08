@@ -1098,3 +1098,14 @@ Revisé los archivos grandes recientes en C, D y HDD extra, más procesos, unida
 Se conservaron los índices y directorios `source-bf16`/`source-fp8` porque el script de reanudación los comprueba y omite la cuantización cuando ya existe el índice del candidato. Cada carpeta lleva `PAYLOAD_PRUNED.txt`: ya no es un checkpoint de origen completo. Si se necesitara volver a cuantizar desde cero, habría que descargar otra vez la fuente BF16. El manifiesto con cada ruta, bytes y hardlink previo está en `/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-prune-manifest-20261208.json`.
 
 No borré la base viva ni el backup recientes de PeritoSoft. Tampoco borré el instalador de GTA de 158.281.613.312 bytes: es ajeno a IA y de usuario. El archivo de respaldo de containerd en D (156.766.306.304 bytes) contiene imágenes previas; se conservó porque incluye la imagen vLLM de T27 y capas ajenas. Los modelos Q5 de T26 y W4A16 de T27 no se clasifican como inferiores: T26 sigue bloqueada y T27 continúa pausada por pedido del usuario. Próximo paso de T27 al reanudar: APAGADO seed 8 con el candidato ya generado.
+
+
+### T30 · poda de imágenes Docker y revisión de compactación (2026-12-08)
+
+Retiré cuatro variantes de runtime Flash-Next sin contenedores ni imágenes hijas: `v0.3.0-perrank`, `locked`, `template-test` y `vision-nomtpp`. También borré dos imágenes sin etiqueta ni referencias (`fb2189cef48d`, `e73683556e84`). La estimación de `docker system df` para capas únicas retiradas era ~37,4 GB, pero no equivale a bytes físicos liberados.
+
+Conservé la imagen `v0.3.0-local` y el baseline stock para la repetición Flash-Next; el digest de Qwen4 T27; HyperQwen (fila 107 pendiente); QEngine (sin decisión de abandonar el reintento); vLLM 0.27.1 y sus dos contenedores detenidos para el perfil legado/reproducibilidad; OpenWebUI/OpenTerminal y sus binds; FA2 SM86; y las imágenes de otros proyectos. No eliminé datos bind-mounted del host ni modelos.
+
+El espacio ext4 disponible subió 1.950.363.648 B (15.084.752.896 → 17.035.116.544), pero D conservó exactamente 130.850.320.384 B libres y el archivo `/media/cristian/Disco local/.llamacode-containerd.ext4` sigue con 156.766.306.304 B asignados. `fstrim` informó 24.353.222.656 B, sin cambiar la asignación del archivo. El montaje es NTFS3 con `prealloc`; una prueba aislada de agujero falló porque NTFS3 no acepta `fallocate` con keep-size bajo esta configuración. No reduje el sistema ext4 ni alteré el archivo. La compactación física queda para IA-A, que debe evaluar conversión/migración offline sin perder la capacidad del almacén.
+
+Manifiesto anterior a la poda y mediciones posteriores: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/docker-cleanup-20261208/manifest-before.json`. T27 queda en pausa hasta que termine esta transferencia; al reanudar se ejecutará APAGADO seed 8 con el harness real.
