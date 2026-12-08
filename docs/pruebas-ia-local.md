@@ -1042,3 +1042,17 @@ Comparación pareada con LlamaCode 0.1.135 `--agent-daemon` y ControlApi, suite 
 Cada sidecar suma 16/20 criterios entre ambos modos. El 1207 gana tres criterios en Apagado y pierde tres en Máximo; su tiempo combinado fue 1.692,070 s vs 1.534,433 s, un 10,27% más. En los logs del servidor, la aceptación ponderada de tokens draft mejoró de 75,88% a 83,91% y el decode medio pasó de 147,72 a 166,11 tok/s, pero esto no redujo el tiempo E2E de esta suite. No se declara superioridad general ni se retira ninguno: es una sola semilla y el resultado es mixto.
 
 Fallos finales: el MTP anterior en Apagado falló `hidden_ttl_cache_grader`, `hidden_scheduler_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Máximo falló `hidden_ttl_cache_grader`, `hidden_jsonl_audit_grader` y `hidden_config_resolver_grader`; 1207 en Apagado falló sólo `hidden_jsonl_audit_grader`. No hubo timeout ni fallo de infraestructura. Los cuatro `result.json`, la preinscripción, logs de servidor y monitor de corrida están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t25-qwen4-mtp1207/`. Resultado sincronizado en `IA local!I199`.
+
+### T26 · comparación Q5_K_XL vs Q4_K_XL bloqueada por control inválido (2026-12-08)
+
+El control Qwen4 UD-Q4_K_XL se ejecutó con LlamaCode 0.1.135 `--agent-daemon` y ControlApi, `intelligence_adversarial_v1`, semilla 6, PLE BF16 compartida, contexto 49.152, KV F16 y sin MTP/speculative para aislar la cuantización. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
+
+| Control Q4_K_XL | Máximo | Apagado |
+|---|---:|---:|
+| Puntaje primer intento | 0/0 | 7/10 |
+| Puntaje final | 0/0 | 9/10 |
+| Reparaciones | 0 | 3 |
+| Tiempo E2E | 3600,535 s | 2411,929 s |
+| Estado | timeout; inválido | válido; falló `hidden_jsonl_audit_grader` |
+
+Máximo agotó el límite de 3600 s y no produjo un puntaje; no es un fallo de calidad. Apagado terminó en unos 40 min. No cargué Q5 porque el control Máximo no es válido, así que T26 no aporta una comparación Q5 vs Q4 ni justifica retirar un modelo. Se conserva como parcial bloqueado; para reabrirlo hace falta una suite más corta o revisar el límite con una preinscripción nueva. Los resultados JSON y logs están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t26-qwen4-q5-vs-q4/`. La GPU pasó al control T27 Q4+MTP1207; W4A16/DFlash2 espera detrás, también con el harness real.
