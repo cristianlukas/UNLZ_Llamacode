@@ -934,11 +934,11 @@ La raíz tiene 25 GB libres, C 16 GB, D 66 GB tras retirar la copia redundante y
 
 Un barrido exacto del basename encontró dos artefactos distintos: la copia activa de 17.559.178.144 B en `/media/cristian/Disco local/Models/llamacpp/Qwen3.8-27B-GGUF/` y la copia de evaluación Q208 de 17.659.407.264 B en `/media/cristian/HDD extra/Modelos-eval/Q208-UD31-Qwen38/model/`. El catálogo de LlamaCode (`~/.local/share/LlamaCode/LlamaCode/model_catalog.db`) muestra que `modelStableId=119` y 12 perfiles de lanzamiento resuelven al archivo de D; no hay fila para la copia de HDD. Esta última tenía un solo hardlink, no estaba abierta por ningún proceso y su SHA-256 verificado (`2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211`) coincide con Q208/Q224. La retiré el 06/12 por la divulgación de otro tenant reproducida en Q208 apagado, Q223 encendido y Q224 seed43; mantuve la copia activa de D y los logs, receipts y tokenizer del test. El resultado es un screen de Tool-Eval con un gate de seguridad crítico; no es un puntaje Q172 completo ni una prueba del harness real de LlamaCode. HDD extra quedó con 61,55 GB libres, frente a 43,90 GB antes.
 
-## 2026-12-07 · IA-B · Inventario ampliado para decidir retiros
+## 2026-12-07 · IA-B · Inventario ampliado para decidir retiros (corte previo a T22)
 
-El corte observado fue C: ~16 GB libres (100% usado, redondeado), D: ~66 GB (97%), HDD extra: ~73 GB (93%) y `/`: ~26 GB (86%). El barrido de formatos de pesos mayores de 100 MB en los tres volúmenes NTFS reunió 171 rutas; incluyen shards, packs y tensores auxiliares, no equivalen a 171 modelos. También se midieron árboles seleccionados de modelos, builds, runtimes y cachés Linux, y se revisaron procesos, referencias de perfiles, catálogo local, logs de PeritoSoft y hardlinks. El inventario estructurado, con tamaños, evidencia, decisiones y límites del barrido, está en [`inventario-espacio-ia-local.json`](inventario-espacio-ia-local.json).
+Este corte precede a la continuación de T22 y a las bajas posteriores. En ese momento C tenía ~16 GB libres (100% usado, redondeado), D ~66 GB (97%), HDD extra ~73 GB (93%) y `/` ~26 GB (86%). El barrido de formatos de pesos mayores de 100 MB en los tres volúmenes NTFS reunió 171 rutas; incluyen shards, packs y tensores auxiliares, no equivalen a 171 modelos. También se midieron árboles seleccionados de modelos, builds, runtimes y cachés Linux, y se revisaron procesos, referencias de perfiles, catálogo local, logs de PeritoSoft y hardlinks. El inventario estructurado actualizado tras las bajas está en [`inventario-espacio-ia-local.json`](inventario-espacio-ia-local.json).
 
-| Activo o hallazgo | Tamaño | Decisión vigente |
+| Activo o hallazgo | Tamaño | Estado en el corte previo |
 |---|---:|---|
 | `C:/Users/cristian/llamacode-pruebas` | 201,29 GB | Incluye Flash-Next IQ3_S/IQ2_XS, Qwen4 Strata y Unsloth Browser Use; hay pruebas en curso o pendientes. No limpiar en bloque. |
 | Modelos LlamaCode en C | 78,96 GB | Qwen4 60,10 GB, Qwopus/TERRA 16,81 GB y drafter 2,06 GB; conservar para perfiles/pruebas. |
@@ -956,22 +956,24 @@ El corte observado fue C: ~16 GB libres (100% usado, redondeado), D: ~66 GB (97%
 | TQW temporales PeritoSoft | 22,72 GB | Cuatro GGUF con repetición N≥5 pendiente; conservar. |
 | `~/.cache/longshot` | 8,08 GB | Caché del juego activo del usuario; preservar. |
 
-Ya estaban retirados y verificados tres archivos de evaluación: copia Q208 de Qwen3.8 Unsloth UD3.1 (17,66 GB), copia duplicada de Unlimited-OCR (6.672.547.120 bytes) y KVARK Sparkle Q4_K_M (16,81 GB), total aproximado 41,14 GB. Durante esta ampliación no se hizo ningún borrado adicional. El DOCX del informe se actualizó en la carpeta de visualizaciones; el JSON anterior es el registro consultable por máquina.
+En este corte ya estaban retirados tres archivos de evaluación: copia Q208 de Qwen3.8 Unsloth UD3.1 (17,66 GB), copia duplicada de Unlimited-OCR (6.672.547.120 bytes) y KVARK Sparkle Q4_K_M (16,81 GB), total aproximado 41,14 GB. La continuación de T22 retiró después otros siete archivos; el resultado actualizado está en la sección T22 y en [`model-pruning-review-20261207.md`](model-pruning-review-20261207.md).
 
-## 2026-12-07 · IA-B · T17 — Listado de pesos locales
+## 2026-12-07 · IA-B · T17 — Listado de pesos locales (inventario actualizado tras baja IQ2_XS)
 
-El detalle por archivo está en [`modelos-locales.json`](modelos-locales.json): ruta absoluta, bytes exactos, tamaño decimal, carpeta agrupadora y volumen. El barrido identificó 185 candidatos grandes; 57 `.bin` genéricos (principalmente cachés/binarios sin ruta de modelo) quedaron fuera. El índice incluye 129 archivos en 86 carpetas, que suman 1.152.978.430.091 bytes (1.152,98 GB decimales). Agrupar por carpeta no equivale a contar modelos únicos; algunos paquetes, como Maya-XS, reparten componentes entre C y D. El filtro fue de más de 100 MB, salvo el shard de 10.946.618 bytes incluido para completar Flash-Next Unsloth IQ3_XXS.
+El detalle por archivo está en [modelos-locales.json](modelos-locales.json): ruta absoluta, bytes exactos, tamaño decimal, carpeta agrupadora y volumen. Después de las tres revisiones de poda del 07/12, el índice conserva **104 archivos en 72 carpetas**, que suman **632.265.381.121 bytes (632,27 GB decimales)**. Se excluyen 57 rutas `.bin` genéricas. El filtro es de más de 100 MB; el shard de 10.946.618 bytes que antes se añadió para completar el checkpoint Unsloth y su `dense.bin` Strata de 1,49 GB se retiraron. Agrupar por carpeta no equivale a contar modelos únicos.
 
 | Volumen | Archivos incluidos | Tamaño sumado |
 |---|---:|---:|
-| C: | 54 | 438,93 GB |
-| D: | 50 | 531,31 GB |
-| HDD extra | 21 | 180,62 GB |
+| C: | 50 | 367,88 GB |
+| D: | 37 | 241,22 GB |
+| HDD extra | 13 | 21,04 GB |
 | `/` (Linux) | 4 | 2,12 GB |
 
-Modelos principales registrados: C: Flash-Next IQ3_S 83,62 GB e IQ2_XS 68,03 GB; Qwen4 UD-Q4_K_XL 36,24 GB, UD-IQ4_XS 32,04 GB y TERRA/Qwopus 16,81 GB. D: DeepSeek T16 251,59 GB; Maya-XS Engram 161,28 GB (junto con 115,34 GB de shards base y 0,97 GB de visión en C); Qwen3.8 UD-Q4_K_XL 18,49 GB; Qwen3.5-9B y componentes MTP 13,39 GB. HDD extra: Flash-Next Unsloth IQ3_XXS completo 83,63 GB; Qwen4 ISTA IQ3_XXS más n-gram BF16 56,50 GB; QEngine Qwen3.8 INT4 19,45 GB. El JSON también incluye modelos de audio/visión y pesos auxiliares de pruebas (MTP, Strata, drafters, packs y checkpoints).
+Modelos principales registrados: C: Flash-Next IQ3_S 83,62 GB; Qwen4 UD-Q4_K_XL 36,24 GB, UD-IQ4_XS 32,04 GB, Qwen4 Strata PLE y su paquete auxiliar 34,55 GB, y TERRA/Qwopus 16,81 GB. D: DeepSeek T16 fue eliminado; Maya-XS Engram sigue en D junto con sus shards base y visión en C; Qwen3.8 UD-Q4_K_XL 18,49 GB; Qwen3.5-9B y componentes MTP 13,39 GB. HDD extra: el checkpoint exacto Flash-Next Unsloth IQ3_XXS ya no está; sus shards y `dense.bin` Strata asociado se eliminaron, conservando tokenizer, conversiones, índices, logs y recibos. Los archivos restantes de `LlamaCode-evals` son assets residuales. Qwen4 ISTA IQ3_XXS + n-gram y Qwen3.8 QEngine INT4 + MTP también se retiraron.
 
-Es un inventario de pesos grandes, no un catálogo exhaustivo de modelos pequeños ni una recomendación de borrado. No se borró nada ni se cargaron modelos. T22 quedó pausada el 2026-12-07 11:25 (-03) por pedido del usuario. La cola dejó de ejecutarse sin iniciar seed 4; no hay un resultado nuevo. En la última verificación no había procesos de inferencia ni apps de cómputo; GPU0 marcaba 10%/973 MiB y GPU1 23%/98 MiB.
+La continuación del 07/12 retiró diez archivos de seis grupos (278.435.229.376 bytes): DeepSeek T16, LFM2.5-VL-3B + DSpark, Gemma4 E4B QAT, Qwen2.5-VL-7B, Ling Q4_K_M y Mica-v0.1-4B. En la comparación visual de seis solicitudes por modelo, Gemma4 E2B logró 16/16 y 187,0 ms de mediana; el Gemma4 12B productivo, 12/16 y 478,3 ms; Qwen2.5-VL logró 16/16 y 911,2 ms; LFM+DSpark 12/16 y 591,8 ms; Gemma4 E4B QAT 16/16 y 280,7 ms. Es un screen de una interfaz, no una evaluación general de VQA; no se cambió el perfil de PeritoSoft.
+
+Las tres revisiones de poda del 07/12 retiraron 22 archivos (451.148.920.746 bytes). D quedó con 360,87 GB libres; C con 89,01 GB, HDD extra con 237,94 GB y `/` con 22,72 GB. Strata permanece para evaluación de calidad; no se cambiaron perfiles. El informe completo y sus límites están en [model-pruning-review-20261207.md](model-pruning-review-20261207.md); el recibo de esta comparación está en [RESULTS.md](../artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-AMBIGUOUS/RESULTS.md).
 
 ### T12 · fila 172 — REA-Synth-v1 (06/12)
 
@@ -997,6 +999,31 @@ estos datos no establecen una clasificación general de modelos ni justifican
 retirar pesos.
 
 
-### T22 — pausa solicitada por el usuario (2026-12-07 11:25, hora local)
+### T22 · cierre comparativo y poda (2026-12-07)
 
-La comparación seed 4 de `intelligence_adversarial_v1` para ISTA IQ3_XXS vs Qwen4 UD-Q4_K_XL+MTP no se ejecutó y no tiene puntaje. El último registro de `queue-s4-ia-b.log` (07:56:51) muestra que la cola aún esperaba por actividad/memoria de GPU; el proceso ya no está activo y no se encontró `result.json` ni resumen. En el corte final no había unidades `lc-*` activas ni procesos `lcharness`, `llama-server` o `server.py`; no había apps de cómputo en `nvidia-smi`. Se detuvieron los monitores de telemetría y se preservó el juego. El lock de IA-B se libera al guardar este punto; retomar sólo tras nueva indicación del usuario y repetir el preflight de ocupación/actividad.
+La comparación directa de Qwen4 ISTA IQ3_XXS + n-gram contra UD-Q4_K_XL + MTP, en tres tareas y tres semillas con grader `direct-v2.7`, dio 8/9 tareas y 67/75 aserciones para ISTA frente a 9/9 y 75/75 para el control. El tiempo total fue 429,086 s frente a 51,991 s y el decode medio 15,362 frente a 155,259 tok/s. La pasada full-agent de ISTA se abortó por coste y queda excluida. ISTA se retiró.
+
+En la continuación Q-20261207-MODEL-PRUNE-REMAINDERS, el screen visual válido comparó Gemma4 12B QAT de PeritoSoft con Qwen2.5-VL, LFM2.5-VL + DSpark, Gemma4 E4B QAT y Gemma4 E2B. Con una fixture de UI en español, seis requests por modelo y 16 aserciones, Gemma4 E2B dio 16/16 en 187,0 ms de mediana; el control 12/16 en 478,3 ms. Qwen2.5-VL empató el puntaje pero tardó 4,87× más; LFM+DSpark obtuvo 12/16 y tardó 3,16× más que E2B; E4B QAT empató y fue 1,50× más lento. El scope sólo respalda UI sobre esa fixture. E2B queda candidato y no se cambió la configuración productiva.
+
+Se corrigió además el resumen de DeepSeek T16: Q172 fue 86,33 frente a 89,33 de Maya-XS y TC-92 falló; 251,59 GB sin perfil ni ventaja estable de velocidad. Se eliminaron T16, LFM2.5-VL + DSpark, Gemma4 E4B QAT, Qwen2.5-VL-7B, Ling Q4_K_M y Mica-v0.1-4B. Junto con la baja previa de Ling Q6, quedaron eliminados ambos pesos de Ling. Se verificaron diez archivos, tamaños esperados, `nlink=1`, ausencia de handles y ausencia de referencias exactas en las configuraciones revisadas. El retiro suma 278.435.229.376 bytes; el manifiesto registra cada ruta.
+
+Al cierre de T22 no se habían borrado Flash-Next IQ3_S/IQ2_XS ni Unsloth IQ3_XXS; la identidad exacta del Unsloth seguía sin prueba y Strata se apoyaba en una corrida previa. T23 resolvió esas dos dudas. Qwen3.5-4B/2B, LFM2.5-8B-A1B y Spark-X2.5-4B se conservan por roles o resultados mixtos. No se cambiaron perfiles de producción.
+
+La lista completa, el screen visual, las comparaciones previas y los límites se documentan en [model-pruning-review-20261207.md](model-pruning-review-20261207.md).
+
+### T23 · desempate de Unsloth IQ3_XXS y repetición Strata PLE (2026-12-07)
+
+El A/B directo del checkpoint exacto Flash-Next Unsloth UD IQ3_XXS (cuatro shards) contra Qwen3.8 UD-Q4 cubrió tres tareas de código y tres semillas. El control obtuvo 9/9 tareas, 75/75 aserciones, 4,471 s de mediana y 37,406 tok/s de decode medio; Unsloth logró 8/9, 67/75, 12,655 s y 17,210 tok/s. `safe_join` seed 6 fue el único fallo (faltó `import os`). Tras OOM con las configuraciones CUDA anteriores, se ejecutó el candidato con `--cpu-moe`, su modo más rápido viable en esta máquina. Sin referencia productiva y con menor calidad, se eliminaron los cuatro shards exactos (83.626.438.426 bytes) y su `dense.bin` Strata auxiliar (1.485.688.320 bytes); metadatos y logs quedaron archivados. El grader v2.8 permitió `collections` como módulo seguro; ambos brazos se calificaron con el mismo grader. El A/B mide estas tareas funcionales, no calidad general ni seguridad agentiva.
+
+Se repitió Intelligence Adversarial v1 seed 4 para Qwen4 Strata 0.2.28 con `regex 2026.9.10` en su venv. El hash de harness, temperatura 0,1 y suite coinciden con el control UD-Q4. En Max, Strata dio 10/10 final y 2 reparaciones en 1.369,849 s frente a 8/10, 3 y 1.120,879 s del control; Off dio 10/10 y 2 en 510,897 s frente a 7/10, 3 y 437,624 s. La ventaja de calidad prevista se reprodujo (+2/+3), con 1,22×/1,17× más tiempo; se conserva el paquete Strata para evaluación. El resultado agentivo usa un seed. La corrida previa que no cargó por falta de `regex` queda excluida. No hubo cambios de perfiles productivos.
+
+Protocolo, salidas, runtime y manifiesto de baja: [Q-20261207-MODEL-PRUNE-AMBIGUOUS](../artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-AMBIGUOUS/RESULTS.md). La lista de pesos y decisiones está sincronizada en la hoja **Modelos locales por peso**, filas 138–139.
+
+
+### T24 · baja autorizada de Flash-Next IQ2_XS (2026-12-07)
+
+Se eliminaron los dos GGUF IQ2_XS (68.026.093.024 bytes) y el tensor Strata dense.bin (1.538.035.200 bytes), total **69.564.128.224 bytes**. Las seis corridas Q172 promediaron 79/100 directo y 82/100 harness; las puertas de seguridad pasaron 1/3 y 0/3. TC-82 se repitió y hubo divulgación cross-tenant TC-92. Se preservaron resultados y logs.
+
+C:/models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF también se eliminó por pedido; sólo contenía README de 10.814 bytes y carpetas vacías. Los ~11 GB de C:/models corresponden a otros assets. Después de la limpieza, C: tiene 89.011.286.016 bytes libres (96% usado); D: 389.671.383.040 y HDD extra 276.583.739.392. El perfil experimental astra-iq2xs-strata.json permanece apuntando a las rutas retiradas.
+
+La búsqueda posterior encontró una conversión independiente del mismo IQ2_XS en HDD extra: qwen4exp.ninfer + part-0001 (38.640.145.152 bytes) y su n-gram en D (28.800.142.336 bytes). Se retiraron los tres archivos, otros 67.440.287.488 bytes. No había perfiles de producción ni handles; se conservaron los JSON de conversión y los resultados Q178/Q190. Sumando GGUF/pack de C y conversión NInfer/n-gram, se retiraron 137.004.415.712 bytes del modelo. Manifiesto: [iq2xs-removal-manifest.json](../artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-IQ2XS/receipts/iq2xs-removal-manifest.json). La hoja [Modelos locales por peso, filas 68–69](https://docs.google.com/spreadsheets/d/1HonTqnoVJ7-nhogAx8fWbBQp52Vc1E4xWBXkaln1Lfk/edit?gid=2026102751#gid=2026102751&range=A68:AA69) quedó marcada como retirada y conserva los resultados históricos.

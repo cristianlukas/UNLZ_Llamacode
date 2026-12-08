@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-07T01:26:49-03:00",
-  "updated_by": "IA-B",
+  "updated_at": "2026-12-07",
+  "updated_by": "Codex",
   "units": {
     "bytes": "exact file lengths from stat",
     "gb": "decimal GB (1 GB = 1,000,000,000 bytes)"
@@ -13,40 +13,40 @@
       "/media/cristian/HDD extra (NTFS)",
       "/home/cristian under / (ext4)"
     ],
-    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. One 10.9 MB shard was added manually because it completes the four-part Flash-Next Unsloth IQ3_XXS set.",
+    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. The small Unsloth companion shard previously added manually was removed with the exact four-shard evaluation checkpoint on 2026-12-07. Its associated Strata dense.bin pack was also removed after verifying that its config pointed only to those shards.",
     "grouping": "Files are grouped by their containing directory. A model package may span directories; group totals are stored-file totals for that directory, not a promise that each directory is one model.",
     "excluded": "Unrelated graphics/game shader caches and generic binaries; Windows/Steam/Xbox system/game trees were pruned. Docker image contents were not unpacked into per-file model entries.",
-    "limitations": "This is a large-weight inventory, not a complete catalog of every small model/config/tokenizer. Files below 100 MB are generally omitted except the shard noted above. Apparent byte totals count each path and are not deduplicated by content; this list does not imply any asset is safe to delete.",
-    "gpu": "Inventory only; no model loaded and no GPU work started."
+    "limitations": "This is a large-weight inventory, not a complete catalog of every small model/config/tokenizer. Files below 100 MB are generally omitted; the 10.9 MB companion shard and associated Strata dense.bin pack were removed with the Flash-Next Unsloth IQ3_XXS evaluation group. Apparent byte totals count each path and are not deduplicated by content; this list does not imply any asset is safe to delete.",
+    "gpu": "The inventory was recalculated after the authorized comparative model runs. The A/B used GPUs; no model server or inference process remained active during the final filesystem check."
   },
   "summary": {
-    "raw_large_candidate_paths": 185,
-    "filtered_weight_and_model_asset_files_including_small_companion_shard": 129,
-    "directory_groups": 86,
+    "raw_large_candidate_paths": 168,
+    "filtered_weight_and_model_asset_files": 104,
+    "directory_groups": 72,
     "excluded_generic_bin_paths": 57,
-    "total_bytes": 1152978430091,
-    "total_gb_decimal": 1152.978430091,
+    "total_bytes": 632265381121,
+    "total_gb_decimal": 632.265381121,
     "volume_summary": [
       {
         "volume": "C:",
-        "file_count": 54,
-        "group_count": 37,
-        "total_bytes": 438929880366,
-        "total_gb_decimal": 438.929880366
+        "file_count": 50,
+        "group_count": 34,
+        "total_bytes": 367880063822,
+        "total_gb_decimal": 367.880063822
       },
       {
         "volume": "D:",
-        "file_count": 50,
-        "group_count": 31,
-        "total_bytes": 531307346853,
-        "total_gb_decimal": 531.307346853
+        "file_count": 37,
+        "group_count": 24,
+        "total_bytes": 241222172741,
+        "total_gb_decimal": 241.222172741
       },
       {
         "volume": "HDD extra",
-        "file_count": 21,
-        "group_count": 14,
-        "total_bytes": 180617281562,
-        "total_gb_decimal": 180.617281562
+        "file_count": 13,
+        "group_count": 10,
+        "total_bytes": 21039223248,
+        "total_gb_decimal": 21.039223248
       },
       {
         "volume": "/",
@@ -167,28 +167,6 @@
         {
           "name": "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
           "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq3s/gguf/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
-          "size_bytes": 28800138432,
-          "size_gb_decimal": 28.800138432
-        }
-      ]
-    },
-    {
-      "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/IQ2_XS",
-      "group_name": "IQ2_XS",
-      "file_count": 2,
-      "total_bytes": 68026093024,
-      "total_gb_decimal": 68.026093024,
-      "files": [
-        {
-          "name": "Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
-          "size_bytes": 39225954592,
-          "size_gb_decimal": 39.225954592
-        },
-        {
-          "name": "Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf",
           "size_bytes": 28800138432,
           "size_gb_decimal": 28.800138432
         }
@@ -514,22 +492,6 @@
     },
     {
       "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/pack-iq2_xs",
-      "group_name": "pack-iq2_xs",
-      "file_count": 1,
-      "total_bytes": 1538035200,
-      "total_gb_decimal": 1.5380352,
-      "files": [
-        {
-          "name": "dense.bin",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/pack-iq2_xs/dense.bin",
-          "size_bytes": 1538035200,
-          "size_gb_decimal": 1.5380352
-        }
-      ]
-    },
-    {
-      "volume": "C:",
       "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq3s/pack-iq3_s",
       "group_name": "pack-iq3_s",
       "file_count": 1,
@@ -541,22 +503,6 @@
           "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq3s/pack-iq3_s/dense.bin",
           "size_bytes": 1538035200,
           "size_gb_decimal": 1.5380352
-        }
-      ]
-    },
-    {
-      "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-unsloth/pack",
-      "group_name": "pack",
-      "file_count": 1,
-      "total_bytes": 1485688320,
-      "total_gb_decimal": 1.48568832,
-      "files": [
-        {
-          "name": "dense.bin",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-unsloth/pack/dense.bin",
-          "size_bytes": 1485688320,
-          "size_gb_decimal": 1.48568832
         }
       ]
     },
@@ -818,22 +764,6 @@
     },
     {
       "volume": "D:",
-      "location": "/media/cristian/Disco local/Modelos-eval/Q-20261027-VF-ITERATION-172/DeepSeek-dsx-T16/models",
-      "group_name": "models",
-      "file_count": 1,
-      "total_bytes": 251592261632,
-      "total_gb_decimal": 251.592261632,
-      "files": [
-        {
-          "name": "DeepSeek-V4.1-Flash-1017-dsx-t16.gguf",
-          "path": "/media/cristian/Disco local/Modelos-eval/Q-20261027-VF-ITERATION-172/DeepSeek-dsx-T16/models/DeepSeek-V4.1-Flash-1017-dsx-t16.gguf",
-          "size_bytes": 251592261632,
-          "size_gb_decimal": 251.592261632
-        }
-      ]
-    },
-    {
-      "volume": "D:",
       "location": "/media/cristian/Disco local/LlamaCode-evals/Q189/Engram-shards",
       "group_name": "Engram-shards",
       "file_count": 2,
@@ -878,28 +808,6 @@
     },
     {
       "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/llamacpp/Ling30-cpu-benchmark",
-      "group_name": "Ling30-cpu-benchmark",
-      "file_count": 2,
-      "total_bytes": 11323157632,
-      "total_gb_decimal": 11.323157632,
-      "files": [
-        {
-          "name": "Ling-3.0-tiny-Q4_K_M.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Ling30-cpu-benchmark/Ling-3.0-tiny-Q4_K_M.gguf",
-          "size_bytes": 4823895104,
-          "size_gb_decimal": 4.823895104
-        },
-        {
-          "name": "Ling-3.0-tiny-Q6_K.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Ling30-cpu-benchmark/Ling-3.0-tiny-Q6_K.gguf",
-          "size_bytes": 6499262528,
-          "size_gb_decimal": 6.499262528
-        }
-      ]
-    },
-    {
-      "volume": "D:",
       "location": "/media/cristian/Disco local/Models/llamacpp",
       "group_name": "llamacpp",
       "file_count": 2,
@@ -917,34 +825,6 @@
           "path": "/media/cristian/Disco local/Models/llamacpp/mmproj-gemma-4-12b-it-qat-q4_0.gguf",
           "size_bytes": 175115616,
           "size_gb_decimal": 0.175115616
-        }
-      ]
-    },
-    {
-      "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-VL-3B-DSpark-bench",
-      "group_name": "LFM2.5-VL-3B-DSpark-bench",
-      "file_count": 3,
-      "total_bytes": 6824357792,
-      "total_gb_decimal": 6.824357792,
-      "files": [
-        {
-          "name": "LFM2.5-VL-3B-DSpark-F16.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-VL-3B-DSpark-bench/LFM2.5-VL-3B-DSpark-F16.gguf",
-          "size_bytes": 567205280,
-          "size_gb_decimal": 0.56720528
-        },
-        {
-          "name": "LFM2.5-VL-3B-F16.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-VL-3B-DSpark-bench/LFM2.5-VL-3B-F16.gguf",
-          "size_bytes": 5403158560,
-          "size_gb_decimal": 5.40315856
-        },
-        {
-          "name": "mmproj-LFM2.5-VL-3B-F16.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-VL-3B-DSpark-bench/mmproj-LFM2.5-VL-3B-F16.gguf",
-          "size_bytes": 853993952,
-          "size_gb_decimal": 0.853993952
         }
       ]
     },
@@ -994,50 +874,6 @@
     },
     {
       "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B-QAT",
-      "group_name": "Gemma4-E4B-QAT",
-      "file_count": 2,
-      "total_bytes": 6146493536,
-      "total_gb_decimal": 6.146493536,
-      "files": [
-        {
-          "name": "gemma-4-E4B-it-mmproj.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B-QAT/gemma-4-E4B-it-mmproj.gguf",
-          "size_bytes": 991552256,
-          "size_gb_decimal": 0.991552256
-        },
-        {
-          "name": "gemma-4-E4B_q4_0-it.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B-QAT/gemma-4-E4B_q4_0-it.gguf",
-          "size_bytes": 5154941280,
-          "size_gb_decimal": 5.15494128
-        }
-      ]
-    },
-    {
-      "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/llamacpp/Qwen2.5-VL-7B-Instruct",
-      "group_name": "Qwen2.5-VL-7B-Instruct",
-      "file_count": 2,
-      "total_bytes": 5536191744,
-      "total_gb_decimal": 5.536191744,
-      "files": [
-        {
-          "name": "mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Qwen2.5-VL-7B-Instruct/mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
-          "size_bytes": 853119712,
-          "size_gb_decimal": 0.853119712
-        },
-        {
-          "name": "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Qwen2.5-VL-7B-Instruct/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
-          "size_bytes": 4683072032,
-          "size_gb_decimal": 4.683072032
-        }
-      ]
-    },
-    {
-      "volume": "D:",
       "location": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-8B-A1B",
       "group_name": "LFM2.5-8B-A1B",
       "file_count": 1,
@@ -1049,28 +885,6 @@
           "path": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-8B-A1B/LFM2.5-8B-A1B-Q4_K_M.gguf",
           "size_bytes": 5155564768,
           "size_gb_decimal": 5.155564768
-        }
-      ]
-    },
-    {
-      "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B",
-      "group_name": "Gemma4-E4B",
-      "file_count": 2,
-      "total_bytes": 5150682208,
-      "total_gb_decimal": 5.150682208,
-      "files": [
-        {
-          "name": "gemma-4-E4B-it-Q4_0.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B/gemma-4-E4B-it-Q4_0.gguf",
-          "size_bytes": 4590807392,
-          "size_gb_decimal": 4.590807392
-        },
-        {
-          "name": "mmproj-gemma-4-E4B-it-Q8_0.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B/mmproj-gemma-4-E4B-it-Q8_0.gguf",
-          "size_bytes": 559874816,
-          "size_gb_decimal": 0.559874816
         }
       ]
     },
@@ -1153,22 +967,6 @@
           "path": "/media/cristian/Disco local/Modelos-eval/Q-20261017-LLAMACPP-MTP-CODING-FOLLOWUP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
           "size_bytes": 4137429120,
           "size_gb_decimal": 4.13742912
-        }
-      ]
-    },
-    {
-      "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/Mica-v0.1-4B/weights",
-      "group_name": "weights",
-      "file_count": 1,
-      "total_bytes": 3512029568,
-      "total_gb_decimal": 3.512029568,
-      "files": [
-        {
-          "name": "mica-v0.1-4b-Q5_K_M.gguf",
-          "path": "/media/cristian/Disco local/Models/Mica-v0.1-4B/weights/mica-v0.1-4b-Q5_K_M.gguf",
-          "size_bytes": 3512029568,
-          "size_gb_decimal": 3.512029568
         }
       ]
     },
@@ -1423,94 +1221,6 @@
           "path": "/media/cristian/Disco local/LlamaCode-cache/embeddinggemma2-eval/embeddinggemma-2-Q8_0.gguf",
           "size_bytes": 309855456,
           "size_gb_decimal": 0.309855456
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs",
-      "group_name": "fn-unsloth-iq3xxs",
-      "file_count": 4,
-      "total_bytes": 83626438426,
-      "total_gb_decimal": 83.626438426,
-      "files": [
-        {
-          "name": "Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf",
-          "size_bytes": 10946618,
-          "size_gb_decimal": 0.010946618
-        },
-        {
-          "name": "Qwen3.8-Flash-Next-UD-IQ3_XXS-00002-of-00004.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00002-of-00004.gguf",
-          "size_bytes": 49946027488,
-          "size_gb_decimal": 49.946027488
-        },
-        {
-          "name": "Qwen3.8-Flash-Next-UD-IQ3_XXS-00003-of-00004.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00003-of-00004.gguf",
-          "size_bytes": 4869325888,
-          "size_gb_decimal": 4.869325888
-        },
-        {
-          "name": "Qwen3.8-Flash-Next-UD-IQ3_XXS-00004-of-00004.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00004-of-00004.gguf",
-          "size_bytes": 28800138432,
-          "size_gb_decimal": 28.800138432
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/ngram",
-      "group_name": "ngram",
-      "file_count": 1,
-      "total_bytes": 40960917696,
-      "total_gb_decimal": 40.960917696,
-      "files": [
-        {
-          "name": "Qwen4-35B-A3B-ngram-BF16.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/ngram/Qwen4-35B-A3B-ngram-BF16.gguf",
-          "size_bytes": 40960917696,
-          "size_gb_decimal": 40.960917696
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/Qwen3.8-27B-INT4",
-      "group_name": "Qwen3.8-27B-INT4",
-      "file_count": 2,
-      "total_bytes": 19452788048,
-      "total_gb_decimal": 19.452788048,
-      "files": [
-        {
-          "name": "model.safetensors",
-          "path": "/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/Qwen3.8-27B-INT4/model.safetensors",
-          "size_bytes": 18603387656,
-          "size_gb_decimal": 18.603387656
-        },
-        {
-          "name": "model_mtp.safetensors",
-          "path": "/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/Qwen3.8-27B-INT4/model_mtp.safetensors",
-          "size_bytes": 849400392,
-          "size_gb_decimal": 0.849400392
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs",
-      "group_name": "ista-qwen4-gsq-rco-iq3xxs",
-      "file_count": 1,
-      "total_bytes": 15537914144,
-      "total_gb_decimal": 15.537914144,
-      "files": [
-        {
-          "name": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
-          "size_bytes": 15537914144,
-          "size_gb_decimal": 15.537914144
         }
       ]
     },

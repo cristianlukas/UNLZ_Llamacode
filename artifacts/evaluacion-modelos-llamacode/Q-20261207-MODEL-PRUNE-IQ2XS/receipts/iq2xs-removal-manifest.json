@@ -1,0 +1,54 @@
+{
+  "task_id": "Q-20261207-MODEL-PRUNE-IQ2XS",
+  "date": "2026-12-07",
+  "model": "Qwen3.8 Flash-Next GSQ-RCO IQ2_XS",
+  "removed_model_files": [
+    {
+      "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+      "size_bytes": 39225954592
+    },
+    {
+      "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf",
+      "size_bytes": 28800138432
+    },
+    {
+      "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/pack-iq2_xs/dense.bin",
+      "size_bytes": 1538035200
+    },
+    {
+      "path": "/media/cristian/HDD extra/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/text/qwen4exp.ninfer",
+      "size_bytes": 32000000000
+    },
+    {
+      "path": "/media/cristian/HDD extra/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/text/qwen4exp.ninfer.part-0001",
+      "size_bytes": 6640145152
+    },
+    {
+      "path": "/media/cristian/Disco local/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/ngram/qwen4exp-ngram.ninfer",
+      "size_bytes": 28800142336
+    }
+  ],
+  "total_bytes_removed": 137004415712,
+  "additional_requested_directory": {
+    "path": "/media/cristian/7CFE1E0FFE1DC1F6/models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+    "only_file": "README.md",
+    "readme_bytes": 10814,
+    "model_weights_present": false
+  },
+  "preserved_results": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/q172",
+  "c_drive_free_bytes_after": 89006497792,
+  "non_weight_bytes_removed": 10814,
+  "additional_removed_model_artifacts": {
+    "volume_note": "Separate IQ2_XS NInfer conversion and its n-gram cache; no application profile/process referenced them.",
+    "conversion_metadata_preserved": [
+      "/media/cristian/HDD extra/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/text/qwen4exp.ninfer.conversion.json",
+      "/media/cristian/Disco local/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/ngram/qwen4exp-ngram.ninfer.conversion.json"
+    ],
+    "historical_results_preserved": true
+  },
+  "volume_free_after_bytes": {
+    "C:": 89006497792,
+    "D:": 389671383040,
+    "HDD extra": 276583739392
+  }
+}

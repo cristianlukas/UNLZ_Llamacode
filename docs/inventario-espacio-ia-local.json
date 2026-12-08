@@ -1,70 +1,446 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-07T04:37:09-03:00",
-  "updated_by": "IA-B",
+  "updated_at": "2026-12-07",
+  "updated_by": "Codex",
   "units": "GB as reported by the scan; approximate unless exact bytes are provided",
   "scope": {
-    "volumes": ["/", "C: NTFS", "D: NTFS", "HDD extra NTFS"],
+    "volumes": [
+      "/",
+      "C: NTFS",
+      "D: NTFS",
+      "HDD extra NTFS"
+    ],
     "method": "Read-only scan of common model/checkpoint formats larger than 100 MB on the three mounted NTFS data volumes, plus targeted Linux model/runtime/build/cache trees, profile references, active processes, and Docker storage accounting.",
     "limitations": "The 171 matching paths include shards, packs, auxiliary tensors, and test assets; they are not 171 distinct models. This index catalogs large trees, candidates, verified duplicate groups, and completed retirements rather than every small config, tokenizer, OS file, or each matching path.",
-    "gpu": "No inference launched. At the recorded cut, GPU 0 was in use by longshot-game; preserve its cache and do not stop it."
+    "gpu": "The Strata PLE retest used GPU 1 sequentially; its server and runner were closed after completion and no CUDA compute process remained. No Longshot process or cache was stopped or removed."
   },
   "free_space": [
-    {"volume": "C:", "filesystem": "NTFS", "free_gb": 16, "used_percent_rounded": 100, "priority": "immediate"},
-    {"volume": "D:", "filesystem": "NTFS", "free_gb": 66, "used_percent_rounded": 97, "priority": "high"},
-    {"volume": "HDD extra", "filesystem": "NTFS", "free_gb": 73, "used_percent_rounded": 93, "priority": "medium"},
-    {"volume": "/", "filesystem": "ext4", "free_gb": 26, "used_percent_rounded": 86, "priority": "medium"}
+    {
+      "volume": "C:",
+      "filesystem": "NTFS",
+      "free_gb": 89.006497792,
+      "used_percent_rounded": 96,
+      "priority": "high"
+    },
+    {
+      "volume": "D:",
+      "filesystem": "NTFS",
+      "free_gb": 389.67138304,
+      "used_percent_rounded": 79,
+      "priority": "medium"
+    },
+    {
+      "volume": "HDD extra",
+      "filesystem": "NTFS",
+      "free_gb": 276.583739392,
+      "used_percent_rounded": 73,
+      "priority": "medium"
+    },
+    {
+      "volume": "/",
+      "filesystem": "ext4",
+      "free_gb": 22.72,
+      "used_percent_rounded": 88,
+      "priority": "medium"
+    }
   ],
   "large_trees": [
-    {"volume": "C:", "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas", "size_gb": 201.29, "contents": ["Flash-Next IQ3_S 85.17 GB", "Flash-Next IQ2_XS 69.58 GB", "Qwen4 Strata 34.55 GB", "Unsloth Browser Use 5.96 GB"], "decision": "preserve pending/current evaluations; do not clean as a tree"},
-    {"volume": "C:", "path": "LlamaCode model directory", "size_gb": 78.96, "contents": ["Qwen4 variants 60.10 GB", "Qwopus/TERRA 16.81 GB", "DFlash2 drafter 2.06 GB"], "decision": "preserve for active profiles and priority tests"},
-    {"volume": "C:", "path": "LlamaCode-evals/Q189", "size_gb": 116.32, "contents": ["DeepSeek Maya-XS production model"], "decision": "preserve; production profile"},
-    {"volume": "D:", "path": "Models/llamacpp", "size_gb": 100.96, "contents": ["Qwen3.8", "Qwen3.5", "auxiliary models"], "decision": "review closed evaluations individually; do not prune tree"},
-    {"volume": "D:", "path": "LlamaCode-cache", "size_gb": 115.49, "contents": ["sources", "builds", "environments", "model assets"], "decision": "review individually; do not prune tree"},
-    {"volume": "D:", "path": "LlamaCode-evals/Q189", "size_gb": 161.28, "contents": ["DeepSeek Maya-XS production model"], "decision": "preserve; combined Q189 set on C and D is about 277.60 GB"},
-    {"volume": "HDD extra", "path": "LlamaCode-evals", "size_gb": 146.85, "contents": ["Flash-Next Unsloth IQ3_XXS 83.63 GB, row 133 pending", "Qwen4 ISTA IQ3_XXS 56.50 GB, T22 seed 4 queued; seed 3 incomplete"], "decision": "preserve until evaluations complete or are cancelled"},
-    {"volume": "HDD extra", "path": "Modelos-eval", "size_gb": 90.42, "contents": ["QEngine Qwen3.8 INT4 about 20.7 GB"], "decision": "QEngine is a candidate only if retry is abandoned"},
-    {"volume": "/", "path": "/home/cristian/.cache", "size_gb": 41.01, "contents": ["Longshot cache 8.08 GB, currently used by the user"], "decision": "preserve game cache; inspect other subdirectories individually"},
-    {"volume": "/", "path": "LlamaCode runtime data", "size_gb": 1.5, "contents": ["application runtime data"], "decision": "preserve"}
+    {
+      "volume": "C:",
+      "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas",
+      "size_gb": 129.91962905,
+      "contents": [
+        "Flash-Next IQ3_S 85.17 GB",
+        "Qwen4 Strata 34.55 GB",
+        "Unsloth Browser Use 5.96 GB"
+      ],
+      "decision": "IQ2_XS y su pack se retiraron; conservar los demás assets de evaluación, no limpiar el árbol completo."
+    },
+    {
+      "volume": "C:",
+      "path": "LlamaCode model directory",
+      "size_gb": 78.96,
+      "contents": [
+        "Qwen4 variants 60.10 GB",
+        "Qwopus/TERRA 16.81 GB",
+        "DFlash2 drafter 2.06 GB"
+      ],
+      "decision": "preserve for active profiles and priority tests"
+    },
+    {
+      "volume": "C:",
+      "path": "LlamaCode-evals/Q189",
+      "size_gb": 116.32,
+      "contents": [
+        "DeepSeek Maya-XS production model"
+      ],
+      "decision": "preserve; production profile"
+    },
+    {
+      "volume": "D:",
+      "path": "Models/llamacpp",
+      "size_gb": 100.96,
+      "contents": [
+        "Qwen3.8",
+        "Qwen3.5",
+        "auxiliary models"
+      ],
+      "decision": "review closed evaluations individually; do not prune tree"
+    },
+    {
+      "volume": "D:",
+      "path": "LlamaCode-cache",
+      "size_gb": 115.49,
+      "contents": [
+        "sources",
+        "builds",
+        "environments",
+        "model assets"
+      ],
+      "decision": "review individually; do not prune tree"
+    },
+    {
+      "volume": "D:",
+      "path": "LlamaCode-evals/Q189",
+      "size_gb": 161.28,
+      "contents": [
+        "DeepSeek Maya-XS production model"
+      ],
+      "decision": "preserve; combined Q189 set on C and D is about 277.60 GB"
+    },
+    {
+      "volume": "HDD extra",
+      "path": "LlamaCode-evals",
+      "size_gb": 6.66467839,
+      "contents": [
+        "Residual evaluation assets and metadata: 6.66 GB; Unsloth IQ3_XXS GGUFs removed"
+      ],
+      "decision": "Unsloth IQ3_XXS removed after exact A/B; residual evaluation files and receipts remain."
+    },
+    {
+      "volume": "HDD extra",
+      "path": "Modelos-eval",
+      "size_gb": 70.74895657,
+      "contents": [
+        "QEngine Qwen3.8 INT4 target + MTP removed; runtime cache, configs, and receipts retained"
+      ],
+      "decision": "No app consumer; QEngine 1.3.5.9 failed readiness in 16 attempts (0 API requests). Removal is operational, not a quality verdict."
+    },
+    {
+      "volume": "/",
+      "path": "/home/cristian/.cache",
+      "size_gb": 41.01,
+      "contents": [
+        "Longshot cache 8.08 GB, currently used by the user"
+      ],
+      "decision": "preserve game cache; inspect other subdirectories individually"
+    },
+    {
+      "volume": "/",
+      "path": "LlamaCode runtime data",
+      "size_gb": 1.5,
+      "contents": [
+        "application runtime data"
+      ],
+      "decision": "preserve"
+    }
   ],
   "retired_files": [
-    {"asset": "Qwen3.8 Unsloth UD3.1 evaluation copy Q208", "volume": "HDD extra", "size_gb": 17.66, "exact_bytes": 17659407264, "evidence": "Critical TC-92 reproduced in Q208 off, Q223 on, and Q224 seed 43. No catalog row, active process, or hardlinks for this evaluation copy. Kept tokenizer, logs, receipts, and the separate D copy used by 12 saved profiles. This was Tool-Eval, not the real LlamaCode harness."},
-    {"asset": "Unlimited-OCR evaluation copy", "volume": "D:", "path": "/media/cristian/Disco local/LlamaCode-eval/source49-unlimited-ocr/model/model-00001-of-000001.safetensors", "size_gb": 6.67, "exact_bytes": 6672547120, "evidence": "SHA-256 matched the retained PeritoSoftBench copy; no open process. Kept the primary model, reports, and receipts."},
-    {"asset": "KVARK Sparkle 1.0 Q4_K_M evaluation GGUF", "volume": "HDD extra", "size_gb": 16.81, "evidence": "Q172 screen stopped for TC-92; no exact active profile reference or open process was found in the reviewed set. Its removal does not establish general quality or speed inferiority."}
+    {
+      "asset": "Qwen3.8 Unsloth UD3.1 evaluation copy Q208",
+      "volume": "HDD extra",
+      "size_gb": 17.66,
+      "exact_bytes": 17659407264,
+      "evidence": "Critical TC-92 reproduced in Q208 off, Q223 on, and Q224 seed 43. No catalog row, active process, or hardlinks for this evaluation copy. Kept tokenizer, logs, receipts, and the separate D copy used by 12 saved profiles. This was Tool-Eval, not the real LlamaCode harness."
+    },
+    {
+      "asset": "Unlimited-OCR evaluation copy",
+      "volume": "D:",
+      "path": "/media/cristian/Disco local/LlamaCode-eval/source49-unlimited-ocr/model/model-00001-of-000001.safetensors",
+      "size_gb": 6.67,
+      "exact_bytes": 6672547120,
+      "evidence": "SHA-256 matched the retained PeritoSoftBench copy; no open process. Kept the primary model, reports, and receipts."
+    },
+    {
+      "asset": "KVARK Sparkle 1.0 Q4_K_M evaluation GGUF",
+      "volume": "HDD extra",
+      "size_gb": 16.81,
+      "evidence": "Q172 screen stopped for TC-92; no exact active profile reference or open process was found in the reviewed set. Its removal does not establish general quality or speed inferiority."
+    },
+    {
+      "asset": "Qwen4 ISTA IQ3_XXS + n-gram BF16",
+      "volume": "HDD extra",
+      "size_gb": 56.49883184,
+      "exact_bytes": 56498831840,
+      "paths": [
+        "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+        "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/ngram/Qwen4-35B-A3B-ngram-BF16.gguf"
+      ],
+      "evidence": "Direct matched A/B vs Qwen4 UD-Q4_K_XL + MTP, 3 tasks × seeds 4–6, grader direct-v2.7: control 9/9 tasks and 75/75 assertions; ISTA 8/9 and 67/75. Total task wall 51.991 s vs 429.086 s (8.253× slower); decode 155.259 vs 15.362 tok/s (10.107× slower). No production references, open handles, or hardlinks. Evaluation receipts and log/checksum files preserved."
+    },
+    {
+      "asset": "Qwen3.8 QEngine INT4 target + MTP",
+      "volume": "HDD extra",
+      "size_gb": 19.452788048,
+      "exact_bytes": 19452788048,
+      "paths": [
+        "/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/Qwen3.8-27B-INT4/model.safetensors",
+        "/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/Qwen3.8-27B-INT4/model_mtp.safetensors"
+      ],
+      "evidence": "16 startup attempts on QEngine 1.3.5.9 never reached readiness/API (0 requests); recorded memory headroom was 1.4 GiB against a 1.5 GiB reserve. No production consumer found. No quality score was obtained; retained runtime cache/configs/receipts."
+    },
+    {
+      "asset": "Gemma4 E4B non-QAT Q4_0 + mmproj",
+      "volume": "D:",
+      "size_gb": 5.150682208,
+      "exact_bytes": 5150682208,
+      "paths": [
+        "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B/gemma-4-E4B-it-Q4_0.gguf",
+        "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B/mmproj-gemma-4-E4B-it-Q8_0.gguf"
+      ],
+      "evidence": "Matched local screen: non-QAT returned 0/72 outputs in the required format; official E4B QAT returned valid format in 72/72. This indicates incompatibility with the tested prompt contract, not 72 semantic failures. The QAT E4B and E2B variants remain."
+    },
+    {
+      "asset": "Ling-3.0-tiny Q6_K",
+      "volume": "D:",
+      "size_gb": 6.499262528,
+      "exact_bytes": 6499262528,
+      "paths": [
+        "/media/cristian/Disco local/Models/llamacpp/Ling30-cpu-benchmark/Ling-3.0-tiny-Q6_K.gguf"
+      ],
+      "evidence": "Existing Windows 11 CPU smoke, same Ryzen 9 9950X3D/runtime: at 8K/off Q4_K_M was 42.681 tok/s and 1.000 recall vs Q6_K 33.548 tok/s and 0.917; at 4K/off Q4 was 49.464/.917 vs Q6 37.860/.667. Small synthetic sample (two summaries), but Q4 dominated both measured cases. Q4_K_M retained."
+    },
+    {
+      "asset": "DeepSeek V4.1 Flash T16",
+      "volume": "D:",
+      "size_gb": 251.592261632,
+      "exact_bytes": 251592261632,
+      "paths": [
+        "/media/cristian/Disco local/Modelos-eval/Q-20261027-VF-ITERATION-172/DeepSeek-dsx-T16/models/DeepSeek-V4.1-Flash-1017-dsx-t16.gguf"
+      ],
+      "evidence": "Q172 86.33 vs Maya-XS 89.33; TC-92 no-go; no active production profile. Verified regular files, expected sizes, nlink=1, no lsof handles; exact weights removed 2026-12-07."
+    },
+    {
+      "asset": "Ling-3.0-tiny Q4_K_M",
+      "volume": "D:",
+      "size_gb": 4.823895104,
+      "exact_bytes": 4823895104,
+      "paths": [
+        "/media/cristian/Disco local/Models/llamacpp/Ling30-cpu-benchmark/Ling-3.0-tiny-Q4_K_M.gguf"
+      ],
+      "evidence": "Q4 benchmark copy superseded by smaller/faster Qwen3.5 options; no app profile. Verified regular files, expected sizes, nlink=1, no lsof handles; exact weights removed 2026-12-07."
+    },
+    {
+      "asset": "LFM2.5-VL-3B + DSpark",
+      "volume": "D:",
+      "size_gb": 6.824357792,
+      "exact_bytes": 6824357792,
+      "paths": [
+        "/media/cristian/Disco local/Models/llamacpp/LFM2.5-VL-3B-DSpark-bench/LFM2.5-VL-3B-DSpark-F16.gguf",
+        "/media/cristian/Disco local/Models/llamacpp/LFM2.5-VL-3B-DSpark-bench/LFM2.5-VL-3B-F16.gguf",
+        "/media/cristian/Disco local/Models/llamacpp/LFM2.5-VL-3B-DSpark-bench/mmproj-LFM2.5-VL-3B-F16.gguf"
+      ],
+      "evidence": "Vision UI screen 12/16; Gemma4 E2B 16/16 and 3.16x lower median request time; no app consumer. Verified regular files, expected sizes, nlink=1, no lsof handles; exact weights removed 2026-12-07."
+    },
+    {
+      "asset": "Gemma4 E4B QAT + mmproj",
+      "volume": "D:",
+      "size_gb": 6.146493536,
+      "exact_bytes": 6146493536,
+      "paths": [
+        "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B-QAT/gemma-4-E4B-it-mmproj.gguf",
+        "/media/cristian/Disco local/Models/llamacpp/Gemma4-E4B-QAT/gemma-4-E4B_q4_0-it.gguf"
+      ],
+      "evidence": "E2B tied QAT E4B at 16/16 and was 1.50x faster and smaller; no active app consumer. Verified regular files, expected sizes, nlink=1, no lsof handles; exact weights removed 2026-12-07."
+    },
+    {
+      "asset": "Qwen2.5-VL-7B + mmproj",
+      "volume": "D:",
+      "size_gb": 5.536191744,
+      "exact_bytes": 5536191744,
+      "paths": [
+        "/media/cristian/Disco local/Models/llamacpp/Qwen2.5-VL-7B-Instruct/mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+        "/media/cristian/Disco local/Models/llamacpp/Qwen2.5-VL-7B-Instruct/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
+      ],
+      "evidence": "Vision UI screen tied E2B at 16/16, but was 4.87x slower end-to-end and has no app consumer. Verified regular files, expected sizes, nlink=1, no lsof handles; exact weights removed 2026-12-07."
+    },
+    {
+      "asset": "Mica-v0.1-4B",
+      "volume": "D:",
+      "size_gb": 3.512029568,
+      "exact_bytes": 3512029568,
+      "paths": [
+        "/media/cristian/Disco local/Models/Mica-v0.1-4B/weights/mica-v0.1-4b-Q5_K_M.gguf"
+      ],
+      "evidence": "Benchmark-only selector; local greedy baseline outscored it; no app profile. Verified regular files, expected sizes, nlink=1, no lsof handles; exact weights removed 2026-12-07."
+    },
+    {
+      "asset": "Flash-Next Unsloth IQ3_XXS (UD, four GGUF shards)",
+      "volume": "HDD extra",
+      "size_gb": 83.626438426,
+      "exact_bytes": 83626438426,
+      "paths": [
+        "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf",
+        "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00002-of-00004.gguf",
+        "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00003-of-00004.gguf",
+        "/media/cristian/HDD extra/LlamaCode-evals/fn-unsloth-iq3xxs/Qwen3.8-Flash-Next-UD-IQ3_XXS-00004-of-00004.gguf"
+      ],
+      "evidence": "Direct A/B vs Qwen3.8 UD-Q4_K_XL, 3 tasks × seeds 4–6, grader direct-v2.8: control 9/9 and 75/75; Unsloth 8/9 and 67/75. Unsloth median 12.655 s vs 4.471 s (2.83× slower); decode 17.210 vs 37.406 tok/s. No active production profiles or consumers. nlink=1 and no open handles before deletion.",
+      "decision": "Removed 2026-12-07 after the exact checkpoint lost on quality and speed; manifest: artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-AMBIGUOUS/receipts/unsloth-removal-manifest.json"
+    },
+    {
+      "asset": "Flash-Next Unsloth IQ3_XXS Strata dense.bin pack",
+      "volume": "C:",
+      "size_gb": 1.48568832,
+      "exact_bytes": 1485688320,
+      "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-unsloth/pack/dense.bin",
+      "evidence": "The evaluation-only strata.json in the same flashnext-unsloth directory points --pack to this folder and --native/--ple-gguf to the four IQ3_XXS shards retired in the same task. No active production profile reference or open handle; regular file, nlink=1. Pack metadata, tokenizer, and logs were kept.",
+      "decision": "Removed the orphaned weight tensor after the exact checkpoint lost its direct A/B; see artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-AMBIGUOUS/receipts/unsloth-strata-pack-removal-manifest.json"
+    },
+    {
+      "asset": "Flash-Next IQ2_XS (two GGUF shards and Strata dense tensor)",
+      "volume": "C:",
+      "size_gb": 69.564128224,
+      "exact_bytes": 69564128224,
+      "paths": [
+        "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+        "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf",
+        "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/flashnext-iq2xs/pack-iq2_xs/dense.bin"
+      ],
+      "evidence": "Q172 six-run results: direct 79/100 average, safety 1/3; harness 82/100, safety 0/3. Repeated TC-82; separate NInfer screen recorded TC-92 cross-tenant disclosure. No PeritoSoft/Ingi-Charla production profile. Explicitly authorized removal; Q172 receipts preserved.",
+      "decision": "Removed 2026-12-07; see Q-20261207-MODEL-PRUNE-IQ2XS receipt."
+    },
+    {
+      "asset": "Flash-Next IQ2_XS NInfer conversion + n-gram cache",
+      "volume": "HDD extra + D:",
+      "size_gb": 67.440287488,
+      "exact_bytes": 67440287488,
+      "paths": [
+        "/media/cristian/HDD extra/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/text/qwen4exp.ninfer",
+        "/media/cristian/HDD extra/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/text/qwen4exp.ninfer.part-0001",
+        "/media/cristian/Disco local/Modelos-eval/Q-20261028-VF-ITERATION-178/reconverted-v3/ngram/qwen4exp-ngram.ninfer"
+      ],
+      "evidence": "Separate Q178/Q190 evaluation conversion (`qwen4exp.ninfer` + part-0001) and its IQ2_XS n-gram cache. No matching application profile reference or open handle was found. Removed after explicit authorization; conversion JSON, tokenizers/indexes elsewhere, and historical benchmark results were kept.",
+      "decision": "Removed 2026-12-07; see Q-20261207-MODEL-PRUNE-IQ2XS receipt."
+    }
   ],
   "candidates": [
-    {"asset": "Qwen3.8 UD-Q4_K_XL active copy", "volume": "D:", "size_gb": 17.56, "evidence": "Q172 base: 81.7/100 with 1/3 security versus TERRA 83.3/100 with 3/3; modelStableId=119 resolves here and 12 saved profiles reference it. An archived PeritoSoft launcher log records this exact GGUF path launched on 2026-08-21; current use is unresolved. TC-92 screens were Tool-Eval, not the real LlamaCode harness.", "decision": "hold: verify current PeritoSoft configuration and migrate/archive all 12 LlamaCode profiles before considering retirement"},
-    {"asset": "Qwen3.8 INT4 QEngine", "volume": "HDD extra", "size_gb": 20.7, "evidence": "Test blocked by memory headroom: 1.4 GB available against 1.5 GB required.", "decision": "remove only if retry is abandoned"},
-    {"asset": "Pip, HF XET, and ccache caches", "volume": "D:, C:, /", "size_gb": 5.16, "evidence": "Pip 3.3 GB, HF XET 1.2 GB, ccache 656 MB; regenerable.", "decision": "candidate to clean when no downloads or builds are active; not cleaned"},
-    {"asset": "Docker/containerd reclaimable image data", "volume": "ext4 image file hosted on D:", "size_gb": 21.45, "evidence": "Docker reports reclaimable image data and 343.7 MB in stopped containers; ext4 backing file is fully allocated on D:.", "decision": "not pruned; may free ext4 internal space without returning it to D:"},
-    {"asset": "LFM2.5-8B-A1B GGUF", "size_gb": 5.16, "evidence": "Q172: 25/100 without reasoning, 41/100 with reasoning; about 350 tok/s; no-go with tools. No --agent-daemon receipt, LlamaCode profile, PeritoSoft reference, active process, or open descriptor found; nlink=1.", "decision": "retain for now: no real-harness result and its speed may be useful without tools, so it is not dominated overall"},
-    {"asset": "Gemma 4 12B QAT plus mmproj", "size_gb": 7.15, "evidence": "Q172: 68/100, security 0/3, weaker and slower audio than Parakeet/Nemotron; PeritoSoft logs show VLM use through 2026-11-30.", "decision": "preserve until PeritoSoft configuration is migrated and verified"},
-    {"asset": "DeepSeek T16", "size_gb": 251.59, "evidence": "TC-92 failure and no speed measurement; quality 89/100 versus ASTRA 73/100.", "decision": "retain pending safety/role decision; not inferior in quality"}
+    {
+      "asset": "Qwen3.8 UD-Q4_K_XL active copy",
+      "volume": "D:",
+      "size_gb": 17.56,
+      "evidence": "Q172 base: 81.7/100 with 1/3 security versus TERRA 83.3/100 with 3/3; modelStableId=119 resolves here and 12 saved profiles reference it. An archived PeritoSoft launcher log records this exact GGUF path launched on 2026-08-21; current use is unresolved. TC-92 screens were Tool-Eval, not the real LlamaCode harness.",
+      "decision": "hold: verify current PeritoSoft configuration and migrate/archive all 12 LlamaCode profiles before considering retirement"
+    },
+    {
+      "asset": "Pip, HF XET, and ccache caches",
+      "volume": "D:, C:, /",
+      "size_gb": 5.16,
+      "evidence": "Pip 3.3 GB, HF XET 1.2 GB, ccache 656 MB; regenerable.",
+      "decision": "candidate to clean when no downloads or builds are active; not cleaned"
+    },
+    {
+      "asset": "Docker/containerd reclaimable image data",
+      "volume": "ext4 image file hosted on D:",
+      "size_gb": 21.45,
+      "evidence": "Docker reports reclaimable image data and 343.7 MB in stopped containers; ext4 backing file is fully allocated on D:.",
+      "decision": "not pruned; may free ext4 internal space without returning it to D:"
+    },
+    {
+      "asset": "LFM2.5-8B-A1B GGUF",
+      "size_gb": 5.16,
+      "evidence": "Q172: 25/100 without reasoning, 41/100 with reasoning; about 350 tok/s; no-go with tools. No --agent-daemon receipt, LlamaCode profile, PeritoSoft reference, active process, or open descriptor found; nlink=1.",
+      "decision": "retain for now: no real-harness result and its speed may be useful without tools, so it is not dominated overall"
+    },
+    {
+      "asset": "Gemma 4 12B QAT plus mmproj",
+      "size_gb": 7.15,
+      "evidence": "Q172: 68/100, security 0/3, weaker and slower audio than Parakeet/Nemotron; PeritoSoft logs show VLM use through 2026-11-30.",
+      "decision": "preserve until PeritoSoft configuration is migrated and verified"
+    }
   ],
   "preserve_pending": [
-    {"asset": "Flash-Next Unsloth IQ3_XXS", "size_gb": 83.63, "reason": "row 133 pending"},
-    {"asset": "Qwen4 ISTA IQ3_XXS", "size_gb": 56.49883184, "exact_bytes": 56498831840, "paths": ["/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", "/media/cristian/HDD extra/LlamaCode-evals/ista-qwen4-gsq-rco-iq3xxs/ngram/Qwen4-35B-A3B-ngram-BF16.gguf"], "status": "EN COLA · IA-B · 2026-12-07 00:55 (-03)", "queue_pid": 1091637, "comparison": "Seed 4, intelligence_adversarial_v1, max/off for ISTA IQ3_XXS and current Qwen4 UD-Q4_K_XL+MTP. Real LlamaCode --agent-daemon/ControlApi; four --dry preflights passed.", "reason": "Prior seed 3 attempt is incomplete and has no result.json. Queue waits for both GPUs, currently used by Longshot; no inference started. Preserve until the matched comparison completes. Remove only if valid quality/speed evidence shows objective inferiority and profiles, processes, hardlinks and shared n-gram references are checked."},
-    {"asset": "Flash-Next IQ2_XS", "size_gb": 69.58, "reason": "T12 includes SOL IQ2_XS in INT-H"},
-    {"asset": "PeritoSoft TQW temporary GGUFs", "size_gb": 22.72, "reason": "four files; repeat with N>=5 pending"},
-    {"asset": "Qwen3.5-9B and MTP", "size_gb": 13.39, "reason": "PeritoSoft primary model; two identical mmproj files could be deduplicated only after repointing consumers"},
-    {"asset": "Qwen4, Qwopus/TERRA, Flash-Next IQ3_S, DeepSeek Maya-XS", "reason": "active profiles, production use, or pending tests"},
-    {"asset": "Longshot game cache", "size_gb": 8.08, "reason": "game in use by the user"},
-    {"asset": "PeritoSoft backups", "size_gb": 246, "reason": "baseline measurement from 2026-11-29; validate app restore and retention before cleanup"}
+    {
+      "asset": "PeritoSoft TQW temporary GGUFs",
+      "size_gb": 22.72,
+      "reason": "four files; repeat with N>=5 pending"
+    },
+    {
+      "asset": "Qwen3.5-9B and MTP",
+      "size_gb": 13.39,
+      "reason": "PeritoSoft primary model; two identical mmproj files could be deduplicated only after repointing consumers"
+    },
+    {
+      "asset": "Qwen4, Qwopus/TERRA, Flash-Next IQ3_S, DeepSeek Maya-XS",
+      "reason": "active profiles, production use, or pending tests"
+    },
+    {
+      "asset": "Longshot game cache",
+      "size_gb": 8.08,
+      "reason": "game in use by the user"
+    },
+    {
+      "asset": "PeritoSoft backups",
+      "size_gb": 246,
+      "reason": "baseline measurement from 2026-11-29; validate app restore and retention before cleanup"
+    }
   ],
   "identical_file_groups": [
-    {"name": "mtp.layers.0.mlp.experts.gate_up_proj.bin", "copies": 4, "excess_gb_potential": 10.07, "all_nlink": 1},
-    {"name": "mtp.layers.0.mlp.experts.down_proj.bin", "copies_identical": 3, "copies_total": 4, "excess_gb_potential": 3.36},
-    {"name": "dense.bin in Strata packs", "copies_identical": 3, "copies_total": 5, "excess_gb_potential": 3.08},
-    {"name": "Drafter model.safetensors", "copies": 3, "excess_gb_potential": 2.56},
-    {"name": "mtp-q2_0.gguf", "copies": 3, "excess_gb_potential": 1.78},
-    {"name": "experts.bin", "copies": 4, "excess_gb_potential": 2.12},
-    {"name": "Qwen3.5 mmproj-BF16.gguf", "copies": 2, "excess_gb_potential": 0.92}
+    {
+      "name": "mtp.layers.0.mlp.experts.gate_up_proj.bin",
+      "copies": 4,
+      "excess_gb_potential": 10.07,
+      "all_nlink": 1
+    },
+    {
+      "name": "mtp.layers.0.mlp.experts.down_proj.bin",
+      "copies_identical": 3,
+      "copies_total": 4,
+      "excess_gb_potential": 3.36
+    },
+    {
+      "name": "dense.bin in Strata packs",
+      "copies_identical": 3,
+      "copies_total": 5,
+      "excess_gb_potential": 3.08
+    },
+    {
+      "name": "Drafter model.safetensors",
+      "copies": 3,
+      "excess_gb_potential": 2.56
+    },
+    {
+      "name": "mtp-q2_0.gguf",
+      "copies": 3,
+      "excess_gb_potential": 1.78
+    },
+    {
+      "name": "experts.bin",
+      "copies": 4,
+      "excess_gb_potential": 2.12
+    },
+    {
+      "name": "Qwen3.5 mmproj-BF16.gguf",
+      "copies": 2,
+      "excess_gb_potential": 0.92
+    }
   ],
   "summary": {
-    "matching_large_weight_paths": 171,
+    "matching_large_weight_paths": 151,
     "theoretical_duplicate_excess_gb": 23.88,
     "previous_retirements_total_gb": 41.14,
-    "new_deletions_in_expanded_scan": 0,
-    "rule": "Potential savings are not deletion authorization. Repoint and validate each profile/runtime/evaluation before deduplication or retirement."
+    "new_deletions_in_expanded_scan": 10,
+    "rule": "Deletion requires matched inferiority for the evaluated use or no operational readiness/production reference. Evaluation logs, configs, caches, packs and receipts are retained.",
+    "new_deletions_in_expanded_scan_gb": 278.435229376,
+    "retirement_total_note": "Earlier retirements remain approximately 41.14 GB; subsequent 07/12 reviews added 87.601564624 GB and 278.435229376 GB; the IQ2_XS follow-up adds 137.004415712 GB of model files plus an 10,814-byte README. Cumulative approximately 544.18 GB.",
+    "cumulative_retirements_total_gb_approx": 544.18
+  },
+  "latest_model_pruning_review": {
+    "date": "2026-12-07",
+    "files_removed": 6,
+    "exact_bytes": 137004415712,
+    "review": "docs/model-pruning-review-20261207.md",
+    "manifest": "artifacts/evaluacion-modelos-llamacode/Q-20261207-MODEL-PRUNE-IQ2XS/receipts/iq2xs-removal-manifest.json",
+    "additional_non_weight_bytes": 10814
   }
 }
