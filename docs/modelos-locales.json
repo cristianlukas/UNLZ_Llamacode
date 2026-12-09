@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-08",
-  "updated_by": "IA-B",
+  "updated_at": "2026-12-09",
+  "updated_by": "Codex",
   "units": {
     "bytes": "exact file lengths from stat",
     "gb": "decimal GB (1 GB = 1,000,000,000 bytes)"
@@ -13,19 +13,19 @@
       "/media/cristian/HDD extra (NTFS)",
       "/home/cristian under / (ext4)"
     ],
-    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. The small Unsloth companion shard previously added manually was removed with the exact four-shard evaluation checkpoint on 2026-12-07. Its associated Strata dense.bin pack was also removed after verifying that its config pointed only to those shards. Selective T31 reconciliation on 2026-12-08: removed two Q4_K_XL file paths and added Q5_K_XL shards plus its BF16 engram PLE; the rest was not globally rescanned.",
+    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. The small Unsloth companion shard previously added manually was removed with the exact four-shard evaluation checkpoint on 2026-12-07. Its associated Strata dense.bin pack was also removed after verifying that its config pointed only to those shards. Selective T31 reconciliation on 2026-12-08: removed two Q4_K_XL file paths and added Q5_K_XL shards plus its BF16 engram PLE; the rest was not globally rescanned. Duplicate audit 2026-12-09: same-volume identical payloads were consolidated by hardlink while preserving paths; one retired IQ2_XS dense.bin copy on HDD extra was removed after SHA-256 verification. Continuación 2026-12-09, por indicación del usuario: se conservaron dependencias productivas de PeritoSoft/Ingi-Charla/LlamaCode; se retiraron variantes y artefactos de evaluación cerrados sin referencias en perfiles actuales. El paquete Qwen4 Strata perdió también los dos pesos .strata asociados, fuera del EFU.",
     "grouping": "Files are grouped by their containing directory. A model package may span directories; group totals are stored-file totals for that directory, not a promise that each directory is one model.",
     "excluded": "Unrelated graphics/game shader caches and generic binaries; Windows/Steam/Xbox system/game trees were pruned. Docker image contents were not unpacked into per-file model entries.",
-    "limitations": "This is a large-weight inventory, not a complete catalog of every small model/config/tokenizer. Files below 100 MB are generally omitted; the 10.9 MB companion shard and associated Strata dense.bin pack were removed with the Flash-Next Unsloth IQ3_XXS evaluation group. Apparent byte totals count each path and are not deduplicated by content; this list does not imply any asset is safe to delete.",
+    "limitations": "This is a large-weight inventory, not a complete catalog of every small model/config/tokenizer. Files below 100 MB are generally omitted; the 10.9 MB companion shard and associated Strata dense.bin pack were removed with the Flash-Next Unsloth IQ3_XXS evaluation group. Apparent byte totals count each path and are not deduplicated by content; this list does not imply any asset is safe to delete. Byte totals remain a sum by path and include hardlink aliases; physical unique-by-inode bytes and savings are recorded in docs/model-pruning-review-20261209.md. Esta revisión retiró pesos experimentales y una variante Qwen4 sin referencias actuales; los resultados, logs, tokenizers pequeños y .inp/.out no se borraron. El archivo fuente Encontrados.efu se mantiene como snapshot original.",
     "gpu": "T31 only registered the Q5 profile and removed unused Q4 files after process/handle checks; no inference or GPU use."
   },
   "summary": {
-    "raw_large_candidate_paths": 169,
-    "filtered_weight_and_model_asset_files": 105,
-    "directory_groups": 73,
+    "raw_large_candidate_paths": 168,
+    "filtered_weight_and_model_asset_files": 91,
+    "directory_groups": 61,
     "excluded_generic_bin_paths": 57,
-    "total_bytes": 680185915329,
-    "total_gb_decimal": 680.185915329,
+    "total_bytes": 612794640593,
+    "total_gb_decimal": 612.794640593,
     "volume_summary": [
       {
         "volume": "/",
@@ -36,24 +36,24 @@
       },
       {
         "volume": "C:",
-        "file_count": 48,
-        "group_count": 33,
-        "total_bytes": 331640699438,
-        "total_gb_decimal": 331.640699438
+        "file_count": 43,
+        "group_count": 30,
+        "total_bytes": 283885366398,
+        "total_gb_decimal": 283.885366398
       },
       {
         "volume": "D:",
-        "file_count": 37,
-        "group_count": 24,
-        "total_bytes": 241222172741,
-        "total_gb_decimal": 241.222172741
+        "file_count": 32,
+        "group_count": 19,
+        "total_bytes": 228130081829,
+        "total_gb_decimal": 228.130081829
       },
       {
         "volume": "HDD extra",
-        "file_count": 16,
-        "group_count": 12,
-        "total_bytes": 105199121840,
-        "total_gb_decimal": 105.19912184
+        "file_count": 12,
+        "group_count": 8,
+        "total_bytes": 98655271056,
+        "total_gb_decimal": 98.655271056
       }
     ]
   },
@@ -174,28 +174,6 @@
     },
     {
       "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-IQ4_XS",
-      "group_name": "UD-IQ4_XS",
-      "file_count": 2,
-      "total_bytes": 32036540704,
-      "total_gb_decimal": 32.036540704,
-      "files": [
-        {
-          "name": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
-          "size_bytes": 20516282464,
-          "size_gb_decimal": 20.516282464
-        },
-        {
-          "name": "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
-          "size_bytes": 11520258240,
-          "size_gb_decimal": 11.52025824
-        }
-      ]
-    },
-    {
-      "volume": "C:",
       "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/PeritoSoft",
       "group_name": "PeritoSoft",
       "file_count": 4,
@@ -298,22 +276,6 @@
     },
     {
       "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/qwen4-strata",
-      "group_name": "qwen4-strata",
-      "file_count": 1,
-      "total_bytes": 11520226288,
-      "total_gb_decimal": 11.520226288,
-      "files": [
-        {
-          "name": "Qwen4-35B-A3B-PLE-Q4.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/qwen4-strata/Qwen4-35B-A3B-PLE-Q4.gguf",
-          "size_bytes": 11520226288,
-          "size_gb_decimal": 11.520226288
-        }
-      ]
-    },
-    {
-      "volume": "C:",
       "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/PeritoSoftBench/models/Unlimited-OCR",
       "group_name": "Unlimited-OCR",
       "file_count": 1,
@@ -325,28 +287,6 @@
           "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/PeritoSoftBench/models/Unlimited-OCR/model-00001-of-000001.safetensors",
           "size_bytes": 6672547120,
           "size_gb_decimal": 6.67254712
-        }
-      ]
-    },
-    {
-      "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/.cache/LlamaCode/Q191-s2s-20261030/models/qwen3-tts",
-      "group_name": "qwen3-tts",
-      "file_count": 2,
-      "total_bytes": 4198566048,
-      "total_gb_decimal": 4.198566048,
-      "files": [
-        {
-          "name": "qwen-talker-1.7b-customvoice-BF16.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/.cache/LlamaCode/Q191-s2s-20261030/models/qwen3-tts/qwen-talker-1.7b-customvoice-BF16.gguf",
-          "size_bytes": 3839585664,
-          "size_gb_decimal": 3.839585664
-        },
-        {
-          "name": "qwen-tokenizer-12hz-BF16.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/.cache/LlamaCode/Q191-s2s-20261030/models/qwen3-tts/qwen-tokenizer-12hz-BF16.gguf",
-          "size_bytes": 358980384,
-          "size_gb_decimal": 0.358980384
         }
       ]
     },
@@ -852,22 +792,6 @@
     },
     {
       "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-8B-A1B",
-      "group_name": "LFM2.5-8B-A1B",
-      "file_count": 1,
-      "total_bytes": 5155564768,
-      "total_gb_decimal": 5.155564768,
-      "files": [
-        {
-          "name": "LFM2.5-8B-A1B-Q4_K_M.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/LFM2.5-8B-A1B/LFM2.5-8B-A1B-Q4_K_M.gguf",
-          "size_bytes": 5155564768,
-          "size_gb_decimal": 5.155564768
-        }
-      ]
-    },
-    {
-      "volume": "D:",
       "location": "/media/cristian/Disco local/Models/ASTRA-IQ3_S-calibrated-20261006/data/mtp/tensors",
       "group_name": "tensors",
       "file_count": 2,
@@ -934,22 +858,6 @@
     },
     {
       "volume": "D:",
-      "location": "/media/cristian/Disco local/Modelos-eval/Q-20261017-LLAMACPP-MTP-CODING-FOLLOWUP",
-      "group_name": "Q-20261017-LLAMACPP-MTP-CODING-FOLLOWUP",
-      "file_count": 1,
-      "total_bytes": 4137429120,
-      "total_gb_decimal": 4.13742912,
-      "files": [
-        {
-          "name": "mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
-          "path": "/media/cristian/Disco local/Modelos-eval/Q-20261017-LLAMACPP-MTP-CODING-FOLLOWUP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
-          "size_bytes": 4137429120,
-          "size_gb_decimal": 4.13742912
-        }
-      ]
-    },
-    {
-      "volume": "D:",
       "location": "/media/cristian/Disco local/Models/llamacpp/Qwen3.5-4B",
       "group_name": "Qwen3.5-4B",
       "file_count": 2,
@@ -967,22 +875,6 @@
           "path": "/media/cristian/Disco local/Models/llamacpp/Qwen3.5-4B/Qwen3.5-4B-Q4_K_M.gguf",
           "size_bytes": 2834975040,
           "size_gb_decimal": 2.83497504
-        }
-      ]
-    },
-    {
-      "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/llamacpp/Spark-X2.5-4B",
-      "group_name": "Spark-X2.5-4B",
-      "file_count": 1,
-      "total_bytes": 2600224352,
-      "total_gb_decimal": 2.600224352,
-      "files": [
-        {
-          "name": "Spark-X2.5-4B-Q4_K_M.gguf",
-          "path": "/media/cristian/Disco local/Models/llamacpp/Spark-X2.5-4B/Spark-X2.5-4B-Q4_K_M.gguf",
-          "size_bytes": 2600224352,
-          "size_gb_decimal": 2.600224352
         }
       ]
     },
@@ -1051,22 +943,6 @@
         {
           "name": "mtp-q2_0.gguf",
           "path": "/media/cristian/Disco local/Models/ASTRA-IQ3_S-calibrated-20261006/data/mtp/mtp-q2_0.gguf",
-          "size_bytes": 889017216,
-          "size_gb_decimal": 0.889017216
-        }
-      ]
-    },
-    {
-      "volume": "D:",
-      "location": "/media/cristian/Disco local/Models/FlashNext-IQ3XXS-ISTA-Strata-eval-20261009/strata-data/mtp",
-      "group_name": "mtp",
-      "file_count": 1,
-      "total_bytes": 889017216,
-      "total_gb_decimal": 0.889017216,
-      "files": [
-        {
-          "name": "mtp-q2_0.gguf",
-          "path": "/media/cristian/Disco local/Models/FlashNext-IQ3XXS-ISTA-Strata-eval-20261009/strata-data/mtp/mtp-q2_0.gguf",
           "size_bytes": 889017216,
           "size_gb_decimal": 0.889017216
         }
@@ -1187,22 +1063,6 @@
       ]
     },
     {
-      "volume": "D:",
-      "location": "/media/cristian/Disco local/LlamaCode-cache/embeddinggemma2-eval",
-      "group_name": "embeddinggemma2-eval",
-      "file_count": 1,
-      "total_bytes": 309855456,
-      "total_gb_decimal": 0.309855456,
-      "files": [
-        {
-          "name": "embeddinggemma-2-Q8_0.gguf",
-          "path": "/media/cristian/Disco local/LlamaCode-cache/embeddinggemma2-eval/embeddinggemma-2-Q8_0.gguf",
-          "size_bytes": 309855456,
-          "size_gb_decimal": 0.309855456
-        }
-      ]
-    },
-    {
       "volume": "HDD extra",
       "location": "/media/cristian/HDD extra/Models/LlamaCodeEval/Q-20261020-VF-20261019-01/strata-data/mtp/tensors",
       "group_name": "tensors",
@@ -1248,38 +1108,6 @@
     },
     {
       "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/LlamaCode-evals/Q211-qwen38-iq3s-mtp/draft",
-      "group_name": "draft",
-      "file_count": 1,
-      "total_bytes": 2664610336,
-      "total_gb_decimal": 2.664610336,
-      "files": [
-        {
-          "name": "qwen38-mtp-outq4_K-expsq4_K.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/Q211-qwen38-iq3s-mtp/draft/qwen38-mtp-outq4_K-expsq4_K.gguf",
-          "size_bytes": 2664610336,
-          "size_gb_decimal": 2.664610336
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/Models/LlamaCodeEval/Q-20261020-VF-20261019-01/strata-data/packs/iq2_xs",
-      "group_name": "iq2_xs",
-      "file_count": 1,
-      "total_bytes": 1538035200,
-      "total_gb_decimal": 1.5380352,
-      "files": [
-        {
-          "name": "dense.bin",
-          "path": "/media/cristian/HDD extra/Models/LlamaCodeEval/Q-20261020-VF-20261019-01/strata-data/packs/iq2_xs/dense.bin",
-          "size_bytes": 1538035200,
-          "size_gb_decimal": 1.5380352
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
       "location": "/media/cristian/HDD extra/Models/LlamaCodeEval/Q-20261020-VF-20261019-01/strata-data/packs/coder-iq1_m",
       "group_name": "coder-iq1_m",
       "file_count": 1,
@@ -1296,22 +1124,6 @@
     },
     {
       "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/LlamaCode-evals/Q245-RIDGEFILL/projector-cache",
-      "group_name": "projector-cache",
-      "file_count": 1,
-      "total_bytes": 1452188032,
-      "total_gb_decimal": 1.452188032,
-      "files": [
-        {
-          "name": "ridgefill-projector-qwen3.8-27b-i8-S16.gguf",
-          "path": "/media/cristian/HDD extra/LlamaCode-evals/Q245-RIDGEFILL/projector-cache/ridgefill-projector-qwen3.8-27b-i8-S16.gguf",
-          "size_bytes": 1452188032,
-          "size_gb_decimal": 1.452188032
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
       "location": "/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/qengine-cache/dflash2",
       "group_name": "dflash2",
       "file_count": 1,
@@ -1323,22 +1135,6 @@
           "path": "/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/qengine-cache/dflash2/model.safetensors",
           "size_bytes": 1280633960,
           "size_gb_decimal": 1.28063396
-        }
-      ]
-    },
-    {
-      "volume": "HDD extra",
-      "location": "/media/cristian/HDD extra/Models/LlamaCodeEval/Q-20261020-VF-20261019-01/strata-data/mtp",
-      "group_name": "mtp",
-      "file_count": 1,
-      "total_bytes": 889017216,
-      "total_gb_decimal": 0.889017216,
-      "files": [
-        {
-          "name": "mtp-q2_0.gguf",
-          "path": "/media/cristian/HDD extra/Models/LlamaCodeEval/Q-20261020-VF-20261019-01/strata-data/mtp/mtp-q2_0.gguf",
-          "size_bytes": 889017216,
-          "size_gb_decimal": 0.889017216
         }
       ]
     },
