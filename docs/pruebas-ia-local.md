@@ -921,7 +921,7 @@ Se retiró sólo la copia redundante de Unlimited-OCR en `/media/cristian/Disco 
 | Cache HF XET en `C/Users/cristian/.cache/huggingface/xet` | 1,2 GB | Parcial de descarga regenerable; candidato a limpieza. No borrado. |
 | ccache en `/home/cristian/.cache/ccache` | 656 MB | Regenerable; candidato a limpieza. No borrado. Los tres anteriores suman unos 5,16 GB. |
 | Imágenes Docker/containerd reclamables | 21,45 GB (+ 343,7 MB en contenedores detenidos) | Hay cuatro contenedores detenidos; el ext4 de 96 GB está completamente asignado como archivo en D. Podar sólo liberaría espacio interno del ext4, no está confirmado que devuelva espacio al volumen D. No se borró. |
-| TQW de PeritoSoft: cuatro GGUF temporales `tmp_tqw_phase2_*` | 22,72 GB | Ignorados por Git y sin uso abierto, pero el plan deja pendiente repetir N≥5; conservar. |
+| TQW de PeritoSoft: cuatro rutas GGUF temporales `tmp_tqw_phase2_*` | 5,68 GB físicos (22,72 GB por ruta) | SHA-256 idéntico en las cuatro; las rutas comparten un único contenido por hardlinks. Conservar para repetir N≥5. Antes de regenerar `r1`/`r2`, reemplazar sus hardlinks por archivos nuevos para no sobrescribir el inode compartido. |
 | Qwen3.8 Unsloth UD3.1 (Q208, copia evaluativa de HDD extra) | 17,66 GB | **GGUF retirado** tras 3 fallos críticos TC-92 (Q208 apagado, Q223 encendido seed42, Q224 seed43). La copia activa de 17,56 GB en D está ligada por `modelStableId=119` a 12 perfiles; un log archivado de PeritoSoft registra un lanzamiento histórico del mismo archivo el 21/08. No considerarla libre de uso hasta verificar la configuración actual/migración. Informes y tokenizer preservados. Los fallos fueron pruebas aisladas de Tool-Eval; no constituyen Q172 válido ni comparación del harness real de LlamaCode. |
 | Qwen3.8 Flash-Next Unsloth IQ3_XXS (fila 133) | 83,6 GB | Sigue pendiente; conservar. |
 | Qwen4 ISTA IQ3_XXS | 56,50 GB | El intento previo seed 3 no dejó `result.json` y no cuenta como puntaje. Seed 4 ADV v1 máximo/apagado frente al Qwen4 actual quedó en cola para el harness real; conservar hasta completar la comparación. |
@@ -1102,7 +1102,7 @@ Revisé los archivos grandes recientes en C, D y HDD extra, más procesos, unida
 
 Se conservaron los índices y directorios `source-bf16`/`source-fp8` porque el script de reanudación los comprueba y omite la cuantización cuando ya existe el índice del candidato. Cada carpeta lleva `PAYLOAD_PRUNED.txt`: ya no es un checkpoint de origen completo. Si se necesitara volver a cuantizar desde cero, habría que descargar otra vez la fuente BF16. El manifiesto con cada ruta, bytes y hardlink previo está en `/media/cristian/Disco local/Modelos-eval/Qwen4-Lulakien-W4A16-T27/source-prune-manifest-20261208.json`.
 
-No borré la base viva ni el backup recientes de PeritoSoft. Tampoco borré el instalador de GTA de 158.281.613.312 bytes: es ajeno a IA y de usuario. El archivo de respaldo de containerd en D (156.766.306.304 bytes) contiene imágenes previas; se conservó porque incluye la imagen vLLM de T27 y capas ajenas. Los modelos Q5 de T26 y W4A16 de T27 no se clasifican como inferiores: T26 sigue bloqueada y T27 continúa pausada por pedido del usuario. Próximo paso de T27 al reanudar: APAGADO seed 8 con el candidato ya generado.
+No borré la base viva ni el backup recientes de PeritoSoft. Tampoco borré el instalador de GTA de 158.281.613.312 bytes: es ajeno a IA y de usuario. El archivo de respaldo de containerd en D (156.766.306.304 bytes) contiene imágenes previas; se conservó porque incluye la imagen vLLM de T27 y capas ajenas. Los modelos Q5 de T26 y W4A16 de T27 se conservan: T26 mostró un intercambio entre modos y T27 recomendó W4A16 sólo para APAGADO en ADV v1; ver sus resultados arriba.
 
 
 ### T30 · poda de imágenes Docker y revisión de compactación (2026-12-08)
@@ -1113,4 +1113,37 @@ Conservé la imagen `v0.3.0-local` y el baseline stock para la repetición Flash
 
 El espacio ext4 disponible subió 1.950.363.648 B (15.084.752.896 → 17.035.116.544), pero D conservó exactamente 130.850.320.384 B libres y el archivo `/media/cristian/Disco local/.llamacode-containerd.ext4` sigue con 156.766.306.304 B asignados. `fstrim` informó 24.353.222.656 B, sin cambiar la asignación del archivo. El montaje es NTFS3 con `prealloc`; una prueba aislada de agujero falló porque NTFS3 no acepta `fallocate` con keep-size bajo esta configuración. No reduje el sistema ext4 ni alteré el archivo. La compactación física queda para IA-A, que debe evaluar conversión/migración offline sin perder la capacidad del almacén.
 
-Manifiesto anterior a la poda y mediciones posteriores: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/docker-cleanup-20261208/manifest-before.json`. T27 queda en pausa hasta que termine esta transferencia; al reanudar se ejecutará APAGADO seed 8 con el harness real.
+Manifiesto anterior a la poda y mediciones posteriores: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/docker-cleanup-20261208/manifest-before.json`. T27 ya está completa; APAGADO seed 8 se ejecutó con el harness real y está registrado arriba.
+
+### T32 · Qwen4 Q5_K_XL: DFlash2 Q8_0 vs MTP 1207 vs sin speculative (2026-12-08)
+
+Prueba corta con LlamaCode 0.1.135 en `--agent-daemon`/ControlApi y la suite `llamacode_local_coding_smoke` (tres tareas: `python_parse_logs`, `debug_race_condition` y `small_refactor_plan`; seis criterios). Misma semilla 10, Qwen4 Q5_K_XL, PLE BF16, contexto 49.152, KV F16 y sampling para las seis corridas. El runner verificó `Pensar=true` en MÁXIMO y `Pensar=false` en APAGADO. DFlash2 usó el runtime experimental aislado de llama.cpp, PR upstream #33695, commit `a659fb2e6`, drafter Q8_0 y `n-max=5`. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
+
+| Configuración | Modo | Calidad | Tiempo total | Promedio | Estado |
+|---|---|---:|---:|---:|---|
+| Sin speculative | MÁXIMO | 5/6 | 1.421,961 s | 30,89 tok/s | Válido; falló `validación` |
+| MTP 1207 | MÁXIMO | 5/6 | 1.145,018 s | 24,22 tok/s | Válido; falló `validación` |
+| DFlash2 Q8_0 | MÁXIMO | **6/6** | **543,234 s** | 17,79 tok/s | Válido; sin fallos |
+| Sin speculative | APAGADO | 6/6 | 284,228 s | 47,01 tok/s | Válido; sin fallos |
+| MTP 1207 | APAGADO | 6/6 | **192,158 s** | 32,55 tok/s | Válido; sin fallos |
+| DFlash2 Q8_0 | APAGADO | 6/6 | 252,200 s | 13,79 tok/s | Válido; sin fallos |
+
+Todas las corridas terminaron sin timeout ni fallo de transporte. En MÁXIMO, DFlash2 obtuvo un criterio más que los otros dos perfiles y redujo el tiempo total 61,8% frente a sin speculative y 52,6% frente a MTP; su promedio tok/s fue menor. En APAGADO, los tres empataron 6/6: DFlash2 fue 11,3% más rápido que sin speculative por tiempo total, pero 31,2% más lento que MTP. Es una sola semilla y una suite breve: no demuestra un ganador general ni justifica retirar perfiles. Recibos y logs: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t32-qwen4-dflash2/`.
+
+### T33 · QEngine 2.1.0 / Qwen4 A-KF (2026-12-09, HECHO)
+
+La fila 207 propone Qwen4-35B-A3B A-KF (expertos KF4, capas densas INT8) con QEngine y DFlash2. El autor informa 391 tok/s en prosa y ~600 tok/s en código, KL 0,0717 y top-1 90% contra BF16 sobre 35 documentos/71,6K tokens. Su ficha atribuye esos números a QEngine 1.7.2 + DFlash2 y 3 RTX 3090 con P2P, no a la versión 2.1.0 ni a tareas de LlamaCode. La licencia MIT corresponde al motor; el checkpoint y su ficha no declaran licencia propia para los pesos (DFlash2 incluye su licencia). No volver a descargar ni promover A-KF sin aclarar los términos de sus pesos.
+
+Corrida local con LlamaCode 0.1.135 `--agent-daemon`/ControlApi, `llamacode_local_coding_smoke` (tres tareas, seis criterios), semilla 10 y el mismo `harnessSpecHash` (`sha256:7312f5936cb6543311431d58a2adc636ecc51b0061948ecf67672d2b66b11331`) en las seis corridas. Se verificó `Pensar=true` en MÁXIMO y `Pensar=false` en APAGADO. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
+
+| Variante | Contexto/runtime | MÁXIMO | APAGADO | Validez |
+|---|---|---:|---:|---|
+| Qwen4 Q5_K_XL + DFlash2, T32 | 49.152; llama.cpp | 6/6 · 543,234 s | 6/6 · 252,200 s | Sin timeout ni error de transporte |
+| Qwen4 W4A16 + DFlash2, corrida T33 | 36.864; vLLM TP2 | 5/6 · 64,186 s | 6/6 · 20,048 s | MÁXIMO falló `validación`; sin timeout ni error de transporte |
+| Qwen4 A-KF + DFlash2, QEngine 2.1.0 | 49.152; TP2/D3 | 5/6 · 140,334 s | 6/6 · 21,786 s | MÁXIMO falló `validación`; sin timeout ni error de transporte; checkpoint retirado |
+
+En ambos modos, W4A16 igualó la calidad de A-KF y fue más rápido: 2,19× en MÁXIMO (64,186 vs 140,334 s) y 8,7% en APAGADO (20,048 vs 21,786 s). Además, W4A16 ocupa 46.507.248.058 B frente a 46.940.538.870 B de A-KF. Q5 permanece productivo porque consiguió 6/6 en MÁXIMO, donde ambos candidatos quedaron en 5/6. Es una sola semilla y difieren backend/contexto (A-KF y Q5 49.152; W4A16 36.864); el resultado vale para esta suite corta, no demuestra inferioridad general del checkpoint.
+
+La compatibilidad local quedó comprobada: QEngine informó código nativo `sm_86`, probó P2P entre las dos RTX 3090 y sirvió ambos modos. El arranque hasta `/health` tardó 12 min 50 s; el contenedor llegó a 77,5 GiB de RAM durante la carga. Tras verificar que no había perfil, referencia a PeritoSoft, proceso, contenedor, hardlink ni symlink activo, retiré el checkpoint A-KF: eran 312 archivos y 46.940.538.870 bytes lógicos; el disco C pasó de 104 a 148 GiB libres. El DFlash2 retirado era idéntico por SHA-256 al de W4A16; conservé la copia de W4. JSON y logs siguen en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t33-qwen4-variants/` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t33-qengine-a-kf/`; el manifiesto de los archivos retirados está en `t33-qengine-a-kf/deletion-manifest.json`.
+
+Fuentes del dato publicado y de la configuración: [modelo A-KF](https://huggingface.co/bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine), [documentación QEngine para Qwen4](https://github.com/bpx03/QEngine/blob/main/docs/models/qwen4-35b-a3b.md), [metodología de benchmarks](https://github.com/bpx03/QEngine/blob/main/docs/benchmarks.md).
