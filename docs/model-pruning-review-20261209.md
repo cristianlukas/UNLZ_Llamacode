@@ -23,7 +23,7 @@ SHA-256, tamaño, tipo de archivo, `nlink`, volumen y handles se comprobaron ant
 
 **Deduplicación por hardlinks: 27.071.265.280 bytes.** Además, eliminé el `dense.bin` de 1.538.035.200 bytes del paquete IQ2_XS retirado en HDD extra: su SHA-256 coincidía con el `dense.bin` IQ3_S conservado y no había handles abiertos. Ahorro comprobable por tamaño: **28.609.300.480 bytes (28,61 GB / 26,65 GiB)**.
 
-La caché Q233 conserva un `model.safetensors` DFlash2 (1.280.633.960 bytes, SHA `ec26996e…`) idéntico a copias en C: y D:. Intenté eliminar la copia de HDD extra: la carpeta `dflash2` y el archivo son `root:root`, y `sudo -n` fue bloqueado por `no new privileges` en este entorno. Quedó intacta; requiere una sesión con privilegios efectivos. Los otros duplicados entre C:, D:, HDD extra y `/home` se conservaron cuando pertenecían a instalaciones de distintos sistemas o a paquetes históricos independientes.
+La copia de caché Q233 `model.safetensors` DFlash2 (1.280.633.960 bytes, SHA `ec26996e…`) era idéntica a copias en C: y D:. El usuario eliminó después la copia de HDD extra desde su terminal; la ruta se verificó ausente. Las copias C:/D: continúan en sus evaluaciones separadas. Los otros duplicados entre volúmenes se conservaron cuando pertenecían a instalaciones o paquetes históricos independientes.
 
 ## Modelos que ya están retirados
 
@@ -49,7 +49,7 @@ Conservar por uso o tradeoff documentado: Qwopus3.8-27B Coder-Flash y Qwen3.8 UD
 
 - Después de deduplicar, cada conjunto de hardlinks se verificó por dispositivo e inode; las cuatro rutas TQW comparten `nlink=4`. El inventario se actualizó quitando la única ruta borrada y conserva el conteo lógico por ruta.
 - No ejecuté builds ni pruebas de la app: no se modificó código C++/QML. El análisis se limita a archivos de modelo mayores de 100 MB y a la evidencia disponible en `WORK_QUEUE.md`, `docs/pruebas-ia-local.md` y `docs/model-pruning-review-20261207.md`.
-- La copia Q233 pendiente requiere reintentar su unlink desde Windows como administrador o desde un entorno Linux sin `no new privileges`; no hace falta volver a descargar ni borrar las copias canónicas C:/D:.
+- Actualización posterior: el usuario eliminó la copia Q233 de HDD extra (1.280.633.960 bytes); se verificó la ruta ausente. Este ahorro es adicional a los 89.982.454.608 bytes de la continuación de poda y no estaba incluido en esa cifra.
 
 
 ## Continuación por pedido del usuario: protección de PeritoSoft, Ingi-Charla y LlamaCode
@@ -59,3 +59,8 @@ Se revisaron perfiles/configuración actuales y evidencia de uso en PeritoSoft (
 Se eliminaron la variante Qwen4 UD-IQ4_XS (32.036.540.704 B), el paquete Qwen4 Strata de evaluación (incluidos dos `.strata`, 34.531.652.592 B combinados), artefactos MTP/Ridgefill/EmbeddingGemma/Qwen Talker y modelos sin perfil actual (LFM2.5/Spark). Se quitó una copia exacta de `mtp-q2_0.gguf` de HDD extra y el alias hardlink obsoleto de D:, dejando una sola ruta canónica ASTRA. Se mantuvo la copia MTP Q8 de la app Qwen4 y se retiró sólo su copia de prueba T25. Total de bloques físicos liberados en esta continuación: **89.982.454.608 bytes (89,98 GB decimales)**; quitar el alias hardlink liberó cero bloques adicionales.
 
 Verifiqué que siguen completos los cinco shards DeepSeek Maya-XS, los dos shards Qwen3.8 Flash-Next IQ3_S y los dos shards Qwen4 Q5_K_XL con su Engram. No se abrió ningún servidor ni se usó GPU. Encontrados.efu permanece intacto; `docs/modelos-locales.json` refleja los pesos retirados.
+
+
+## Actualización posterior: copia Q233 eliminada
+
+El usuario borró desde su terminal `/media/cristian/HDD extra/Modelos-eval/Q233-QEngine/qengine-cache/dflash2/model.safetensors` (1.280.633.960 bytes). Confirmé que la ruta ya no existe y quité esa entrada del inventario JSON. El inventario queda en 90 archivos y 60 grupos (611.514.006.633 bytes por ruta). Las copias C:/D: siguen anotadas por pertenecer a evaluaciones separadas.
