@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-09 21:32:24 -0300 (-03) por **IA-B** (revisión de actividad y estado T30).
+Última actualización: 2026-12-09 21:45:23 -0300 (-03) por **IA-B** (inventario Qwen4 reconciliado; seguridad W4 pendiente).
 
 ---
 
@@ -224,6 +224,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T32 | Fila 186: comparar Qwen4 Q5 con DFlash2 Q8_0 frente a MTP 1207 y sin speculative, MAX/OFF en código/prosa con el harness real; runtime experimental aislado | HECHO · IA-B · 2026-12-08 · seed 10: seis corridas válidas con harness real; MÁXIMO DFlash2 6/6 en 543,234 s frente a 5/6 sin speculative y MTP; APAGADO los tres 6/6. Resultados en `docs/pruebas-ia-local.md` y hoja `IA local!I186`. |
 | T33 | Fila 207: comparar Qwen4 Q5 productivo, Qwen4 W4A16 y Qwen4 A-KF de QEngine 2.1.0 con DFlash2; auditar licencia, compatibilidad SM86/P2P y medir calidad/tiempo con el harness real en MÁXIMO/APAGADO | HECHO · IA-B · 2026-12-09 · seed 10: Q5 6/6 y 6/6; W4A16 5/6 y 6/6; A-KF 5/6 y 6/6. W4A16 empató la calidad de A-KF y fue más rápido en ambos modos; tras verificar que A-KF no tenía referencias ni hardlinks, retiré 46.940.538.870 B. Q5 sigue productivo. Licencia del checkpoint no declarada; recibos/manifiesto conservados. Detalle en `docs/pruebas-ia-local.md` |
 | T34 | Promover Qwen4 W4A16 + DFlash2 como perfil productivo y retirar los otros checkpoints Qwen4 de la comparación tras verificar consumidores, PeritoSoft, perfiles, procesos, hardlinks y symlinks | HECHO · IA-B · 2026-12-09 · W4A16 + DFlash2 quedó como perfil productivo MÁXIMO y APAGADO como alternativa. Harness real, seed 10: MÁXIMO 5/6 · 64,186 s · 328,8 tok/s; APAGADO 6/6 · 20,048 s · 281,2 tok/s. Por decisión explícita del usuario, retiré Q5 (84.159.918.540 B en HDD extra) y los accesorios GGUF huérfanos (3.340.772.791 B en C); A-KF ya estaba retirado en T33. Perfiles y Compose TP2 validados sin iniciar el servidor; la imagen fijada no está local y se descargará al primer arranque. Inventario, docs y hoja I196/I205/I207 sincronizados.|
+| T35 | Medir seguridad del W4A16 productivo contra la mejor alternativa comparable con fixture de seguridad y harness real --agent-daemon; preregistrar suite/semilla y usar MAX/OFF | PENDIENTE · IA-B · T33 no incluyó TC-92 ni una suite de seguridad. Primero identificar la fixture corta reproducible; ejecutar sólo tras preflight y GPU libre, conservar recibos y sincronizar doc/hoja/inventario. |
 
 ---
 
@@ -378,3 +379,4 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 - **2026-12-09 21:32:24 -0300 · IA-B · revisión T30/actividad GPU** — En una ventana de 5 min 22 s, los llama-server 180116/180923 (Qwen3.5-9B Q4_K_M, puertos 8033/8081, supervisados por plank-smart-monitors) no sumaron CPU medible; sus slots quedaron 0/2, no hubo clientes TCP ni eventos de journal. Se conservan como listeners administrados, no se detuvieron sin saber qué app depende del supervisor. No había lcharness ni lc-*; GPU0 22%, GPU1 37%, sin proceso de inferencia. Docker está activo y el backing ext4 montado; compactación física sin cambios por el bloqueo NoNewPrivileges a sudo.
 
 - **2026-12-09 21:36:32 -0300 · IA-B · revisión de colas** — No hay queue.sh/queue2.sh activos. DONE/DONE2 y queue.log prueban cierre el 2026-12-05; results.jsonl conserva 22 registros. La cola está concluida; queue.sh todavía referencia Q4_K_XL y MTP ya retirados, por lo que no debe relanzarse. T1/T2 siguen HECHO.
+- **2026-12-09 21:45:23 -0300 · IA-B · seguimiento T34** — Corregí el inventario para que los paths Q5/GGUF borrados queden marcados como historial y W4A16 figure como productivo con 34 shards, byte counts y enlaces verificados. T33 sólo midió coding smoke/calidad y velocidad; la seguridad de W4 sigue sin medir. Dejé T35 PENDIENTE para elegir y ejecutar una fixture de seguridad con harness real cuando la GPU esté libre. No toqué T3.
