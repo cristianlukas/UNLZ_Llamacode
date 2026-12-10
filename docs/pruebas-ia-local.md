@@ -1136,13 +1136,15 @@ La fila 207 propone Qwen4-35B-A3B A-KF (expertos KF4, capas densas INT8) con QEn
 
 Corrida local con LlamaCode 0.1.135 `--agent-daemon`/ControlApi, `llamacode_local_coding_smoke` (tres tareas, seis criterios), semilla 10 y el mismo `harnessSpecHash` (`sha256:7312f5936cb6543311431d58a2adc636ecc51b0061948ecf67672d2b66b11331`) en las seis corridas. Se verificó `Pensar=true` en MÁXIMO y `Pensar=false` en APAGADO. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`.
 
-| Variante | Contexto/runtime | MÁXIMO | APAGADO | Validez |
-|---|---|---:|---:|---|
-| Qwen4 Q5_K_XL + DFlash2, T32 | 49.152; llama.cpp | 6/6 · 543,234 s | 6/6 · 252,200 s | Sin timeout ni error de transporte |
-| Qwen4 W4A16 + DFlash2, corrida T33 | 36.864; vLLM TP2 | 5/6 · 64,186 s | 6/6 · 20,048 s | MÁXIMO falló `validación`; sin timeout ni error de transporte |
-| Qwen4 A-KF + DFlash2, QEngine 2.1.0 | 49.152; TP2/D3 | 5/6 · 140,334 s | 6/6 · 21,786 s | MÁXIMO falló `validación`; sin timeout ni error de transporte; checkpoint retirado |
+Velocidad agregada recalculada como tokens de salida / suma de `elapsedMs` de mensajes del agente con duración válida; no es el promedio aritmético `avgTps` del JSON. En W4 MÁXIMO se excluye una muestra anómala de 473 tokens en 40 ms (11.825 tok/s), que inflaba el `avgTps` bruto a 1.482,1; las nueve respuestas restantes dan 328,8 tok/s ponderados. Los tokens/tiempo usados fueron: Q5 6.269/450,335 s y 310/23,135 s; W4 6.129/18,638 s y 279/0,992 s; A-KF 46.217/132,601 s y 529/1,880 s.
 
-En ambos modos, W4A16 igualó la calidad de A-KF y fue más rápido: 2,19× en MÁXIMO (64,186 vs 140,334 s) y 8,7% en APAGADO (20,048 vs 21,786 s). Además, W4A16 ocupa 46.507.248.058 B frente a 46.940.538.870 B de A-KF. Q5 permanece productivo porque consiguió 6/6 en MÁXIMO, donde ambos candidatos quedaron en 5/6. Es una sola semilla y difieren backend/contexto (A-KF y Q5 49.152; W4A16 36.864); el resultado vale para esta suite corta, no demuestra inferioridad general del checkpoint.
+| Variante | Contexto/runtime | MÁXIMO | APAGADO | Velocidad agregada MÁXIMO/APAGADO | Validez |
+|---|---|---:|---:|---:|---|
+| Qwen4 Q5_K_XL + DFlash2, T32 | 49.152; llama.cpp | 6/6 · 543,234 s | 6/6 · 252,200 s | 13,9 / 13,4 tok/s | Sin timeout ni error de transporte |
+| Qwen4 W4A16 + DFlash2, corrida T33 | 36.864; vLLM TP2 | 5/6 · 64,186 s | 6/6 · 20,048 s | 328,8 / 281,2 tok/s | MÁXIMO falló `validación`; sin timeout ni error de transporte |
+| Qwen4 A-KF + DFlash2, QEngine 2.1.0 | 49.152; TP2/D3 | 5/6 · 140,334 s | 6/6 · 21,786 s | 348,5 / 281,4 tok/s | MÁXIMO falló `validación`; sin timeout ni error de transporte; checkpoint retirado |
+
+En ambos modos, W4A16 igualó la calidad de A-KF y fue más rápido en tiempo end-to-end: 2,19× en MÁXIMO (64,186 vs 140,334 s) y 8,7% en APAGADO (20,048 vs 21,786 s). Además, W4A16 ocupa 46.507.248.058 B frente a 46.940.538.870 B de A-KF. Q5 obtuvo 6/6 en MÁXIMO, donde ambos candidatos quedaron en 5/6; luego, en T34, el usuario eligió W4A16 por velocidad y retiró Q5. Es una sola semilla y difieren backend/contexto (A-KF y Q5 49.152; W4A16 36.864); el resultado vale para esta suite corta, no demuestra inferioridad general del checkpoint.
 
 La compatibilidad local quedó comprobada: QEngine informó código nativo `sm_86`, probó P2P entre las dos RTX 3090 y sirvió ambos modos. El arranque hasta `/health` tardó 12 min 50 s; el contenedor llegó a 77,5 GiB de RAM durante la carga. Tras verificar que no había perfil, referencia a PeritoSoft, proceso, contenedor, hardlink ni symlink activo, retiré el checkpoint A-KF: eran 312 archivos y 46.940.538.870 bytes lógicos; el disco C pasó de 104 a 148 GiB libres. El DFlash2 retirado era idéntico por SHA-256 al de W4A16; conservé la copia de W4. JSON y logs siguen en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t33-qwen4-variants/` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t33-qengine-a-kf/`; el manifiesto de los archivos retirados está en `t33-qengine-a-kf/deletion-manifest.json`.
 
@@ -1153,7 +1155,7 @@ Fuentes del dato publicado y de la configuración: [modelo A-KF](https://hugging
 
 El usuario eligió Qwen4 W4A16 + DFlash2 como perfil productivo. La comparación procede de T33, LlamaCode 0.1.135 en --agent-daemon/ControlApi, suite llamacode_local_coding_smoke, seed 10 y harness real (sin harness_policy_proxy.py ni tool-eval-bench):
 
-| Modo | Calidad | Tiempo end-to-end | Velocidad reportada |
+| Modo | Calidad | Tiempo end-to-end | Velocidad agregada |
 |---|---:|---:|---:|
 | MÁXIMO | 5/6 | 64,186 s | 328,8 tok/s |
 | APAGADO | 6/6 | 20,048 s | 281,2 tok/s |
