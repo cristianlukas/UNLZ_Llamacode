@@ -59,7 +59,7 @@ private slots:
 
     void manager_loadsSystemProfiles();
     void bundleProductionRoleAssignmentsMatchRequestedModels();
-    void bundle_qwopusAgentProfileMatchesMeasuredRecipe();
+    void bundle_qwopusAgentProfileRetired();
     void manager_flashNextProfileIsConservativeBenchmarkCandidate();
     void manager_flashNextQ2ProfileMatchesMeasuredCandidate();
     void manager_ninferProfilesAreBenchmarkCandidates();
@@ -252,67 +252,24 @@ void SystemProfilesTests::bundleProductionRoleAssignmentsMatchRequestedModels()
     QVERIFY(legacyThinkingCapRenamed);
 }
 
-// Qwopus3.8-27B-Coder: mejor agente local medido (Q172 con harness 93/93/93,
-// LHA-1 24/25 x5 con seguridad 6/6; docs/pruebas-ia-local.md). El perfil tiene
-// que ser la MISMA receta que se midió: Q4_K_M, 32k, KV q8_0, sin razonamiento,
-// una GPU, sin visión ni MTP. Si alguien la cambia, la cifra deja de valer.
-void SystemProfilesTests::bundle_qwopusAgentProfileMatchesMeasuredRecipe()
+// El usuario retiró Qwopus del catálogo: en el screen real seed13 Flash-Next
+// superó Qwopus en MÁXIMO (10/10 y más rápido); APAGADO conserva el trade-off
+// de Qwopus (9/10 y más rápido). No debe volver a ofrecerse como perfil de sistema.
+void SystemProfilesTests::bundle_qwopusAgentProfileRetired()
 {
     QFile bundle(bundlePath());
     QVERIFY(bundle.open(QIODevice::ReadOnly));
     const QJsonArray profiles = QJsonDocument::fromJson(bundle.readAll()).array();
-    QJsonObject q;
+    int matches = 0;
     for (const QJsonValue &v : profiles)
         if (v.toObject().value(QStringLiteral("id")).toString()
                 == QLatin1String("sys-qwopus38-27b-coder-agent"))
-            q = v.toObject();
-    QVERIFY(!q.isEmpty());
-    // 82,8 con harness en 9 semillas sin razonamiento (la receta de este perfil);
-    // el 93 de antes era con razonamiento y no correspondía a esta receta.
-    QCOMPARE(q.value(QStringLiteral("q172Quality")).toDouble(), 83.0);
-    QCOMPARE(q.value(QStringLiteral("agentProfileId")).toString(), QStringLiteral("agent-chat"));
-    QCOMPARE(q.value(QStringLiteral("minVramGb")).toInt(), 24);
-    // DFlash2 medido: draft z-lab/Qwen3.8-27B-DFlash2 Q8_0 con n=8 (5x en código,
-    // calidad dentro del ruido). El builder sólo lo usa con un binario que
-    // anuncie spec-type draft-dflash2.
-    const QJsonObject spec = q.value(QStringLiteral("spec")).toObject();
-    QCOMPARE(spec.value(QStringLiteral("type")).toString(), QStringLiteral("draft-dflash2"));
-    QCOMPARE(spec.value(QStringLiteral("draftNMax")).toInt(), 8);
-    QCOMPARE(spec.value(QStringLiteral("draftNgl")).toString(), QStringLiteral("all"));
-    const QJsonObject draft = q.value(QStringLiteral("draftModel")).toObject();
-    QCOMPARE(draft.value(QStringLiteral("repo")).toString(), QStringLiteral("sirfyyn/Katy-27B-GGUF"));
-    QCOMPARE(draft.value(QStringLiteral("file")).toString(), QStringLiteral("dflash2-katy-q8_0.gguf"));
-    // Opt-in: no le saca la recomendación automática de 24 GB a sys-vram-20.
-    QVERIFY(q.value(QStringLiteral("extra")).toBool());
-    QVERIFY(!q.value(QStringLiteral("vision")).toBool());
-    QVERIFY(!q.contains(QStringLiteral("mtp")));
-    const QJsonObject model = q.value(QStringLiteral("model")).toObject();
-    QCOMPARE(model.value(QStringLiteral("repo")).toString(),
-             QStringLiteral("Jackrong/Qwopus3.8-27B-Coder-Flash-GGUF"));
-    QCOMPARE(model.value(QStringLiteral("file")).toString(),
-             QStringLiteral("Qwopus3.8-27B-Coder-Flash-Q4_K_M.gguf"));
-    const QJsonObject rt = q.value(QStringLiteral("runtime")).toObject();
-    QCOMPARE(rt.value(QStringLiteral("ctx")).toInt(), 32768);
-    QCOMPARE(rt.value(QStringLiteral("kv")).toString(), QStringLiteral("q8_0"));
-    QStringList args;
-    for (const QJsonValue &a : q.value(QStringLiteral("extraArgs")).toArray())
-        args << a.toString();
-    const int r = args.indexOf(QStringLiteral("--reasoning"));
-    QVERIFY(r >= 0 && r + 1 < args.size());
-    QCOMPARE(args.at(r + 1), QStringLiteral("off"));
-    QCOMPARE(args.at(args.indexOf(QStringLiteral("--cache-type-k")) + 1), QStringLiteral("q8_0"));
-    QCOMPARE(args.at(args.indexOf(QStringLiteral("--cache-type-v")) + 1), QStringLiteral("q8_0"));
-    QVERIFY(!args.contains(QStringLiteral("--tensor-split")));
+            ++matches;
+    QCOMPARE(matches, 0);
 
-    // Y lo carga el ProfileManager como perfil de sistema inmutable.
     ProfileManager pm;
-    QVERIFY(pm.isSystemLaunch(QStringLiteral("sys-qwopus38-27b-coder-agent")));
-    const QVariantMap launch = pm.getLaunchProfile(QStringLiteral("sys-qwopus38-27b-coder-agent"));
-    QCOMPARE(launch.value(QStringLiteral("agentProfileId")).toString(), QStringLiteral("agent-chat"));
-    const QVariantMap mp = pm.getModelProfile(launch.value(QStringLiteral("modelProfileId")).toString());
-    QVERIFY(!mp.isEmpty());
-    QVERIFY(mp.value(QStringLiteral("mmprojId")).toString().isEmpty());
-    QVERIFY(!mp.value(QStringLiteral("draftModelId")).toString().isEmpty());
+    QVERIFY(!pm.isSystemLaunch(QStringLiteral("sys-qwopus38-27b-coder-agent")));
+    QVERIFY(pm.getLaunchProfile(QStringLiteral("sys-qwopus38-27b-coder-agent")).isEmpty());
 }
 
 void SystemProfilesTests::manager_flashNextProfileIsConservativeBenchmarkCandidate()

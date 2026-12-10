@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-09",
-  "updated_by": "Codex",
+  "updated_at": "2026-12-10",
+  "updated_by": "IA-B",
   "units": {
     "bytes": "exact file lengths from stat",
     "gb": "decimal GB (1 GB = 1,000,000,000 bytes)"
@@ -13,19 +13,19 @@
       "/media/cristian/HDD extra (NTFS)",
       "/home/cristian under / (ext4)"
     ],
-    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. The small Unsloth companion shard previously added manually was removed with the exact four-shard evaluation checkpoint on 2026-12-07. Its associated Strata dense.bin pack was also removed after verifying that its config pointed only to those shards. Selective T31 reconciliation on 2026-12-08: removed two Q4_K_XL file paths and added Q5_K_XL shards plus its BF16 engram PLE; the rest was not globally rescanned. Duplicate audit 2026-12-09: same-volume identical payloads were consolidated by hardlink while preserving paths; one retired IQ2_XS dense.bin copy on HDD extra was removed after SHA-256 verification. Continuación 2026-12-09, por indicación del usuario: se conservaron dependencias productivas de PeritoSoft/Ingi-Charla/LlamaCode; se retiraron variantes y artefactos de evaluación cerrados sin referencias en perfiles actuales. El paquete Qwen4 Strata perdió también los dos pesos .strata asociados, fuera del EFU. Follow-up: el usuario eliminó la copia exacta Q233 DFlash2 de HDD extra (1.280.633.960 bytes); se quitó su entrada del inventario.",
+    "method": "Read-only filesystem scan of model-weight formats larger than 100,000,000 bytes; .bin files retained only where their paths indicate model/LLM/MTP/weights/checkpoint/tensor/vision/audio assets. The small Unsloth companion shard previously added manually was removed with the exact four-shard evaluation checkpoint on 2026-12-07. Its associated Strata dense.bin pack was also removed after verifying that its config pointed only to those shards. Selective T31 reconciliation on 2026-12-08: removed two Q4_K_XL file paths and added Q5_K_XL shards plus its BF16 engram PLE; the rest was not globally rescanned. Duplicate audit 2026-12-09: same-volume identical payloads were consolidated by hardlink while preserving paths; one retired IQ2_XS dense.bin copy on HDD extra was removed after SHA-256 verification. Continuación 2026-12-09, por indicación del usuario: se conservaron dependencias productivas de PeritoSoft/Ingi-Charla/LlamaCode; se retiraron variantes y artefactos de evaluación cerrados sin referencias en perfiles actuales. El paquete Qwen4 Strata perdió también los dos pesos .strata asociados, fuera del EFU. Follow-up: el usuario eliminó la copia exacta Q233 DFlash2 de HDD extra (1.280.633.960 bytes); se quitó su entrada del inventario. Retiro T39 (2026-12-10): se eliminaron el modelo Qwopus3.8-27B-Coder-Flash y su drafter DFlash2 tras verificar nlink=1, ausencia de handles y que no los usaba PeritoSoft/INGI-CHARLA; se quitó el perfil de sistema. Se excluyen del snapshot vigente.",
     "grouping": "Files are grouped by their containing directory. A model package may span directories; group totals are stored-file totals for that directory, not a promise that each directory is one model.",
     "excluded": "Unrelated graphics/game shader caches and generic binaries; Windows/Steam/Xbox system/game trees were pruned. Docker image contents were not unpacked into per-file model entries.",
     "limitations": "This is a large-weight inventory, not a complete catalog of every small model/config/tokenizer. Files below 100 MB are generally omitted; the 10.9 MB companion shard and associated Strata dense.bin pack were removed with the Flash-Next Unsloth IQ3_XXS evaluation group. Apparent byte totals count each path and are not deduplicated by content; this list does not imply any asset is safe to delete. Byte totals remain a sum by path and include hardlink aliases; physical unique-by-inode bytes and savings are recorded in docs/model-pruning-review-20261209.md. Esta revisión retiró pesos experimentales y una variante Qwen4 sin referencias actuales; los resultados, logs, tokenizers pequeños y .inp/.out no se borraron. El archivo fuente Encontrados.efu se mantiene como snapshot original. La copia Q233 de HDD extra se borró por el usuario el 2026-12-09 y ya no figura; se conservan los artefactos de evaluación C:/D:.",
     "gpu": "T31 only registered the Q5 profile and removed unused Q4 files after process/handle checks; no inference or GPU use."
   },
   "summary": {
-    "raw_large_candidate_paths": 167,
-    "filtered_weight_and_model_asset_files": 90,
-    "directory_groups": 60,
+    "raw_large_candidate_paths": 165,
+    "filtered_weight_and_model_asset_files": 88,
+    "directory_groups": 58,
     "excluded_generic_bin_paths": 57,
-    "total_bytes": 611514006633,
-    "total_gb_decimal": 611.514006633,
+    "total_bytes": 592646877129,
+    "total_gb_decimal": 592.646877129,
     "volume_summary": [
       {
         "volume": "/",
@@ -36,10 +36,10 @@
       },
       {
         "volume": "C:",
-        "file_count": 43,
-        "group_count": 30,
-        "total_bytes": 283885366398,
-        "total_gb_decimal": 283.885366398
+        "file_count": 41,
+        "group_count": 28,
+        "total_bytes": 265018236894,
+        "total_gb_decimal": 265.018236894
       },
       {
         "volume": "D:",
@@ -208,22 +208,6 @@
     },
     {
       "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwopus3.8-27B-Coder-Flash-GGUF",
-      "group_name": "Qwopus3.8-27B-Coder-Flash-GGUF",
-      "file_count": 1,
-      "total_bytes": 16810715392,
-      "total_gb_decimal": 16.810715392,
-      "files": [
-        {
-          "name": "Qwopus3.8-27B-Coder-Flash-Q4_K_M.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwopus3.8-27B-Coder-Flash-GGUF/Qwopus3.8-27B-Coder-Flash-Q4_K_M.gguf",
-          "size_bytes": 16810715392,
-          "size_gb_decimal": 16.810715392
-        }
-      ]
-    },
-    {
-      "volume": "C:",
       "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/UNLZ-AI-STUDIO/system/3d-backends/sam-3d-objects/checkpoints/hf",
       "group_name": "hf",
       "file_count": 7,
@@ -341,22 +325,6 @@
           "path": "/media/cristian/7CFE1E0FFE1DC1F6/models/reddit-qwen38-dflash2-eval-20261001/drafter-w8/model.safetensors",
           "size_bytes": 2172742656,
           "size_gb_decimal": 2.172742656
-        }
-      ]
-    },
-    {
-      "volume": "C:",
-      "location": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen3.8-27B-DFlash2-Q8_0",
-      "group_name": "Qwen3.8-27B-DFlash2-Q8_0",
-      "file_count": 1,
-      "total_bytes": 2056414112,
-      "total_gb_decimal": 2.056414112,
-      "files": [
-        {
-          "name": "dflash2-katy-q8_0.gguf",
-          "path": "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen3.8-27B-DFlash2-Q8_0/dflash2-katy-q8_0.gguf",
-          "size_bytes": 2056414112,
-          "size_gb_decimal": 2.056414112
         }
       ]
     },

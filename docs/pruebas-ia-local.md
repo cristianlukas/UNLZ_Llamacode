@@ -1286,3 +1286,18 @@ Recibos (SHA-256):
 - `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-fn-off-intelligence_adversarial_v1-s13/result.json` — `07eed31585e91adb6416391d9fe84928bfe5121198810c4f379aa5366f379455`
 
 Inventario de pesos y ubicaciones: se conserva lo ya listado en `MODELOS PARA BORRAR/inventario.txt`; este screen no justifica una baja.
+
+### T39 · retiro de Qwopus y perfil de sistema (2026-12-10)
+
+**Pedido:** el usuario autorizó borrar Qwopus3.8-27B-Coder-Flash y quitar su perfil. Se retiró `sys-qwopus38-27b-coder-agent` de `assets/system_profiles.json`, junto con su expectativa anterior de presencia. La regresión `bundle_qwopusAgentProfileRetired` confirma que el JSON del bundle y `ProfileManager` ya no exponen el ID. No había otra referencia de perfil local en las configuraciones buscadas. El archivo `system_profiles.json` va embebido en la app: el catálogo fuente y la build de pruebas ya no lo ofrecen; una instalación precompilada requerirá actualizarse/recompilarse para reflejar el cambio.
+
+| Archivo retirado | Bytes | SHA-256 |
+|---|---:|---|
+| `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwopus3.8-27B-Coder-Flash-GGUF/Qwopus3.8-27B-Coder-Flash-Q4_K_M.gguf` | 16.810.715.392 | `847849a72f535b119fd21a3db63cca3a0340775bf14005acda9b415771d0c565` |
+| `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen3.8-27B-DFlash2-Q8_0/dflash2-katy-q8_0.gguf` | 2.056.414.112 | `3ae04e8e161999021b23f11d1761a8a18b561bb6d41335940a59c6b40720c676` |
+
+Total lógico eliminado: **18.867.129.504 B**. Ambos archivos tenían `nlink=1`, coincidían con los SHA esperados y no estaban abiertos; se retiraron también sus carpetas, vacías. PeritoSoft/INGI-CHARLA no los consumían. Durante la revisión había dos `llama-server` de Qwen3.5-9B en 8033/8081 y `peritosoft-app`; se dejaron intactos. El espacio libre medido en C: pasó de 160.163.688.448 a 179.028.643.840 B (**+18.864.955.392 B**); D: no cambió.
+
+La comparación T38 seed13 motivó la decisión, con la instrucción explícita del usuario: MÁXIMO Qwopus 3/10 en 1.086,672 s frente a Flash-Next 10/10 en 887,302 s; APAGADO Qwopus 9/10 en 208,967 s frente a Flash-Next 10/10 en 782,627 s. Qwopus no estaba dominado en todos los modos por su latencia en APAGADO, pero quedó fuera de los tres roles elegidos.
+
+Gate: `./scripts/tests-linux.sh Release` terminó **106/106 PASS**. La primera corrida señaló una expectativa de prueba obsoleta que requería que el perfil siguiera presente; se reemplazó por el test de retirada y se repitió el gate completo. Actualizados `docs/modelos-locales.json` (88 archivos, 58 grupos, 592.646.877.129 B), `MODELOS PARA BORRAR/inventario.txt` y `IA local!I187`. T38 queda pausada; no se reanudaron las pruebas de Sol.

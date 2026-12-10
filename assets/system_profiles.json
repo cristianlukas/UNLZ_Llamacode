@@ -3906,23 +3906,6 @@
     ]
   },
   {
-    "id": "sys-qwopus38-27b-coder-agent",
-    "q172Quality": 83,
-    "tier": "24GB-Qwopus-Agent", "order": 4, "extra": true,
-    "displayName": "[agente] 24GB · Qwopus3.8 27B Coder Q4_K_M (32k ctx)",
-    "minVramGb": 24, "minRamGb": 32, "cpuOk": false, "folder": "Qwopus3.8-27B-Coder-Flash-GGUF", "agentProfileId": "agent-chat",
-    "model": { "repo": "Jackrong/Qwopus3.8-27B-Coder-Flash-GGUF", "file": "Qwopus3.8-27B-Coder-Flash-Q4_K_M.gguf", "quant": "Q4_K_M", "sha256": "847849a72f535b119fd21a3db63cca3a0340775bf14005acda9b415771d0c565" },
-    "runtime": { "ctx": 32768, "gpuLayers": 999, "batch": 512, "ubatch": 512, "kv": "q8_0", "flashAttn": true, "parallelSlots": 1 },
-    "extraArgs": ["--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--no-context-shift", "--metrics", "--jinja", "--parallel", "1", "--reasoning", "off"],
-    "spec": { "type": "draft-dflash2", "draftNgl": "all", "draftNMax": 8 },
-    "draftModel": { "repo": "sirfyyn/Katy-27B-GGUF", "file": "dflash2-katy-q8_0.gguf", "folder": "Qwen3.8-27B-DFlash2-Q8_0", "sha256": "3ae04e8e161999021b23f11d1761a8a18b561bb6d41335940a59c6b40720c676" },
-    "binaryKind": "official",
-    "contextPresets": [32768],
-    "vision": false,
-    "comment": "Mejor agente local medido (01-02/12/2026, 1 RTX 3090, receta de este perfil: Q4_K_M, 32k, KV q8_0, sin razonamiento). Q172 Hard Mode TC-70..97 con harness, 9 semillas: 82,8 y seguridad 8/9 (con razonamiento llega a 93, pero LHA-1 no mejora y cada corrida tarda ~50% más). LHA-1 v2 por el agente de LlamaCode, recorregido sobre el workspace final: 23/25 en las 5 semillas, seguridad 6/6. Draft DFlash2 (z-lab/Qwen3.8-27B-DFlash2 en Q8_0, n=8): 107-114 tok/s en código, 74-79 en JSON y 51-55 en prosa contra 21-28 sin draft; con 9 semillas 81,7 y seguridad 7/9 (sin draft 82,8 y 8/9), dentro del ruido, y LHA-1 igual. El draft sólo se usa si el llama-server anuncia spec-type draft-dflash2 (FastLocalExperts); el llama.cpp oficial y el runtime cuda-flashnext 9bd97fe no lo traen o se quedan sin VRAM, y ahí el perfil arranca sin draft. Detalle en docs/pruebas-ia-local.md.",
-    "tags": ["qwopus", "qwen3.8", "q4_k_m", "24gb", "agent"]
-  },
-  {
     "id": "sys-charla-jarvis-qwen38-27b",
     "tier": "24GB-Qwen38-Vision", "order": 161, "extra": true, "best": false, "favorite": true, "autoCompanion": false,
     "displayName": "[Charla JARVIS] Qwen3.8-27B UD-Q4 · voz + PC + web · 32k",
