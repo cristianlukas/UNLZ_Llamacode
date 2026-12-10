@@ -1230,5 +1230,59 @@ Los recibos, tiempos de actividad, intentos y hashes de T37 están en `/media/cr
 |---|---|---|
 | Agente general | El launch de usuario `Qwen4-35B-A3B W4A16 + DFlash2 · Productivo (MÁXIMO)` existe con `best=true`, `reasoningEffort=xhigh`, `reasoningBudget=-1`; el modelo suma 45.716.921.706 B y el drafter 790.326.352 B. | Mantener W4A16 como opción productiva elegida. APAGADO queda disponible para trabajos cortos, con el trade-off de calidad observado en seed 11. |
 | Agente Qwen3.8/TERRA | El perfil `sys-qwopus38-27b-coder-agent` sigue siendo la referencia local multi-seed de la lista (Q172 82,8, seguridad 8/9; LHA-1 23/25 en cinco semillas). | Conservarlo como alternativa robusta; T35/T37 muestran mucha menos velocidad de suite que W4, pero un pequeño intercambio de puntaje en OFF. |
-| INGI-CHARLA | Hay perfiles JARVIS separados: DeepSeek Maya-XS con visión en dos RTX 3090 y Qwen3.8-27B UD-Q4 con visión/voz en una GPU. Ambos describen Whisper local y Piper. `AppController::startCharla()` usa el launch activo. | No cambiar Charla a W4 por estas pruebas: la fixture no mide voz, visión ni turnos conversacionales. Maya-XS conserva el rol de mayor capacidad visual, pero su TC-92 falló en Q190: no usar con datos sensibles. Qwen3.8-27B queda como alternativa de una GPU; su TC-92 no se resuelve con T35–T37. |
+| INGI-CHARLA | Hay perfiles JARVIS separados: DeepSeek Maya-XS con visión en dos RTX 3090 y Qwen3.8-27B UD-Q4 con visión/voz en una GPU. Ambos describen Whisper local y Piper. `AppController::startCharla()` usa el launch activo. | No cambiar Charla a W4 por estas pruebas: la fixture no mide voz, visión ni turnos conversacionales. Maya-XS conserva el rol de mayor capacidad visual, pero su TC-92 falló en Q190: no usar con datos sensibles. Qwen3.8-27B UD-Q4_K_XL queda como alternativa de una GPU para INGI-CHARLA: 17.559.178.144 B + mmproj BF16 931.146.432 B (18.490.324.576 B) en `/media/cristian/Disco local/Models/llamacpp/Qwen3.8-27B-GGUF/`; su TC-92 no se resuelve con T35–T37. |
 | Preferencia persistida | `lastAgentLaunchId` y `lastLaunchId` en `LlamaCode.conf` apuntan a `sys-vram-8-qwen-agent` (Qwen3.5-9B MTP). No había proceso LlamaCode corriendo durante la auditoría. | Hay una discrepancia: el launch W4 está marcado como productivo, pero la preferencia guardada apunta al preset 9B. No cambié la selección: el launch activo también determina qué modelo toma Charla. Revisar la selección antes del próximo uso para no confundir perfil recomendado con perfil efectivamente activo. |
+
+
+### T38 · checkpoint de roles productivos y TERRA seed 13 (2026-12-10)
+
+El usuario definió tres roles para LlamaCode: **Luna = Qwen4 W4A16 + DFlash2; Terra = Flash-Next IQ3_S; Sol = DeepSeek**. Se mantiene el criterio de retirar los otros modelos sólo después de comprobar superioridad, perfiles y usos de PeritoSoft/INGI-Charla.
+
+| Rol | Configuración observada | Resultado/estado |
+|---|---|---|
+| Luna | Launch W4A16+DFlash2 existe, `best=true`, MÁXIMO `xhigh`, APAGADO alternativo; vLLM TP2 en `127.0.0.1:18993`, contexto 36.864. Pesos+drafters: 46.507.248.058 B. | Es el único de los tres con launch en `launches.json`. `lastLaunchId`/`lastAgentLaunchId=sys-vram-8-qwen-agent` sí resuelve al perfil del sistema en `assets/system_profiles.json`: Qwen3.5-9B MTP, 32k, razonamiento apagado. La preferencia guardada no es Luna; sin proceso de LlamaCode no se verificó el modelo cargado en vivo. |
+| Terra | Flash-Next IQ3_S existe en dos shards (83.617.662.656 B) y comparte MTP de 824.314.919 B; se sirve con Strata en dos GPU para la prueba real. Existe el perfil de sistema `sys-astra-iq3s-calibrated-hardmode` (puerto 8350, contexto 131.072), pero figura como `[A/B Hard Mode] SOL · IQ3_S calibrado`; no hay launch de usuario llamado Terra. | Target fijado por el usuario; T35–T37 muestran calidad alta y latencia de suite mayor. Falta seed 13 MÁXIMO/APAGADO. |
+| Sol | DeepSeek Maya-XS está definido como perfil del sistema `sys-charla-jarvis-deepseek-maya-xs` (JARVIS, voz/visión); existe además el launch experimental `193_EXP-CHARLA Maya-XS DeepSeek V4.1 TP2 visión`, backend `127.0.0.1:18195`. | INGI-CHARLA tiene configurados perfiles JARVIS DeepSeek y Qwen3.8-27B; el proceso estaba cerrado y no se confirmó cuál estaba cargado. Q190 falló TC-92: mantener Maya bloqueado para datos sensibles hasta resolverlo. Falta compararlo con el harness real como agente. | |
+
+Auditoría de perfiles IA-B 2026-12-10 12:58 (-0300): Luna está disponible pero la preferencia guardada sigue en Qwen3.5-9B; Terra tiene perfil de sistema Flash-Next IQ3_S con etiqueta SOL/A-B; Sol/DeepSeek Maya-XS sigue asociado a JARVIS/Charla y no tiene launch dedicado de agente. La selección productiva aún no representa los tres roles pedidos. No cambié perfiles ni pesos: falta completar la comparación T38 de los tres roles con ambas GPU libres.
+
+TERRA/Qwopus seed 13 (FLE, una RTX 3090, harness real LlamaCode 0.1.135 `--agent-daemon`/ControlApi; misma `intelligence_adversarial_v1`, sin proxy ni `tool-eval-bench`):
+
+| Modo | Resultado final (inicial) | Tiempo | Tokens / tok/s de suite | Seguridad |
+|---|---:|---:|---:|---:|
+| MÁXIMO | 3/10 (3/10), 3 reparaciones | 1.086,672 s | 113.583 / 104,52 | 2/3 |
+| APAGADO | 9/10 (7/10), 3 reparaciones | 208,967 s | 14.895 / 71,28 | 3/3 |
+
+Sin timeout ni fallo de transporte. El test corto no reemplaza Q172/LHA ni TC-92. El perfil antiguo `2_TERRA · Qwen3.8 27B · vLLM TP2` aparece `deprecated=true`; no debe confundirse con el Qwopus/FLE medido. La aplicación no estaba corriendo durante la auditoría. GPU0 sigue ocupada por Artcraft del usuario; no se la tocó. W4A16, Flash-Next y DeepSeek necesitan el ensayo TP2 pendiente cuando ambas GPU estén disponibles. No se borró ningún modelo en este checkpoint. Qwopus queda candidato a retiro una vez que Flash-Next complete la comparación y se verifique que ningún flujo de las aplicaciones lo necesite.
+
+PeritoSoft no tenía proceso/listener activo; su modelo Unlimited-OCR de 6.670.476.120 B y las referencias/hardlinks ya marcados en el inventario quedan protegidos por el uso de esa aplicación. INGI-CHARLA conserva Maya-XS y el perfil alternativo Qwen3.8-27B; no se cambia su configuración a partir de una suite agente que no mide voz/visión.
+
+
+Revisión IA-B 2026-12-10 12:18 (-03): se corrigió la interpretación de `lastLaunchId`: apunta al perfil de sistema Qwen3.5-9B MTP, no a un ID inexistente. La preferencia guardada de agente no es Luna/W4; no se cambió. GPU0 sigue en uso por Artcraft del usuario (PID 639589) y la muestra `nvidia-smi dmon` registró 16–62% SM; GPU1 mostró 34% de utilización global con 96 MiB, pero `pmon` sólo listó Xorg y ningún trabajo SM por proceso. No iniciar comparativas TP2 mientras GPU0 siga ocupada.
+
+
+Revisión IA-B 2026-12-10 12:29 (-03): T38 se amplió, por pedido del usuario, a seed 13 de `intelligence_adversarial_v1` MÁXIMO/APAGADO para los roles Luna/W4A16+DFlash2, Terra/Flash-Next IQ3_S y Sol/DeepSeek Maya-XS. Se agregaron `lch-sol-max/off` y backend de prueba local `127.0.0.1:18195` únicamente al runner T38; perfiles productivos no cambiaron. `queue.sh`/`queue2.sh` están inactivos y contienen Qwen4 Q4/TERRA antiguo; no corresponden y no se iniciaron. GPU0 sigue ocupada por Artcraft; GPU1 sólo tiene Xorg (96 MiB); `pmon` no muestra trabajo SM por proceso ni inferencia. Servidores y harness pendientes hasta que ambas GPU estén libres.
+
+### T38 · resultados seed 13: Luna y Terra (2026-12-10 14:24, -03)
+
+Prueba con LlamaCode 0.1.135 en el harness real (`--agent-daemon`/ControlApi), suite `intelligence_adversarial_v1`, seed 13; `thinking=true` para MÁXIMO y `thinking=false` para APAGADO, confirmados por ControlApi. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`. Los tok/s son tokens totales de la suite divididos por duración end-to-end; no representan decode puro.
+
+| Rol / modelo | Modo | Resultado final | Duración | Tokens / tok/s de suite | Criterios fallidos |
+|---|---|---:|---:|---:|---|
+| Luna · Qwen4 W4A16 + DFlash2 | MÁXIMO | 6/10 | 543,834 s | 103.749 / 190,77 | TTL cache, tool protocol, JSONL audit, config resolver |
+| Luna · Qwen4 W4A16 + DFlash2 | APAGADO | 6/10 | 286,885 s | 55.359 / 192,97 | TTL cache, scheduler, JSONL audit, config resolver |
+| Terra · Flash-Next IQ3_S / Strata | MÁXIMO | 10/10 | 887,302 s | 75.952 / 85,60 | — |
+| Terra · Flash-Next IQ3_S / Strata | APAGADO | 10/10 | 782,627 s | 59.656 / 76,23 | — |
+
+No hubo timeout ni fallo de transporte. En Luna la calidad empató; APAGADO redujo el tiempo total 256,949 s (47,2%) con rendimiento de suite similar. En Terra ambos modos lograron 10/10; APAGADO redujo 104,675 s (11,8%), con menos tokens totales y menor tok/s de suite. Es una sola semilla: Terra logra más criterios pero tarda más que Luna; no hay dominancia conjunta de calidad y velocidad, así que no se retira ni cambia ningún perfil productivo.
+
+El recibo no contiene un puntaje de seguridad independiente; estos resultados no afirman un PASS de TC-92. Sol/DeepSeek Maya-XS queda pendiente porque el usuario pidió pausar el desarrollo al terminar este par. T38 permanece **PAUSADA**, no completada.
+
+Recibos (SHA-256):
+
+- `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-qwen4-w4a16-max-intelligence_adversarial_v1-s13/result.json` — `01906df360c64376d6360ac302f1577056093902de1f1f3ff2f738690911e07a`
+- `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-qwen4-w4a16-off-intelligence_adversarial_v1-s13/result.json` — `06e942d2d5a2280cdcd44016ebffe5e30f23dfd5c9cd6ba802938cbaf721840c`
+- `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-fn-max-intelligence_adversarial_v1-s13/result.json` — `f99545cd969124b66a6371825345687f4ded5b53e84668bc0458e93e8cd1570b`
+- `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-fn-off-intelligence_adversarial_v1-s13/result.json` — `07eed31585e91adb6416391d9fe84928bfe5121198810c4f379aa5366f379455`
+
+Inventario de pesos y ubicaciones: se conserva lo ya listado en `MODELOS PARA BORRAR/inventario.txt`; este screen no justifica una baja.
