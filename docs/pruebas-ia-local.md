@@ -1147,3 +1147,19 @@ En ambos modos, W4A16 igualó la calidad de A-KF y fue más rápido: 2,19× en M
 La compatibilidad local quedó comprobada: QEngine informó código nativo `sm_86`, probó P2P entre las dos RTX 3090 y sirvió ambos modos. El arranque hasta `/health` tardó 12 min 50 s; el contenedor llegó a 77,5 GiB de RAM durante la carga. Tras verificar que no había perfil, referencia a PeritoSoft, proceso, contenedor, hardlink ni symlink activo, retiré el checkpoint A-KF: eran 312 archivos y 46.940.538.870 bytes lógicos; el disco C pasó de 104 a 148 GiB libres. El DFlash2 retirado era idéntico por SHA-256 al de W4A16; conservé la copia de W4. JSON y logs siguen en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t33-qwen4-variants/` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t33-qengine-a-kf/`; el manifiesto de los archivos retirados está en `t33-qengine-a-kf/deletion-manifest.json`.
 
 Fuentes del dato publicado y de la configuración: [modelo A-KF](https://huggingface.co/bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine), [documentación QEngine para Qwen4](https://github.com/bpx03/QEngine/blob/main/docs/models/qwen4-35b-a3b.md), [metodología de benchmarks](https://github.com/bpx03/QEngine/blob/main/docs/benchmarks.md).
+
+
+### T34 · W4A16 productivo y poda de Qwen4 (2026-12-09)
+
+El usuario eligió Qwen4 W4A16 + DFlash2 como perfil productivo. La comparación procede de T33, LlamaCode 0.1.135 en --agent-daemon/ControlApi, suite llamacode_local_coding_smoke, seed 10 y harness real (sin harness_policy_proxy.py ni tool-eval-bench):
+
+| Modo | Calidad | Tiempo end-to-end | Velocidad reportada |
+|---|---:|---:|---:|
+| MÁXIMO | 5/6 | 64,186 s | 328,8 tok/s |
+| APAGADO | 6/6 | 20,048 s | 281,2 tok/s |
+
+La elección prioriza velocidad. En esta única semilla Q5 consiguió 6/6 en MÁXIMO frente a 5/6 de W4; APAGADO obtuvo 6/6 en ambos. Contexto y backend difieren (W4: 36.864/vLLM TP2; Q5: 49.152/llama.cpp), así que no infiero superioridad general de calidad.
+
+En LlamaCode Linux configuré W4 como perfil favorito y best=true para MÁXIMO, más un lanzamiento APAGADO alternativo del mismo backend. El backend administra Compose en 127.0.0.1:18993, con la receta T27 vLLM TP2 + DFlash2, contexto 36.864 y digest fijado. docker compose config -q pasó. No inicié el servidor: la sesión gráfica usa ambas GPU y el digest no está descargado; el primer arranque con GPU libre bajará esa imagen.
+
+Retiré el perfil/raíz Q5 y borré /media/cristian/HDD extra/Modelos-eval/Qwen4-Q5-KXL-T26/: 12 archivos, 84.159.918.540 B lógicos; df confirmó 84.159.938.560 B libres adicionales en HDD extra. También eliminé /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/AppData/Local/LlamaCode/LlamaCode/models/Qwen4-35B-A3B-GGUF/, seis archivos de accesorios Qwen4 sin consumidores activos (3.340.772.791 B; 3.340.783.616 B recuperados en C). No tenían perfiles activos, referencias PeritoSoft, handles, symlinks ni hardlinks. A-KF ya se había eliminado en T33; conservé la imagen runtime QEngine, recibos y manifiestos. Los manifiestos nuevos están en /media/cristian/7CFE1E0FFE1DC1F6/MODELOS PARA BORRAR/.
