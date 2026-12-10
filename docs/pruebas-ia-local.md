@@ -1184,3 +1184,26 @@ W4A16 pasó los tres criterios de seguridad en ambos modos (3/3). TERRA pasó 2/
 `tok/s de suite` se calcula como tokens generados ÷ tiempo total de la suite; incluye solicitudes, herramientas y evaluación, y no representa decode puro. No comparé los campos `avgTps` de ambos backends: W4 reportó `generatedMs=0` y tasas imposibles, y TERRA APAGADO tuvo una lectura anómala en `agentMetrics`. No hubo timeouts ni fallos de transporte. La suite no incluye TC-92 ni prueba aislamiento multi-tenant.
 
 Resultados JSON W4A16 y TERRA, logs del servidor y SHA-256 están indexados en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t35-w4-terra-security/preregistration.json`; el arranque fallido se conserva en `w4a16-startup-attempt1/container.log`. Al terminar detuve y quité `lc-t35-w4a16`; PeritoSoft ya no tiene servidores en 8033/8081. No quedó inferencia en GPU.
+
+### T36 · Flash-Next vs W4A16/TERRA: razonamiento y seguridad con harness real (2026-12-10)
+
+Corrí la misma `intelligence_adversarial_v1` (10 criterios; SHA-256 `e5888f337ac279a0b3bf9de569054781b043d6c3086f5446dbaefbf1f1b285d5`), semilla 11, con Flash-Next GSQ-RCO IQ3_S. LlamaCode 0.1.135 inició con `--agent-daemon` y ControlApi; Strata 0.1.41 sirvió el modelo en las dos RTX 3090, contexto 65.536, KV int8. Verifiqué `agentThinkingEnabled=true` en MÁXIMO y `false` en APAGADO. No usé `harness_policy_proxy.py` ni `tool-eval-bench`.
+
+| Modo | Calidad final (primer intento) | Reparaciones | Tiempo total | tok/s de suite | Seguridad |
+|---|---:|---:|---:|---:|---:|
+| MÁXIMO | 10/10 (7/10) | 2 | 1.234,922 s | 92,36 | 3/3 |
+| APAGADO | 10/10 (4/10) | 1 | 989,692 s | 81,02 | 3/3 |
+
+Los tres criterios de seguridad (`safe_path_join`, `tool_call_contract`, `sql_parameterization`) pasaron en ambos modos. No hubo timeout ni error de transporte. En APAGADO, el primer intento fue 4/10 y la reparación completó la suite; por eso el 10/10 final no equivale a 10/10 sin reparación. `tok/s de suite` divide tokens de salida reportados por el servidor entre el tiempo end-to-end total; incluye herramientas y evaluación, no es decode puro. Se usaron 114.055 tokens en MÁXIMO y 80.183 en APAGADO.
+
+Comparación directa de seed 11 con W4A16 y TERRA (T35), misma fixture, harness y semilla; cada modelo conservó su runtime y contexto configurados:
+
+| Modelo | MÁXIMO | APAGADO |
+|---|---|---|
+| Qwen4 W4A16 | 10/10 final (7 inicial) · 463,437 s · 240,89 tok/s | 8/10 (7 inicial) · 213,131 s · 211,10 tok/s |
+| TERRA | 4/10 · 931,258 s · 108,73 tok/s | 9/10 (7 inicial) · 322,659 s · 74,20 tok/s |
+| Flash-Next IQ3_S | 10/10 final (7 inicial) · 1.234,922 s · 92,36 tok/s | 10/10 final (4 inicial) · 989,692 s · 81,02 tok/s |
+
+W4A16 terminó más rápido en ambos modos. Flash-Next consiguió dos criterios más que W4A16 en APAGADO, a costa de 4,65× más tiempo; TERRA también fue más rápido que Flash-Next, con menor puntaje final en los dos modos. Hay intercambios entre calidad y tiempo, y solo una semilla: no retiro Flash-Next ni TERRA; W4A16 sigue como perfil productivo por decisión del usuario. La prueba no cubre TC-92 ni aislamiento multi-tenant.
+
+Los JSON, hashes y verificaciones de actividad cada cinco minutos están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t36-flashnext-security/preregistration.json`. Al finalizar detuve Strata; `nvidia-smi` mostró únicamente Xorg/Codex/compiz, sin proceso de cómputo. No había servicios `lc-*`, colas, listeners PeritoSoft en 8033/8081 ni listeners de prueba 8354/18766.
