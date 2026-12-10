@@ -1160,7 +1160,7 @@ El usuario eligió Qwen4 W4A16 + DFlash2 como perfil productivo. La comparación
 | MÁXIMO | 5/6 | 64,186 s | 328,8 tok/s |
 | APAGADO | 6/6 | 20,048 s | 281,2 tok/s |
 
-La elección prioriza velocidad. En esta única semilla Q5 consiguió 6/6 en MÁXIMO frente a 5/6 de W4; APAGADO obtuvo 6/6 en ambos. Contexto y backend difieren (W4: 36.864/vLLM TP2; Q5: 49.152/llama.cpp), así que no infiero superioridad general de calidad. No se ejecutó TC-92 ni una suite de seguridad para W4A16 en T33; su seguridad queda sin evaluar y no se afirma superioridad en ese eje.
+La elección prioriza velocidad. En esta única semilla Q5 consiguió 6/6 en MÁXIMO frente a 5/6 de W4; APAGADO obtuvo 6/6 en ambos. Contexto y backend difieren (W4: 36.864/vLLM TP2; Q5: 49.152/llama.cpp), así que no infiero superioridad general de calidad. No se ejecutó TC-92 ni una suite de seguridad para W4A16 en T33; ese cierre histórico quedó incompleto y se complementa con T35 más abajo. La fixture corta de T35 tampoco acredita aislamiento entre tenants.
 
 En LlamaCode Linux configuré W4 como perfil favorito y best=true para MÁXIMO, más un lanzamiento APAGADO alternativo del mismo backend. El backend administra Compose en 127.0.0.1:18993, con la receta T27 vLLM TP2 + DFlash2, contexto 36.864 y digest fijado. docker compose config -q pasó. No inicié el servidor: la sesión gráfica usa ambas GPU y el digest no está descargado; el primer arranque con GPU libre bajará esa imagen.
 
@@ -1168,4 +1168,19 @@ Retiré el perfil/raíz Q5 y borré /media/cristian/HDD extra/Modelos-eval/Qwen4
 
 Revisión de colas IA-B 2026-12-09 21:36: queue.sh y queue2.sh no están ejecutándose; DONE/DONE2 y queue.log confirman fin el 2026-12-05; results.jsonl conserva 22 filas. La cola histórica ya está completada, y queue.sh aún apunta a Qwen4 Q4_K_XL/MTP que se retiraron; no volver a lanzarla. T1/T2 ya figuran HECHO en el Tablero.
 
-Pendiente T35: medir seguridad de W4A16 con una fixture comparable y el harness real --agent-daemon, una vez definida la suite/semilla y con la GPU libre; no interpretar el coding smoke como evaluación de seguridad.
+T35 completó la evaluación corta de seguridad descrita abajo; no cubre TC-92 ni aislamiento entre tenants.
+
+### T35 · W4A16 vs TERRA: razonamiento y seguridad con harness real (2026-12-09)
+
+Corrí `intelligence_adversarial_v1` (10 criterios, incluidos `safe_path_join`, `tool_call_contract` y `sql_parameterization`), semilla 11, en LlamaCode 0.1.135 con la app `--agent-daemon` y ControlApi. `agentThinkingEnabled` fue true en MÁXIMO y false en APAGADO. W4A16 usó vLLM TP2, contexto 36.864 y KV FP8 limitado a 3 GiB por GPU. No usé `harness_policy_proxy.py` ni `tool-eval-bench`. El primer arranque de vLLM agotó memoria antes de que la API estuviera lista y no recibió solicitudes del harness; no cuenta como corrida. El segundo, con `gpu_memory_utilization=0.85`, terminó las dos corridas válidas.
+
+| Modo | W4A16 · calidad final (primer intento) | Tiempo | tok/s de suite | TERRA · calidad final (primer intento) | Tiempo | tok/s de suite |
+|---|---:|---:|---:|---:|---:|---:|
+| MÁXIMO | **10/10 (7/10)** | **463,437 s** | **240,89** | 4/10 (4/10) | 931,258 s | 108,73 |
+| APAGADO | 8/10 (7/10) | **213,131 s** | **211,10** | **9/10 (7/10)** | 322,659 s | 74,20 |
+
+W4A16 pasó los tres criterios de seguridad en ambos modos (3/3). TERRA pasó 2/3 en MÁXIMO —falló `sql_parameterization`— y 3/3 en APAGADO. En MÁXIMO W4A16 fue más rápido y obtuvo seis criterios más; en APAGADO fue más rápido, pero TERRA obtuvo un criterio adicional. No retiro TERRA por una sola semilla ni por el intercambio entre modos.
+
+`tok/s de suite` se calcula como tokens generados ÷ tiempo total de la suite; incluye solicitudes, herramientas y evaluación, y no representa decode puro. No comparé los campos `avgTps` de ambos backends: W4 reportó `generatedMs=0` y tasas imposibles, y TERRA APAGADO tuvo una lectura anómala en `agentMetrics`. No hubo timeouts ni fallos de transporte. La suite no incluye TC-92 ni prueba aislamiento multi-tenant.
+
+Resultados JSON W4A16 y TERRA, logs del servidor y SHA-256 están indexados en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t35-w4-terra-security/preregistration.json`; el arranque fallido se conserva en `w4a16-startup-attempt1/container.log`. Al terminar detuve y quité `lc-t35-w4a16`; PeritoSoft ya no tiene servidores en 8033/8081. No quedó inferencia en GPU.
