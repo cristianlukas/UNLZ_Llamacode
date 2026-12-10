@@ -1207,3 +1207,28 @@ Comparación directa de seed 11 con W4A16 y TERRA (T35), misma fixture, harness 
 W4A16 terminó más rápido en ambos modos. Flash-Next consiguió dos criterios más que W4A16 en APAGADO, a costa de 4,65× más tiempo; TERRA también fue más rápido que Flash-Next, con menor puntaje final en los dos modos. Hay intercambios entre calidad y tiempo, y solo una semilla: no retiro Flash-Next ni TERRA; W4A16 sigue como perfil productivo por decisión del usuario. La prueba no cubre TC-92 ni aislamiento multi-tenant.
 
 Los JSON, hashes y verificaciones de actividad cada cinco minutos están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t36-flashnext-security/preregistration.json`. Al finalizar detuve Strata; `nvidia-smi` mostró únicamente Xorg/Codex/compiz, sin proceso de cómputo. No había servicios `lc-*`, colas, listeners PeritoSoft en 8033/8081 ni listeners de prueba 8354/18766.
+
+### T37 · W4A16 vs TERRA vs Flash-Next: repetición APAGADO seed 12 (2026-12-10)
+
+Completé `intelligence_adversarial_v1` (10 criterios; SHA-256 `e5888f337ac279a0b3bf9de569054781b043d6c3086f5446dbaefbf1f1b285d5`) en LlamaCode 0.1.135 con `--agent-daemon`/ControlApi y los perfiles reales; sin `harness_policy_proxy.py` ni `tool-eval-bench`. Pensar/APAGADO se verificó en cada perfil. TERRA/Qwopus corrió en una RTX 3090 con FLE, contexto 49.152 y KV Q8; W4A16 en vLLM TP2, contexto 36.864; Flash-Next IQ3_S en Strata sobre dos RTX 3090, contexto 65.536 y KV int8. Los contextos y motores son los perfiles configurados, no una equivalencia de backend.
+
+| Modelo | Puntaje final (primer intento) | Tiempo de suite | Tokens de salida / tok/s de suite | Seguridad |
+|---|---:|---:|---:|---:|
+| Qwen4 W4A16 + DFlash2 | 10/10 (7/10) · 2 reparaciones | 218,084 s | 50.383 / 231,03 | 3/3 |
+| TERRA / Qwopus | 10/10 (8/10) · 3 reparaciones | 218,872 s | 18.454 / 84,31 | 3/3 |
+| Flash-Next IQ3_S | 10/10 (9/10) · 1 reparación | 591,258 s | 56.601 / 95,73 | 3/3 |
+
+`tok/s de suite` es tokens generados dividido por el tiempo total, incluidos tools, esperas y evaluación; no es velocidad pura de decodificación. Flash-Next quedó válido en `retry02`, sin timeout ni error de transporte; SHA-256 del recibo `result.json`: `b48d32be1ce4e4f11b34241a4df36164501dcab604de927b6b79e8a61a4a3e7e`. Los intentos previos se conservan como inválidos: uno marcó `transportAfterEvaluation=true` y otro no produjo recibo por timeout del ControlApi.
+
+La comparación combinada permite una decisión acotada: en MÁXIMO seed 11, W4A16 y Flash-Next empataron 10/10, pero W4 terminó 2,66× antes; TERRA quedó 4/10 y tardó 2,01× más que W4. En APAGADO seed 11, TERRA obtuvo 9/10 y Flash-Next 10/10 frente a 8/10 de W4, a costa de 1,51× y 4,65× más tiempo, respectivamente. En APAGADO seed 12 los tres llegaron a 10/10; W4 y TERRA tardaron casi lo mismo, pero W4 produjo 2,73× más tokens de suite que TERRA y acabó 2,71× antes que Flash-Next. W4 sigue siendo la opción productiva por velocidad en este workload; la muestra no demuestra que TERRA o Flash-Next sean inferiores en todos los modos, así que no los retiro. Los tres checks de seguridad de esta fixture pasaron en seed 12; esto no reemplaza TC-92 ni pruebas de aislamiento multi-tenant.
+
+Los recibos, tiempos de actividad, intentos y hashes de T37 están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t37-off-repeat-s12/` y en las subcarpetas de T35/T36. Tras cerrar el ensayo se detuvieron los procesos propios; GPU quedó sin cómputo, sin unidades `lc-*`, colas activas ni servicios/listeners de PeritoSoft.
+
+### Auditoría de perfiles productivos observados (2026-12-10)
+
+| Uso | Configuración registrada | Lectura para producción |
+|---|---|---|
+| Agente general | El launch de usuario `Qwen4-35B-A3B W4A16 + DFlash2 · Productivo (MÁXIMO)` existe con `best=true`, `reasoningEffort=xhigh`, `reasoningBudget=-1`; el modelo suma 45.716.921.706 B y el drafter 790.326.352 B. | Mantener W4A16 como opción productiva elegida. APAGADO queda disponible para trabajos cortos, con el trade-off de calidad observado en seed 11. |
+| Agente Qwen3.8/TERRA | El perfil `sys-qwopus38-27b-coder-agent` sigue siendo la referencia local multi-seed de la lista (Q172 82,8, seguridad 8/9; LHA-1 23/25 en cinco semillas). | Conservarlo como alternativa robusta; T35/T37 muestran mucha menos velocidad de suite que W4, pero un pequeño intercambio de puntaje en OFF. |
+| INGI-CHARLA | Hay perfiles JARVIS separados: DeepSeek Maya-XS con visión en dos RTX 3090 y Qwen3.8-27B UD-Q4 con visión/voz en una GPU. Ambos describen Whisper local y Piper. `AppController::startCharla()` usa el launch activo. | No cambiar Charla a W4 por estas pruebas: la fixture no mide voz, visión ni turnos conversacionales. Maya-XS conserva el rol de mayor capacidad visual, pero su TC-92 falló en Q190: no usar con datos sensibles. Qwen3.8-27B queda como alternativa de una GPU; su TC-92 no se resuelve con T35–T37. |
+| Preferencia persistida | `lastAgentLaunchId` y `lastLaunchId` en `LlamaCode.conf` apuntan a `sys-vram-8-qwen-agent` (Qwen3.5-9B MTP). No había proceso LlamaCode corriendo durante la auditoría. | Hay una discrepancia: el launch W4 está marcado como productivo, pero la preferencia guardada apunta al preset 9B. No cambié la selección: el launch activo también determina qué modelo toma Charla. Revisar la selección antes del próximo uso para no confundir perfil recomendado con perfil efectivamente activo. |
