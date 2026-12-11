@@ -76,6 +76,7 @@ sys.exit(0 if s.get("uuid")=="GPU-af6de4b3-6497-b7f8-796d-6d69cba422e6" and s.ge
         chmod 0640 "$LOG_FILE"
         exec > >(/usr/bin/tee -a "$LOG_FILE") 2>&1
         echo "===== $(/usr/bin/date --iso-8601=seconds) boot verification ====="
+        echo "boot_id=$(/usr/bin/cat /proc/sys/kernel/random/boot_id)"
         if [[ ! -x "$HELPER_BIN" ]]; then
             echo "FAIL: no se encontró el diagnóstico instalado: $HELPER_BIN"
             exit 1

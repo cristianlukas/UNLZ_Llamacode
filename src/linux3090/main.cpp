@@ -71,6 +71,21 @@ QString readFile(const QString &path)
     return QString::fromUtf8(file.readAll()).trimmed();
 }
 
+qint64 readBootTimeUnixSeconds()
+{
+    QFile file(QStringLiteral("/proc/stat"));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return 0;
+    while (true) {
+        const QByteArray line = file.readLine();
+        if (line.isEmpty())
+            break;
+        if (line.startsWith("btime "))
+            return line.mid(6).trimmed().toLongLong();
+    }
+    return 0;
+}
+
 Inputs collectInputs()
 {
     Inputs inputs;
@@ -81,6 +96,8 @@ Inputs collectInputs()
     inputs.workerEnabled = run(QStringLiteral("/usr/bin/systemctl"),
         {QStringLiteral("is-enabled"), QLatin1String(kService)}).output == QLatin1String("enabled");
     inputs.kernelCommandLine = readFile(QStringLiteral("/proc/cmdline"));
+    inputs.currentBootId = readFile(QStringLiteral("/proc/sys/kernel/random/boot_id"));
+    inputs.bootTimeUnixSeconds = readBootTimeUnixSeconds();
     inputs.unlockModulePresent = QFile::exists(QStringLiteral("/sys/module/gpu_unlock"));
     inputs.unlockModuleTargets = readFile(QStringLiteral("/sys/module/gpu_unlock/parameters/targets"));
 
@@ -96,18 +113,19 @@ Inputs collectInputs()
     const CommandResult kernelLog = run(QStringLiteral("/usr/bin/journalctl"), {
         QStringLiteral("-k"), QStringLiteral("-b"), QStringLiteral("--no-pager"),
         QStringLiteral("-o"), QStringLiteral("short-iso"), QStringLiteral("-n"), QStringLiteral("500")}, 7000);
-    // gpu_unlock runs once during boot. Search matching entries across the
-    // whole current boot so the health check does not lose them as the kernel
-    // journal grows beyond the recent diagnostics window above.
+    // Include boot and resume outcomes. Journald may vacuum the initial unlock
+    // messages, so the persistent root boot-verification record is also used.
     const CommandResult unlockLog = run(QStringLiteral("/usr/bin/journalctl"), {
         QStringLiteral("-k"), QStringLiteral("-b"), QStringLiteral("--no-pager"),
         QStringLiteral("-o"), QStringLiteral("short-iso"),
-        QStringLiteral("--grep"), QStringLiteral("gpu_unlock: unlocked")}, 7000);
+        QStringLiteral("--grep"), QStringLiteral("gpu_unlock:")}, 7000);
     const CommandResult workerLog = run(QStringLiteral("/usr/bin/journalctl"), {
         QStringLiteral("-u"), QLatin1String(kService), QStringLiteral("-b"),
         QStringLiteral("--no-pager"), QStringLiteral("-o"), QStringLiteral("short-iso"),
         QStringLiteral("-n"), QStringLiteral("120")}, 5000);
     inputs.unlockKernelLog = unlockLog.output;
+    const QString privilegedLog = readFile(QStringLiteral("/var/log/3090-helper/repair.log"));
+    inputs.unlockBootVerificationLog = privilegedLog;
 
     QStringList diagnostics;
     diagnostics << QStringLiteral("nvidia-smi GPU inventory:\n%1").arg(inventory.output);
@@ -122,7 +140,6 @@ Inputs collectInputs()
                                      : relevantLines.join(QLatin1Char('\n')));
     diagnostics << QStringLiteral("Worker systemd log:\n%1")
         .arg(workerLog.output.isEmpty() ? QStringLiteral("(sin líneas legibles)") : workerLog.output);
-    const QString privilegedLog = readFile(QStringLiteral("/var/log/3090-helper/repair.log"));
     QStringList privilegedLines = privilegedLog.split(QLatin1Char('\n'));
     if (privilegedLines.size() > 120)
         privilegedLines = privilegedLines.mid(privilegedLines.size() - 120);

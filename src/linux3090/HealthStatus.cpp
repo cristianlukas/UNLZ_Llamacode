@@ -1,5 +1,6 @@
 #include "HealthStatus.h"
 
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -63,13 +64,120 @@ bool hasPairwiseOk(const QString &matrix)
     return gpu0To1 && gpu1To0;
 }
 
-bool hasUnlockLine(const QString &log, const QString &pci)
+struct UnlockEvent {
+    bool found = false;
+    bool ok = false;
+    bool hasTimestamp = false;
+    qint64 timestamp = 0;
+    qsizetype lineNumber = -1;
+};
+
+UnlockEvent latestUnlockEvent(const QString &log, const QString &pci)
 {
     const QString escaped = QRegularExpression::escape(pci);
-    const QRegularExpression success(
-        QStringLiteral("%1[^\\n]*gpu_unlock: unlocked(?:\\s|$)").arg(escaped),
+    const QRegularExpression eventPattern(
+        QStringLiteral("(?:^|\\s)%1:\\s*gpu_unlock:\\s*(.*)$").arg(escaped),
         QRegularExpression::CaseInsensitiveOption);
-    return success.match(log).hasMatch();
+    const QRegularExpression timestampPattern(QStringLiteral("^(\\S+)\\s"));
+    UnlockEvent latest;
+    const QStringList lines = log.split(QLatin1Char('\n'));
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const QString &line = lines.at(i);
+        const auto match = eventPattern.match(line);
+        if (!match.hasMatch())
+            continue;
+
+        const QString status = match.captured(1).trimmed();
+        const bool success = status.startsWith(QStringLiteral("unlocked"), Qt::CaseInsensitive)
+            || status.startsWith(QStringLiteral("still unlocked after resume"), Qt::CaseInsensitive);
+        const bool failure = status.startsWith(QStringLiteral("unlock failed"), Qt::CaseInsensitive)
+            || status.startsWith(QStringLiteral("unlock after resume failed"), Qt::CaseInsensitive)
+            || status.startsWith(QStringLiteral("firmware load failed"), Qt::CaseInsensitive);
+        if (!success && !failure)
+            continue;
+
+        UnlockEvent event;
+        event.found = true;
+        event.ok = success;
+        event.lineNumber = i;
+        const auto timestampMatch = timestampPattern.match(line);
+        if (timestampMatch.hasMatch()) {
+            QDateTime timestamp = QDateTime::fromString(timestampMatch.captured(1), Qt::ISODateWithMs);
+            if (!timestamp.isValid())
+                timestamp = QDateTime::fromString(timestampMatch.captured(1), Qt::ISODate);
+            if (timestamp.isValid()) {
+                event.hasTimestamp = true;
+                event.timestamp = timestamp.toSecsSinceEpoch();
+            }
+        }
+
+        const bool newer = !latest.found
+            || (event.hasTimestamp && latest.hasTimestamp && event.timestamp >= latest.timestamp)
+            || (event.hasTimestamp && !latest.hasTimestamp)
+            || (!event.hasTimestamp && !latest.hasTimestamp && event.lineNumber >= latest.lineNumber);
+        if (newer)
+            latest = event;
+    }
+    return latest;
+}
+
+bool bootVerificationPassed(const QString &log, const QString &currentBootId,
+                            qint64 bootTimeUnixSeconds)
+{
+    const QRegularExpression headerPattern(
+        QStringLiteral("^=====\\s+(\\S+)\\s+boot verification\\s+=====$"));
+    bool inBlock = false;
+    QString recordedBootId;
+    qint64 headerTimestamp = 0;
+    bool hasHeaderTimestamp = false;
+    bool passed = false;
+    bool failed = false;
+    bool latestMatchedResult = false;
+    const QStringList lines = log.split(QLatin1Char('\n'));
+
+    const auto finishBlock = [&] {
+        if (!inBlock)
+            return;
+        bool matchesBoot = false;
+        if (!recordedBootId.isEmpty()) {
+            matchesBoot = !currentBootId.isEmpty() && recordedBootId == currentBootId;
+        } else if (hasHeaderTimestamp && bootTimeUnixSeconds > 0) {
+            matchesBoot = qAbs(headerTimestamp - bootTimeUnixSeconds) <= 600;
+        }
+        if (matchesBoot)
+            latestMatchedResult = passed && !failed;
+    };
+
+    for (const QString &line : lines) {
+        const auto headerMatch = headerPattern.match(line);
+        if (headerMatch.hasMatch()) {
+            finishBlock();
+            inBlock = true;
+            recordedBootId.clear();
+            passed = false;
+            failed = false;
+            QDateTime timestamp = QDateTime::fromString(headerMatch.captured(1), Qt::ISODateWithMs);
+            if (!timestamp.isValid())
+                timestamp = QDateTime::fromString(headerMatch.captured(1), Qt::ISODate);
+            hasHeaderTimestamp = timestamp.isValid();
+            headerTimestamp = hasHeaderTimestamp ? timestamp.toSecsSinceEpoch() : 0;
+            continue;
+        }
+        if (!inBlock)
+            continue;
+        if (line.startsWith(QStringLiteral("boot_id=")))
+            recordedBootId = line.mid(QStringLiteral("boot_id=").size()).trimmed();
+        else if (line.startsWith(QStringLiteral(
+                     "PASS: reserva VRAM ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090"))
+                 || line.startsWith(QStringLiteral(
+                     "PASS: reserva ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090"))
+                 || line.startsWith(QStringLiteral("PASS: las tres protecciones están activas en este boot")))
+            passed = true;
+        else if (line.startsWith(QStringLiteral("FAIL:")))
+            failed = true;
+    }
+    finishBlock();
+    return latestMatchedResult;
 }
 
 bool hasExpectedGpuPair(const QString &inventory)
@@ -169,15 +277,30 @@ Snapshot evaluate(const Inputs &inputs)
             .match(inputs.kernelCommandLine).captured(1));
     const QSet<QString> moduleTargets = normalizedTargets(inputs.unlockModuleTargets);
     const bool targetsMatch = cmdTargets == expected && moduleTargets == expected;
-    const bool bothLogged = hasUnlockLine(inputs.unlockKernelLog, kAsusPci)
-        && hasUnlockLine(inputs.unlockKernelLog, kPnyPci);
-    result.gpuUnlock.ok = inputs.unlockModulePresent && targetsMatch && bothLogged;
+    const UnlockEvent asusEvent = latestUnlockEvent(inputs.unlockKernelLog, kAsusPci);
+    const UnlockEvent pnyEvent = latestUnlockEvent(inputs.unlockKernelLog, kPnyPci);
+    const bool bootVerified = bootVerificationPassed(inputs.unlockBootVerificationLog,
+                                                      inputs.currentBootId,
+                                                      inputs.bootTimeUnixSeconds);
+    const bool asusOk = asusEvent.found ? asusEvent.ok : bootVerified;
+    const bool pnyOk = pnyEvent.found ? pnyEvent.ok : bootVerified;
+    result.gpuUnlock.ok = inputs.unlockModulePresent && targetsMatch && asusOk && pnyOk;
+    QString evidence;
+    if (!asusEvent.found && !pnyEvent.found) {
+        evidence = bootVerified
+            ? QStringLiteral("verificador de arranque; journal rotado")
+            : QStringLiteral("sin eventos actuales ni PASS del verificador de arranque");
+    } else {
+        evidence = bootVerified
+            ? QStringLiteral("journal actual; PASS de arranque disponible como respaldo")
+            : QStringLiteral("eventos del journal actual");
+    }
     result.gpuUnlock.detail = QStringLiteral(
-        "Módulo %1; targets boot/módulo %2; éxito ASUS/PNY %3/%4.")
+        "Módulo %1; targets boot/módulo %2; éxito ASUS/PNY %3/%4; evidencia: %5.")
         .arg(inputs.unlockModulePresent ? QStringLiteral("cargado") : QStringLiteral("ausente"),
              targetsMatch ? QStringLiteral("correctos") : QStringLiteral("no coinciden con ambas PCI"),
-             hasUnlockLine(inputs.unlockKernelLog, kAsusPci) ? QStringLiteral("OK") : QStringLiteral("falló"),
-             hasUnlockLine(inputs.unlockKernelLog, kPnyPci) ? QStringLiteral("OK") : QStringLiteral("falló"));
+             asusOk ? QStringLiteral("OK") : QStringLiteral("falló"),
+             pnyOk ? QStringLiteral("OK") : QStringLiteral("falló"), evidence);
     result.diagnostics = inputs.diagnostics;
     return result;
 }

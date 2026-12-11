@@ -16,8 +16,11 @@ struct Inputs {
     bool workerEnabled = false;
     QString gpuInventory;
     QString kernelCommandLine;
+    QString currentBootId;
+    qint64 bootTimeUnixSeconds = 0;
     QString unlockModuleTargets;
     QString unlockKernelLog;
+    QString unlockBootVerificationLog;
     bool unlockModulePresent = false;
     QString p2pRead;
     QString p2pWrite;

@@ -1833,10 +1833,12 @@ reconfigura descartando sólo sus archivos de configuración de CMake.
 
 Ubuntu incluye también `3090 HELPER`, una bandeja independiente que comprueba
 la cuarentena de VRAM de la ASUS, P2P en ambas RTX 3090 y `gpu-unlock` durante
-el boot actual. El icono es verde sólo si pasan las tres verificaciones; el
-menú permite ver/copiar el diagnóstico y relanzar de forma autenticada la
-cuarentena. Se compila como target `lc_3090_helper` y se instala al inicio de
-sesión gráfica con `scripts/install-3090-helper.sh`. Ver
+el boot actual. Si journald rota los mensajes iniciales, usa el PASS del
+verificador persistido y asociado al `boot_id`; los fallos posteriores siguen
+marcando el check en rojo. El icono es verde sólo si pasan las tres
+verificaciones; el menú permite ver/copiar el diagnóstico y relanzar de forma
+autenticada la cuarentena. Se compila como target `lc_3090_helper` y se instala
+al inicio de sesión gráfica con `scripts/install-3090-helper.sh`. Ver
 [`docs/3090-helper-linux.md`](docs/3090-helper-linux.md).
 
 Ver [`docs/ubuntu-port-plan.md`](docs/ubuntu-port-plan.md) para el plan completo

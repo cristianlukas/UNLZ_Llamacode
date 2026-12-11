@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QDateTime>
 
 #include "HealthStatus.h"
 
@@ -12,6 +13,11 @@ private slots:
     void faultyMemoryMustBeFullyHeldByEnabledWorker();
     void p2pMustWorkInBothDirectionsForExpectedCards();
     void gpuUnlockMustCoverBothCardsAtThisBoot();
+    void gpuUnlockUsesMatchingBootVerificationAfterJournalRotation();
+    void gpuUnlockMigratesLegacyBootVerificationByTimestamp();
+    void gpuUnlockRejectsBootVerificationFromAnotherBoot();
+    void gpuUnlockResumeFailureOverridesBootVerification();
+    void gpuUnlockAcceptsSuccessfulResumeEvents();
 };
 
 namespace {
@@ -75,6 +81,68 @@ void Gpu3090HelperTests::gpuUnlockMustCoverBothCardsAtThisBoot()
     input = goodInputs();
     input.kernelCommandLine = QStringLiteral("quiet gpu_unlock.targets=0000:01:00.0");
     QVERIFY(!evaluate(input).gpuUnlock.ok);
+}
+
+void Gpu3090HelperTests::gpuUnlockUsesMatchingBootVerificationAfterJournalRotation()
+{
+    Inputs input = goodInputs();
+    input.unlockKernelLog.clear();
+    input.currentBootId = QStringLiteral("current-boot");
+    input.unlockBootVerificationLog = QStringLiteral(
+        "===== 2026-12-11T03:14:07-03:00 boot verification =====\n"
+        "boot_id=current-boot\n"
+        "PASS: reserva VRAM ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090.\n");
+    const Snapshot snapshot = evaluate(input);
+    QVERIFY(snapshot.gpuUnlock.ok);
+    QVERIFY(snapshot.gpuUnlock.detail.contains(QStringLiteral("verificador de arranque")));
+}
+
+void Gpu3090HelperTests::gpuUnlockRejectsBootVerificationFromAnotherBoot()
+{
+    Inputs input = goodInputs();
+    input.unlockKernelLog.clear();
+    input.currentBootId = QStringLiteral("current-boot");
+    input.unlockBootVerificationLog = QStringLiteral(
+        "===== 2026-12-11T03:14:07-03:00 boot verification =====\n"
+        "boot_id=previous-boot\n"
+        "PASS: reserva VRAM ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090.\n");
+    QVERIFY(!evaluate(input).gpuUnlock.ok);
+}
+
+void Gpu3090HelperTests::gpuUnlockMigratesLegacyBootVerificationByTimestamp()
+{
+    Inputs input = goodInputs();
+    input.unlockKernelLog.clear();
+    input.currentBootId = QStringLiteral("current-boot");
+    const QDateTime verificationTime = QDateTime::fromString(
+        QStringLiteral("2026-12-11T03:14:07-03:00"), Qt::ISODate);
+    input.bootTimeUnixSeconds = verificationTime.toSecsSinceEpoch() - 67;
+    input.unlockBootVerificationLog = QStringLiteral(
+        "===== 2026-12-11T03:14:07-03:00 boot verification =====\n"
+        "PASS: reserva ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090.\n");
+    QVERIFY(evaluate(input).gpuUnlock.ok);
+}
+
+void Gpu3090HelperTests::gpuUnlockResumeFailureOverridesBootVerification()
+{
+    Inputs input = goodInputs();
+    input.currentBootId = QStringLiteral("current-boot");
+    input.unlockBootVerificationLog = QStringLiteral(
+        "===== 2026-12-11T03:14:07-03:00 boot verification =====\n"
+        "boot_id=current-boot\n"
+        "PASS: reserva VRAM ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090.\n");
+    input.unlockKernelLog = QStringLiteral(
+        "2026-12-11T06:00:00-03:00 3090 kernel: pci 0000:01:00.0: gpu_unlock: unlock after resume failed (-5)");
+    QVERIFY(!evaluate(input).gpuUnlock.ok);
+}
+
+void Gpu3090HelperTests::gpuUnlockAcceptsSuccessfulResumeEvents()
+{
+    Inputs input = goodInputs();
+    input.unlockKernelLog = QStringLiteral(
+        "2026-12-11T06:00:00-03:00 3090 kernel: pci 0000:01:00.0: gpu_unlock: unlocked again after resume\n"
+        "2026-12-11T06:00:01-03:00 3090 kernel: pci 0000:03:00.0: gpu_unlock: still unlocked after resume");
+    QVERIFY(evaluate(input).gpuUnlock.ok);
 }
 
 QTEST_APPLESS_MAIN(Gpu3090HelperTests)

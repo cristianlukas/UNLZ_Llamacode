@@ -14,16 +14,20 @@ queda rojo.
    `nvidia-smi topo -p2p r` y `w` informan `OK` en ambas direcciones.
 3. **gpu-unlock:** módulo cargado, `targets` efectivos y línea de kernel
    solicitan únicamente `0000:01:00.0,0000:03:00.0`, y el journal del boot
-   actual confirma `gpu_unlock: unlocked` en ambas PCI. Esta evidencia se
-   busca en todo el journal del boot actual; el recorte de 500 líneas se usa
-   sólo para los diagnósticos recientes y no puede ocultar un desbloqueo que
-   ocurrió al iniciar.
+   actual confirma el desbloqueo de ambas PCI. También se reconocen los
+   resultados posteriores a una reanudación. Si journald ya rotó el desbloqueo
+   inicial, se usa el resultado persistente del verificador de arranque, que
+   queda vinculado al `boot_id` actual; los registros anteriores a esa mejora
+   se asocian por su hora de arranque. Un fallo nuevo de `gpu_unlock` prevalece
+   sobre el PASS guardado.
 
 En cada boot, `3090-helper-verify-boot.service` espera hasta 30 segundos a que
 NVIDIA publique las GPU y registra el informe completo en el journal y en
-`/var/log/3090-helper/repair.log`; el servicio queda `failed` si alguna
-protección no pasa. Así la comprobación ocurre aunque nadie haya iniciado
-sesión gráfica. La bandeja muestra el estado vivo y ofrece el mismo detalle.
+`/var/log/3090-helper/repair.log`, junto con el `boot_id`; el servicio queda
+`failed` si alguna protección no pasa. Así la comprobación ocurre aunque nadie
+haya iniciado sesión gráfica. La bandeja muestra el estado vivo y ofrece el
+mismo detalle. Esto conserva evidencia suficiente aunque journald elimine los
+mensajes antiguos para respetar su límite de disco.
 
 Al hacer clic en el ícono se abre el menú con el estado general y los tres
 checks individuales: reserva VRAM, P2P y `gpu-unlock`. Cada check muestra un
