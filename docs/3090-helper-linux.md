@@ -18,8 +18,9 @@ queda rojo.
    resultados posteriores a una reanudación. Si journald ya rotó el desbloqueo
    inicial, se usa el resultado persistente del verificador de arranque, que
    queda vinculado al `boot_id` actual; los registros anteriores a esa mejora
-   se asocian por su hora de arranque. Un fallo nuevo de `gpu_unlock` prevalece
-   sobre el PASS guardado.
+   se asocian si el verificador escribió el PASS dentro de los diez minutos
+   posteriores al inicio del kernel. Un PASS anterior al arranque actual nunca
+   se reutiliza. Un fallo nuevo de `gpu_unlock` prevalece sobre el PASS guardado.
 
 En cada boot, `3090-helper-verify-boot.service` espera hasta 30 segundos a que
 NVIDIA publique las GPU y registra el informe completo en el journal y en

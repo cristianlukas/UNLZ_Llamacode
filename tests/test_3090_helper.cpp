@@ -15,6 +15,7 @@ private slots:
     void gpuUnlockMustCoverBothCardsAtThisBoot();
     void gpuUnlockUsesMatchingBootVerificationAfterJournalRotation();
     void gpuUnlockMigratesLegacyBootVerificationByTimestamp();
+    void gpuUnlockRejectsPreviousBootVerificationAfterRecentReboot();
     void gpuUnlockRejectsBootVerificationFromAnotherBoot();
     void gpuUnlockResumeFailureOverridesBootVerification();
     void gpuUnlockAcceptsSuccessfulResumeEvents();
@@ -121,6 +122,20 @@ void Gpu3090HelperTests::gpuUnlockMigratesLegacyBootVerificationByTimestamp()
         "===== 2026-12-11T03:14:07-03:00 boot verification =====\n"
         "PASS: reserva ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090.\n");
     QVERIFY(evaluate(input).gpuUnlock.ok);
+}
+
+void Gpu3090HelperTests::gpuUnlockRejectsPreviousBootVerificationAfterRecentReboot()
+{
+    Inputs input = goodInputs();
+    input.unlockKernelLog.clear();
+    input.currentBootId = QStringLiteral("new-boot");
+    const QDateTime previousVerification = QDateTime::fromString(
+        QStringLiteral("2026-12-11T03:14:07-03:00"), Qt::ISODate);
+    input.bootTimeUnixSeconds = previousVerification.toSecsSinceEpoch() + 67;
+    input.unlockBootVerificationLog = QStringLiteral(
+        "===== 2026-12-11T03:14:07-03:00 boot verification =====\n"
+        "PASS: reserva ASUS, P2P bidireccional y gpu-unlock en ambas RTX 3090.\n");
+    QVERIFY(!evaluate(input).gpuUnlock.ok);
 }
 
 void Gpu3090HelperTests::gpuUnlockResumeFailureOverridesBootVerification()

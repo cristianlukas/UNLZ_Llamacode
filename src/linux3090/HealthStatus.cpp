@@ -142,7 +142,8 @@ bool bootVerificationPassed(const QString &log, const QString &currentBootId,
         if (!recordedBootId.isEmpty()) {
             matchesBoot = !currentBootId.isEmpty() && recordedBootId == currentBootId;
         } else if (hasHeaderTimestamp && bootTimeUnixSeconds > 0) {
-            matchesBoot = qAbs(headerTimestamp - bootTimeUnixSeconds) <= 600;
+            const qint64 secondsAfterBoot = headerTimestamp - bootTimeUnixSeconds;
+            matchesBoot = secondsAfterBoot >= 0 && secondsAfterBoot <= 600;
         }
         if (matchesBoot)
             latestMatchedResult = passed && !failed;
