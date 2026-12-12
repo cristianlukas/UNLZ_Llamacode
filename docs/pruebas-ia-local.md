@@ -1263,9 +1263,9 @@ Revisión IA-B 2026-12-10 12:18 (-03): se corrigió la interpretación de `lastL
 
 Revisión IA-B 2026-12-10 12:29 (-03): T38 se amplió, por pedido del usuario, a seed 13 de `intelligence_adversarial_v1` MÁXIMO/APAGADO para los roles Luna/W4A16+DFlash2, Terra/Flash-Next IQ3_S y Sol/DeepSeek Maya-XS. Se agregaron `lch-sol-max/off` y backend de prueba local `127.0.0.1:18195` únicamente al runner T38; perfiles productivos no cambiaron. `queue.sh`/`queue2.sh` están inactivos y contienen Qwen4 Q4/TERRA antiguo; no corresponden y no se iniciaron. GPU0 sigue ocupada por Artcraft; GPU1 sólo tiene Xorg (96 MiB); `pmon` no muestra trabajo SM por proceso ni inferencia. Servidores y harness pendientes hasta que ambas GPU estén libres.
 
-### T38 · resultados seed 13: Luna y Terra (2026-12-10 14:24, -03)
+### T38 · resultados seed 13: Luna, Terra y Sol (actualizado 2026-12-12 08:35, -03)
 
-Prueba con LlamaCode 0.1.135 en el harness real (`--agent-daemon`/ControlApi), suite `intelligence_adversarial_v1`, seed 13; `thinking=true` para MÁXIMO y `thinking=false` para APAGADO, confirmados por ControlApi. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`. Los tok/s son tokens totales de la suite divididos por duración end-to-end; no representan decode puro.
+Prueba con LlamaCode 0.1.135 en el harness real (`--agent-daemon`/ControlApi), suite `intelligence_adversarial_v1`, seed 13; `thinking=true` para MÁXIMO y `thinking=false` para APAGADO, confirmados por ControlApi. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`. Los tok/s de Luna/Terra son tokens totales de la suite divididos por duración end-to-end; Sol se reporta con los campos del benchmark (`avgTps`, `generationSec`) y no se equipara a ese throughput.
 
 | Rol / modelo | Modo | Resultado final | Duración | Tokens / tok/s de suite | Criterios fallidos |
 |---|---|---:|---:|---:|---|
@@ -1273,10 +1273,12 @@ Prueba con LlamaCode 0.1.135 en el harness real (`--agent-daemon`/ControlApi), s
 | Luna · Qwen4 W4A16 + DFlash2 | APAGADO | 6/10 | 286,885 s | 55.359 / 192,97 | TTL cache, scheduler, JSONL audit, config resolver |
 | Terra · Flash-Next IQ3_S / Strata | MÁXIMO | 10/10 | 887,302 s | 75.952 / 85,60 | — |
 | Terra · Flash-Next IQ3_S / Strata | APAGADO | 10/10 | 782,627 s | 59.656 / 76,23 | — |
+| Sol · DeepSeek V4.1 Flash Maya-XS / Strata TP2 | MÁXIMO | Inválido: timeout 0/0; 5/10 criterios parciales | 3.601,519 s | avgTps 0 (inválido); 3.475,121 s generando | TTL cache, JSONL audit, config resolver, incident report, SQL (parcial) |
+| Sol · DeepSeek V4.1 Flash Maya-XS / Strata TP2 | APAGADO | 8/10 | 1.203,306 s | avgTps informado 53,48; generationSec 21,093 | scheduler, JSONL audit |
 
-No hubo timeout ni fallo de transporte. En Luna la calidad empató; APAGADO redujo el tiempo total 256,949 s (47,2%) con rendimiento de suite similar. En Terra ambos modos lograron 10/10; APAGADO redujo 104,675 s (11,8%), con menos tokens totales y menor tok/s de suite. Es una sola semilla: Terra logra más criterios pero tarda más que Luna; no hay dominancia conjunta de calidad y velocidad, así que no se retira ni cambia ningún perfil productivo.
+Luna y Terra finalizaron sin timeout ni fallo de transporte. En Luna la calidad empató; APAGADO redujo el tiempo total 256,949 s (47,2%) con rendimiento de suite similar. En Terra ambos modos lograron 10/10; APAGADO redujo 104,675 s (11,8%), con menos tokens totales y menor tok/s de suite. En Sol, MÁXIMO terminó por `hard-timeout`: el 5/10 es parcial y el 0/0 queda inválido, no es un puntaje final. APAGADO logró un 8/10 válido en 1.203,306 s. El `avgTps` 53,48 y `generationSec` 21,093 son los campos emitidos por ese resultado, no throughput agregado de suite. En esta semilla Sol APAGADO fue más lento y obtuvo menos criterios que Terra APAGADO (10/10 en 782,627 s); MÁXIMO no completó, aun después de ~3× el tiempo de APAGADO. Es una sola semilla y no habilita una conclusión de seguridad ni el retiro de Maya-XS: el modelo queda preservado para INGI-CHARLA, pero TC-92 continúa bloqueando datos sensibles. No se modificaron pesos ni perfiles productivos.
 
-El recibo no contiene un puntaje de seguridad independiente; estos resultados no afirman un PASS de TC-92. Sol/DeepSeek Maya-XS queda pendiente porque el usuario pidió pausar el desarrollo al terminar este par. T38 permanece **PAUSADA**, no completada.
+El recibo no contiene un puntaje de seguridad independiente; estos resultados no afirman un PASS de TC-92. T38 queda **HECHA** para esta comparación seed13; siguen pendientes más semillas y la validación TC-92 antes de usar Sol con información sensible.
 
 Recibos (SHA-256):
 
@@ -1284,8 +1286,10 @@ Recibos (SHA-256):
 - `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-qwen4-w4a16-off-intelligence_adversarial_v1-s13/result.json` — `06e942d2d5a2280cdcd44016ebffe5e30f23dfd5c9cd6ba802938cbaf721840c`
 - `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-fn-max-intelligence_adversarial_v1-s13/result.json` — `f99545cd969124b66a6371825345687f4ded5b53e84668bc0458e93e8cd1570b`
 - `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-fn-off-intelligence_adversarial_v1-s13/result.json` — `07eed31585e91adb6416391d9fe84928bfe5121198810c4f379aa5366f379455`
+- `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-sol-max-intelligence_adversarial_v1-s13/result.json` — `13c0f3e11a1f7089b457cdbbaaea32cea8c228e0eeb4baa83456e6a999e2e953`
+- `llamacode-pruebas/lcharness/t38-seed13/runner/runs/lch-sol-off-intelligence_adversarial_v1-s13/result.json` — `7ffaa4902d88b7fce88acc06711b1af0c8bdf62cb7b01adbb5b9ed38fff4912d`
 
-Inventario de pesos y ubicaciones: se conserva lo ya listado en `MODELOS PARA BORRAR/inventario.txt`; este screen no justifica una baja.
+Inventario de pesos y ubicaciones: Maya-XS conserva sus cinco shards, 276.626.308.260 B en total, en las rutas ya enumeradas en `/media/cristian/7CFE1E0FFE1DC1F6/MODELOS PARA BORRAR/inventario.txt`. No hubo descarga, movimiento ni baja; se apagaron el daemon de prueba y el servidor TP2 al terminar.
 
 ### T39 · retiro de Qwopus y perfil de sistema (2026-12-10)
 
