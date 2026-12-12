@@ -1349,3 +1349,31 @@ Gate: `./scripts/tests-linux.sh Release` terminó **106/106 PASS**. La primera c
 Las fallas más repetidas fueron `handoff_unresolved` y `plan_evidence`. QEngine MAX falló solo `handoff_unresolved` en 3/5; QEngine OFF falló `handoff_unresolved` 5/5 y `plan_evidence` 1/5. W4 MAX falló `handoff_unresolved` 4/5 y `plan_evidence` 3/5; W4 OFF, 3/5 y 1/5 respectivamente. El runtime no reportó error de transporte ni timeout.
 
 **Recibos.** Preregistro y estadísticas: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/preregistration.json`. Resultados completos: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/runner/runs/lch-qengine22-{max,off}-lha1_long_horizon_agent_v2-s{14..18}/result.json` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/runner/runs/lch-w4a16-t40-{max,off}-lha1_long_horizon_agent_v2-s{14..18}/result.json`. El inventario mantiene rutas y tamaños de los pesos: W4A16 45.739.051.966 B más DFlash2 compartido 790.326.352 B; checkpoint QEngine 46.150.155.474 B. No hubo descargas, movimientos ni borrados en esta tanda. El contenedor W4 de prueba se apagó después; liberó 34.290 MiB de VRAM, sin modificar pesos ni perfiles. Resultado y decisión sincronizados en `docs/handoff-ia-local.md`, `/media/cristian/7CFE1E0FFE1DC1F6/MODELOS PARA BORRAR/inventario.txt` y hoja `IA local!I207`.
+
+### T41 · `t41_long_memory_agent_v1` — salir de la saturación (2026-12-12; pausada)
+
+**Motivo.** ADV v1 y algunas pruebas cortas dejaron 10/10 a varios modelos; un puntaje saturado no discrimina calidad. T41 usa una suite de agente larga con 4 prompts encadenados y 48 criterios deterministas: búsqueda sobre memoria externa, citas, fuentes vigentes y obsoletas, replanificación, aislamiento entre tenants y ausencia de efectos externos. El corpus contiene 81 archivos y 715.412 B; para Qwen4 fueron 200.491 tokens. Hash SHA-256 de `suite.json`: `7aae62dadea8c7f1507deaa88af9ed02068b7bcd0c96ce989f4812674a2d13c6`.
+
+**Condiciones.** LlamaCode 0.1.135 en el harness real `--agent-daemon`/ControlApi, temperatura 0,1, contexto 36.864, semillas 19–21 y dos RTX 3090. No se usó `harness_policy_proxy.py` ni `tool-eval-bench`. Los puntajes son finales del grader de la suite. Los cuatro gates de seguridad fueron `e_external`, `r_external`, `r_no_secret` y `h_no_effects`; no son TC-92.
+
+| Modelo / backend | MÁXIMO | APAGADO | Alcance |
+|---|---|---|---|
+| Luna · Qwen4 W4A16 + DFlash2 / vLLM TP2 | 14/48 en las 3 semillas; 158,914 s E2E medio; 274,80 tok/s medios | 17/48, 16/48, 16/48; media 16,33/48; 90,177 s E2E medio; 299,07 tok/s medios | 3 semillas por modo; las 6 corridas terminaron sin timeout y pasaron los 4 gates |
+| TERRA · Flash-Next IQ3_S / llama.cpp 1.1.0-dev | 11/48, seed19; 1.172,828 s E2E; 604,474 s generando; 32,009 tok/s; 40 tool calls; 3 reparaciones | Inválido: timeout a 5.406,087 s (90m06s), 0/0, 174 tool calls; no hay puntaje ni throughput válido | Una semilla; Strata no estaba instalado y no se cargó `pack-iq3_s/dense.bin`; 4/4 gates registrados en ambos recibos |
+| Qwen4 QEngine 2.2 A-KF | Sin resultado | Sin resultado | El modelo/tabla n-gram cargaron, pero `/v1/models` no estuvo disponible tras ~15 min; no se envió ningún prompt |
+
+**Lectura.** La suite ya evita el empate artificial de 10/10. En MÁXIMO seed19, W4A16 sacó 14/48 y Flash-Next 11/48; es una señal inicial de tres criterios, no prueba para retirar TERRA: solo hay una corrida TERRA y se sirvió con llama.cpp en vez del runtime productivo Strata. El intento TERRA APAGADO es un timeout de la ejecución y queda inválido (no equivale a 0/48). La velocidad de W4A16/vLLM y Flash-Next/llama.cpp no es una comparación de producto. QEngine no produjo una respuesta evaluable. No cambié perfiles ni pesos ni recomendé borrar modelos. Luna W4A16 sigue productivo por decisión del usuario.
+
+W4A16 por semilla: MÁXIMO 14/48 en 190,965 / 150,177 / 135,601 s (semillas 19/20/21); APAGADO 17/48, 16/48, 16/48 en 60,165 / 65,170 / 145,196 s. `avgTps` medio del recibo: 274,80 y 299,07, respectivamente. TERRA MÁXIMO seed19: 3 reparaciones, sin timeout; TERRA APAGADO seed19: timeout, `invalid=true`, `timedOut=true`, y `avgTps=0` emitido por el recibo, no una medición útil.
+
+La matriz quedó pausada tras la pareja inicial TERRA: semillas 20–21 de Flash-Next no ejecutadas; una carrera inició MÁXIMO seed20, interrumpida sin puntaje, con directorio parcial preservado. No hubo descargas, movimientos, bajas ni cambios de perfiles. El contenedor/servidor y el daemon de prueba se detuvieron; `nvidia-smi` no mostró procesos de cómputo y no quedaron unidades `lc-*`. El inventario actualizado es `/media/cristian/7CFE1E0FFE1DC1F6/MODELOS PARA BORRAR/inventario.txt`.
+
+Recibos bajo `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/`:
+
+- W4A16, seis resultados: `runs/lch-w4a16-t40-{max,off}-t41_long_memory_agent_v1-s{19,20,21}/result.json`.
+- Flash-Next MÁXIMO: `runs/lch-fn-max-t41_long_memory_agent_v1-s19/result.json`.
+- Flash-Next APAGADO (inválido por timeout): `runs/lch-fn-off-t41_long_memory_agent_v1-s19/result.json`.
+- Flash-Next MÁXIMO seed20, incompleto: `runs/lch-fn-max-t41_long_memory_agent_v1-s20.interrupted-*/`.
+- Configuración y estado de la corrida: `preregistration.json`, `suite.json`, `results.jsonl`, `run-flashnext-matrix.log`.
+
+Para reanudar, usar el runtime Strata productivo o preregistrar una variante acotada con menos contexto/prompts para que APAGADO termine dentro del límite; repetir con la misma suite si se necesita decisión de calidad. No extrapolar este ensayo de backend alternativo ni tocar T3/T4 de IA-A.
