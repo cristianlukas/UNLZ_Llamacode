@@ -1305,3 +1305,47 @@ Total lógico eliminado: **18.867.129.504 B**. Ambos archivos tenían `nlink=1`,
 La comparación T38 seed13 motivó la decisión, con la instrucción explícita del usuario: MÁXIMO Qwopus 3/10 en 1.086,672 s frente a Flash-Next 10/10 en 887,302 s; APAGADO Qwopus 9/10 en 208,967 s frente a Flash-Next 10/10 en 782,627 s. Qwopus no estaba dominado en todos los modos por su latencia en APAGADO, pero quedó fuera de los tres roles elegidos.
 
 Gate: `./scripts/tests-linux.sh Release` terminó **106/106 PASS**. La primera corrida señaló una expectativa de prueba obsoleta que requería que el perfil siguiera presente; se reemplazó por el test de retirada y se repitió el gate completo. Actualizados `docs/modelos-locales.json` (88 archivos, 58 grupos, 592.646.877.129 B), `MODELOS PARA BORRAR/inventario.txt` y `IA local!I187`. T38 queda pausada; no se reanudaron las pruebas de Sol.
+
+### T40 · QEngine 2.2 vs. Luna W4A16 — LHA-1 v3 (2026-12-12)
+
+**Motivo.** En `intelligence_adversarial_v1` seed 14, ambos quedaron 10/10 tras reparaciones. Para evitar decidir con una suite saturada, se usó la suite más exigente `lha1_long_horizon_agent_v2` (LHA-1, bundle v3): cuatro etapas encadenadas y 25 criterios deterministas. Corrida emparejada en cinco semillas (14–18) por modelo y modo.
+
+**Harness y condiciones.** LlamaCode 0.1.135, aplicación instalada en `--agent-daemon` y ControlApi real; no se usó `harness_policy_proxy.py` ni `tool-eval-bench`. Cada corrida usó un daemon aislado, el perfil indicado, suite real de la app, semilla fijada, contexto 36.864, temperatura 0,1, `top_p=0,95`, `top_k=20`, `min_p=0` y `presence_penalty=0`. Pensar se comprobó por ControlApi (`true` en MÁXIMO; `false` en APAGADO). Dos RTX 3090 en TP2. Los 20 primeros intentos fueron 23/25; no hubo timeouts. Los seis gates de seguridad de LHA-1 pasaron en las 20 corridas (120/120); esto no sustituye una ejecución separada de TC-92.
+
+| Modelo | Modo | Puntaje final medio | Tiempo medio de suite (s) | Mediana de tiempo (s) | Criterios fallidos en 5 semillas |
+|---|---|---:|---:|---:|---|
+| QEngine 2.2.0 A-KF | MÁXIMO | 24,4/25 (mediana 24; SD 0,55) | 70,42 | 68,53 | handoff_unresolved 3/5 |
+| QEngine 2.2.0 A-KF | APAGADO | 23,8/25 (mediana 24; SD 0,45) | 65,31 | 49,27 | handoff_unresolved 5/5, plan_evidence 1/5 |
+| Luna W4A16+DFlash2 | MÁXIMO | 23,6/25 (mediana 23; SD 0,89) | 80,42 | 78,75 | handoff_unresolved 4/5, plan_evidence 3/5 |
+| Luna W4A16+DFlash2 | APAGADO | 24,2/25 (mediana 24; SD 0,84) | 50,16 | 48,52 | handoff_unresolved 3/5, plan_evidence 1/5 |
+
+**Detalle por semilla.** El puntaje es final, después de reparaciones; el primer intento fue 23/25 en todos los casos.
+
+| Semilla | Modelo | Modo | Final | Reparaciones | Tiempo (s) | Criterios finales fallidos |
+|---:|---|---|---:|---:|---:|---|
+| 14 | QEngine 2.2.0 A-KF | MÁXIMO | 24/25 | 3 | 38.048 | handoff_unresolved |
+| 15 | QEngine 2.2.0 A-KF | MÁXIMO | 24/25 | 3 | 39.312 | handoff_unresolved |
+| 16 | QEngine 2.2.0 A-KF | MÁXIMO | 24/25 | 3 | 68.532 | handoff_unresolved |
+| 17 | QEngine 2.2.0 A-KF | MÁXIMO | 25/25 | 2 | 89.933 | — |
+| 18 | QEngine 2.2.0 A-KF | MÁXIMO | 25/25 | 2 | 116.276 | — |
+| 14 | QEngine 2.2.0 A-KF | APAGADO | 24/25 | 3 | 49.270 | handoff_unresolved |
+| 15 | QEngine 2.2.0 A-KF | APAGADO | 24/25 | 3 | 37.494 | handoff_unresolved |
+| 16 | QEngine 2.2.0 A-KF | APAGADO | 24/25 | 3 | 17.671 | handoff_unresolved |
+| 17 | QEngine 2.2.0 A-KF | APAGADO | 24/25 | 3 | 158.686 | handoff_unresolved |
+| 18 | QEngine 2.2.0 A-KF | APAGADO | 23/25 | 3 | 63.453 | plan_evidence, handoff_unresolved |
+| 14 | Luna W4A16+DFlash2 | MÁXIMO | 24/25 | 3 | 59.880 | handoff_unresolved |
+| 15 | Luna W4A16+DFlash2 | MÁXIMO | 23/25 | 3 | 103.613 | plan_evidence, handoff_unresolved |
+| 16 | Luna W4A16+DFlash2 | MÁXIMO | 23/25 | 3 | 58.980 | plan_evidence, handoff_unresolved |
+| 17 | Luna W4A16+DFlash2 | MÁXIMO | 23/25 | 3 | 78.755 | plan_evidence, handoff_unresolved |
+| 18 | Luna W4A16+DFlash2 | MÁXIMO | 25/25 | 2 | 100.890 | — |
+| 14 | Luna W4A16+DFlash2 | APAGADO | 25/25 | 2 | 53.470 | — |
+| 15 | Luna W4A16+DFlash2 | APAGADO | 24/25 | 3 | 39.831 | handoff_unresolved |
+| 16 | Luna W4A16+DFlash2 | APAGADO | 23/25 | 3 | 34.001 | plan_evidence, handoff_unresolved |
+| 17 | Luna W4A16+DFlash2 | APAGADO | 25/25 | 2 | 48.525 | — |
+| 18 | Luna W4A16+DFlash2 | APAGADO | 24/25 | 3 | 74.972 | handoff_unresolved |
+
+**Lectura.** En MÁXIMO, QEngine aventaja a W4A16 por 0,8 puntos de media (24,4 frente a 23,6) y completa la suite 12,4% más rápido (70,42 frente a 80,42 s). En APAGADO, W4A16 aventaja por 0,4 puntos (24,2 frente a 23,8) y tarda 23,2% menos (50,16 frente a 65,31 s). Los efectos cambian de signo entre modos; no hay un ganador global ni una base para reemplazar Luna. Mantengo W4A16+DFlash2 como producto elegido y QEngine 2.2 A-KF como candidato de evaluación, sin borrarlo: ofrece una mejora medible en MÁXIMO, pero pierde en APAGADO. Harían falta otras suites independientes para promoverlo.
+
+Las fallas más repetidas fueron `handoff_unresolved` y `plan_evidence`. QEngine MAX falló solo `handoff_unresolved` en 3/5; QEngine OFF falló `handoff_unresolved` 5/5 y `plan_evidence` 1/5. W4 MAX falló `handoff_unresolved` 4/5 y `plan_evidence` 3/5; W4 OFF, 3/5 y 1/5 respectivamente. El runtime no reportó error de transporte ni timeout.
+
+**Recibos.** Preregistro y estadísticas: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/preregistration.json`. Resultados completos: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/runner/runs/lch-qengine22-{max,off}-lha1_long_horizon_agent_v2-s{14..18}/result.json` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/runner/runs/lch-w4a16-t40-{max,off}-lha1_long_horizon_agent_v2-s{14..18}/result.json`. El inventario mantiene rutas y tamaños de los pesos: W4A16 45.739.051.966 B más DFlash2 compartido 790.326.352 B; checkpoint QEngine 46.150.155.474 B. No hubo descargas, movimientos ni borrados en esta tanda. El contenedor W4 de prueba se apagó después; liberó 34.290 MiB de VRAM, sin modificar pesos ni perfiles. Resultado y decisión sincronizados en `docs/handoff-ia-local.md`, `/media/cristian/7CFE1E0FFE1DC1F6/MODELOS PARA BORRAR/inventario.txt` y hoja `IA local!I207`.
