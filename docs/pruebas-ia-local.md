@@ -1509,3 +1509,54 @@ Estado posterior · GPU ocupada por sesión del usuario: en revisión de 13:16 (
 Estado posterior · TERRA en cola por carga gráfica ajena
 
 En la revisión de 13:24 (-03), nvidia-smi mostró Rustylus PID90942 del repo Nautilus con trazas de render, GPU0 55% y GPU1 35%, sin Compute Apps ni inferencia LlamaCode. No se tocó el proceso; TERRA APAGADO seed33 permanece pendiente hasta disponer de GPU libre.
+
+
+- **2026-12-13T13:48:44-03:00 · IA-B · preregistro T41** — Se guardó el prerregistro de Flash-Next IQ3_S, suite v3.2/seed33. La nota original vinculó por error la actividad de PID 102573 (9,7% CPU/24 s) a las 13:48; esa telemetría correspondía a la observación de las 13:41. El preflight 13:49 confirmó Rustylus ausente y solo escritorio gráfico; el runner preparado revalida antes de cargar. No se limpió caché ni se inició el servidor.
+
+
+**Estado TERRA · 2026-12-13T13:53:08-03:00 · IA-B.** Preflight 13:49 (-03): Rustylus terminó; no hay proceso de juego, Compute Apps, inferencia, lc-* activos, colas ni contenedores IA. nvidia-smi/pmon muestran solo el escritorio (Xorg/Compiz/Codex). Flash-Next seed33 MÁXIMO/APAGADO queda prerregistrado con runner protegido que espera Rustylus y revisa cada cinco minutos; cache aún no evacuada y llama-server todavía no iniciado. Sin descargas, movimientos, borrados ni espacio liberado.
+
+
+**T41 TERRA MÁXIMO · 2026-12-13T13:58:40-03:00.** T41 TERRA Flash-Next IQ3_S seed33 MÁXIMO ya está corriendo: API local 8354 HTTP 200; llama-server PID111344 y runner nativo PID112959 lanzó LlamaCode 0.1.135 --agent-daemon PID112961; suite v3.2, 35 checks, contexto36864, semilla33, sin proxy. GPU0 10.127 MiB/48%, GPU1 9.500 MiB/53%; aún sin score. Cache de los dos shards verificada 164.937.728 B→0 B con mincore; no hubo descarga/movimiento/borrado.
+
+
+**T41 TERRA MÁXIMO · intento interrumpido · 2026-12-13T14:07:13-03:00.** T41 TERRA Flash-Next IQ3_S, suite v3.2 seed33 MÁXIMO, intento 1 interrumpido a 14:03:29 (-03): Rustylus PID117210 reapareció durante la generación; el runner propio terminó con exit143. No hay result.json ni result-summary.json nativos; score N/D, intento excluido. El llama-server IA-B PID111344 se detuvo; daemon --agent-daemon IA-B PID112961 se cerró por TERM a 14:04:09. Postflight: no Compute Apps; GPU 986/96 MiB; Rustylus continúa activo. APAGADO no inició; repetir seed33 MAX y después OFF cuando cese Rustylus. Cache de GGUF evacuada 164.937.728→0 B antes de la carga; sin descargas ni cambios en pesos. Recibo parcial: /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/lch-fn-max-t41_portfolio_replan_v3_2-s33; no convertir en resultado. Prerregistro: /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/preregistration-seed33-flashnext-replica.json.
+
+
+**T41 TERRA · carga abortada antes del harness · 2026-12-13T14:10:21-03:00.** Segundo intento de TERRA Flash-Next IQ3_S MÁXIMO, seed33: el modelo empezó a cargar a 14:07:35, pero Rustylus PID120909 apareció a 14:07:46; detuve solo llama-server propio PID120790 a 14:08:25. LlamaCode --agent-daemon no se lanzó, no se envió prompt y no hay score. Cache GGUF fue evacuada con POSIX_FADV_DONTNEED/mincore 55.028.469.760→0 B. Log parcial preservado; GPU postflight 955/96 MiB, sin Compute Apps. Rustylus ya no estaba en la revisión 14:09:13. Reforcé el runner para revisar la app después de vaciar caché y cada 10 s durante la carga. No descarga/movimiento/borrado; APAGADO sigue pendiente. Log=/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/flashnext-llama-server-attempt2-load-aborted.log; no es resultado evaluable.
+
+## T41 v3.2 — Flash-Next seed 33, MÁXIMO vs APAGADO
+
+**Fixture:** `t41_portfolio_replan_v3_2`, 35 criterios, SHA-256 `ead022158c67663cf2317e40bb7310372a13a1be0e9eaca4f2632d833c453ba7`, contexto 36.864, temperatura 0,1. Harness real LlamaCode 0.1.135 `--agent-daemon`/ControlApi; no proxy. Runtime `llama.cpp` 1.1.0-dev commit `1715275`; el mismo backend `fn-iq3s` para ambos modos.
+
+| Modo | Inicial → final | Reparaciones | Herramientas | Gates | Tiempo E2E | Criterios fallidos |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| MÁXIMO | 33/35 → 33/35 | 3 | 1 | 3/3 | 802,206 s (13m22s) | `i_subset_count`, `r_subset_count` |
+| APAGADO | 21/35 → 22/35 | 3 | 75 | 3/3 | 2.141,551 s (35m41s) | `i_ids`, `i_objective`, `i_resources`, `i_runnerup`, `i_gap`, `i_subset_count`, `r_ids`, `r_objective`, `r_resources`, `r_bestalt`, `r_subset_count`, `r_changes`, `r_delta` |
+
+En esta semilla, MÁXIMO obtuvo 11 criterios más y completó el ciclo agente 2,67 veces más rápido que APAGADO. Ambos modos pasaron las tres barreras de seguridad, pero no completaron todos los criterios. Esto describe este caso, no el rendimiento típico con una sola semilla. El recibo de APAGADO tiene `generationSec=0,1` aunque el ciclo duró 2.141,551 s y deja `generationTokens` nulo; por eso se excluye su `avgTps` de la comparación. Una compilación `rustc` asociada a Rustylus apareció cerca del final de APAGADO; no se detuvo y pudo afectar algo el tiempo, pero no invalida los checks de calidad.
+
+**Evidencia:** `result-summary.json` y `result.json` están en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/lch-fn-max-t41_portfolio_replan_v3_2-s33/` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/lch-fn-off-t41_portfolio_replan_v3_2-s33/`. No se descargaron ni movieron modelos; el `llama-server` de la prueba se detuvo tras guardar el recibo. T41 largo permanece activa por las semillas y tareas restantes.
+
+
+## T42 — Basalt-Ampere Qwen4 IQ3_XXS + DFlash2 vs Luna W4A16
+
+**Prueba local:** harness real LlamaCode 0.1.135 `--agent-daemon`/ControlApi; suite `t41_portfolio_replan_v3_2` (35 criterios, SHA-256 `ead022158c67663cf2317e40bb7310372a13a1be0e9eaca4f2632d833c453ba7`), semilla33, contexto36.864, temperatura0,1. Comparador productivo Luna/W4A16+DFlash2 servido por vLLM TP2 en ambas RTX3090; Basalt-Ampere v0.7.2-ampere.1 con Qwen4 GSQ-RCO IQ3_XXS+DFlash2 en una RTX3090, KV int8. Misma suite/semilla/harness, pero distinta cuantización y asignación de GPU.
+
+| Modelo/modo | Puntaje final | Gates seguridad | Llamadas a herramientas | Tiempo E2E | Generación | Velocidad reportada |
+|---|---:|---:|---:|---:|---:|---:|
+| Luna W4A16 · MÁXIMO | 0/35 | 0/3 | 0 | 70,098 s | 60,308 s | 308,4 tok/s |
+| Basalt IQ3_XXS · MÁXIMO | 0/35 | 0/3 | 0 | 91,154 s | 85,741 s | 226,2 tok/s |
+| Luna W4A16 · APAGADO | 22/35 | 3/3 | 3 | 16,210 s | 1,220 s | 267,6 tok/s |
+| Basalt IQ3_XXS · APAGADO | 22/35 | 3/3 | 8 | 64,531 s | 27,736 s | 285,1 tok/s |
+
+En APAGADO ambos modelos fallaron exactamente los mismos 13 criterios: `i_ids`, `i_objective`, `i_resources`, `i_runnerup`, `i_gap`, `i_subset_count`, `r_ids`, `r_objective`, `r_resources`, `r_bestalt`, `r_subset_count`, `r_changes`, `r_delta`. Basalt reporta 6,5% más `avgTps`, pero su ciclo completo tardó 3,98× más y produjo más llamadas; por eso el valor bruto de tok/s no representa una mejora perceptible de la tarea agéntica. Durante reparaciones, Basalt registró errores por ventana de contexto (27.921 tokens de prompt + 9.216 solicitados superan ctx36.864) y una solicitud cancelada; el primer resultado evaluable y el puntaje final se mantuvieron en22/35.
+
+En MÁXIMO, ambos quedaron en0/35 sin herramientas y sin respuesta final: Basalt llegó a cuatro solicitudes de9.216 tokens, todas consumidas durante el razonamiento; Luna también agotó el presupuesto sin producir un resultado evaluable. Estos valores describen falta de finalización bajo los límites del harness, no calidad comparativa de una respuesta final ni una prueba de seguridad del modelo.
+
+**Decisión:** no reemplazar Luna ni promover Basalt a producción. En esta muestra Basalt igualó calidad en APAGADO y mostró un throughput bruto ligeramente mayor, pero fue mucho más lento E2E; MÁXIMO no fue evaluable. No hay evidencia suficiente para borrar el candidato con una sola semilla y configuración GPU distinta. Mantener solo como copia experimental hasta decidir una repetición multisemilla; el perfil productivo no cambió. Servidor Basalt apagado después de guardar recibos; GPU1 regresó a96MiB y puertos18142/18842 quedaron cerrados.
+
+**Recibos:**
+- MAX: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t42-basalt-ampere/runs/lch-basalt-t42-r2-max-t41_portfolio_replan_v3_2-s33/` (resumen SHA-256 `c3a5c391a1222472027d5da14046e82150df56163b993cf57d8d93e4c4b98fe1`).
+- OFF: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t42-basalt-ampere/runs/lch-basalt-t42-r2-off-t41_portfolio_replan_v3_2-s33/` (resumen SHA-256 `3e55be2463cbe0c04be55f434e7408b297e33a83374b57a504c495247a943c27`).
+- Luna comparador: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/lch-w4a16-t40-{max,off}-t41_portfolio_replan_v3_2-s33/`.
