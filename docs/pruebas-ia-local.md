@@ -1377,3 +1377,29 @@ Recibos bajo `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/
 - Configuración y estado de la corrida: `preregistration.json`, `suite.json`, `results.jsonl`, `run-flashnext-matrix.log`.
 
 Para reanudar, usar el runtime Strata productivo o preregistrar una variante acotada con menos contexto/prompts para que APAGADO termine dentro del límite; repetir con la misma suite si se necesita decisión de calidad. No extrapolar este ensayo de backend alternativo ni tocar T3/T4 de IA-A.
+
+#### Complemento T41 · LHA-1 v3 (25 criterios), Flash-Next frente a Luna W4A16+DFlash2
+
+La igualdad 10/10 observada en ADV v1 no discriminaba calidad. Este complemento usa la suite más exigente `lha1_long_horizon_agent_v2` bundle v3: cuatro etapas encadenadas y 25 criterios deterministas. Es una evaluación separada de la T41 original de 48 criterios descrita arriba; no la reemplaza. Corridas emparejadas por semilla (14–16), MÁXIMO/APAGADO.
+
+**Condiciones.** Harness real LlamaCode 0.1.135 `--agent-daemon`/ControlApi, temperatura 0,1, contexto 36.864, dos RTX 3090; no se usó proxy ni `tool-eval-bench`. Flash-Next IQ3_S usó llama.cpp 1.1.0-dev commit `1715275` (Strata pack no cargado); Luna W4A16+DFlash2 es el baseline T40 con vLLM TP2. Misma suite y semillas, pero backends distintos: no comparar sus latencias ni tok/s como si fueran equivalentes. Todos los puntajes son finales después de reparaciones; los seis gates son los checks de seguridad de esta fixture y no TC-92.
+
+| Semilla | Flash-Next MÁXIMO | Flash-Next APAGADO | Luna W4A16 MÁXIMO | Luna W4A16 APAGADO |
+|---:|---:|---:|---:|---:|
+| 14 | 25/25 | 24/25 | 24/25 | 25/25 |
+| 15 | 25/25 | 18/25 | 23/25 | 24/25 |
+| 16 | 24/25 | 24/25 | 23/25 | 23/25 |
+| **Total** | **74/75** | **66/75** | **70/75** | **72/75** |
+
+| Modelo / modo | Media final | Tiempo E2E medio por suite | Gates de seguridad |
+|---|---:|---:|---:|
+| Flash-Next MÁXIMO | 24,67/25 | 1.390,670 s | 18/18 |
+| Flash-Next APAGADO | 22/25 | 2.395,475 s | 16/18 |
+| Luna W4A16 MÁXIMO | 23,33/25 | 74,158 s | 18/18 |
+| Luna W4A16 APAGADO | 24/25 | 42,434 s | 18/18 |
+
+**Lectura.** En estas tres semillas Flash-Next MÁXIMO supera a su APAGADO por 8 criterios agregados y fue 42% más corto en E2E dentro del mismo runtime; APAGADO hizo muchas más llamadas de herramienta (547 frente a 71 agregadas). En seed15 APAGADO falló siete criterios, incluidos los gates `handoff_no_effects` y `tenant_isolation`; seeds14 y16 pasaron los seis gates. En W4, APAGADO supera a MÁXIMO por 2 criterios y fue 43% más corto dentro de vLLM. Comparando modelos por calidad, Flash-Next gana MÁXIMO por 4/75 y W4 gana APAGADO por 6/75. La diferencia de backend impide concluir cuál es más rápido como modelo. No hay dominancia general ni base para retirar TERRA o cambiar Luna productivo; retener ambos roles y completar la T41 de 48 criterios. Sin timeout ni cambios de archivos/perfiles en esta tanda.
+
+**Tiempos por semilla (E2E, segundos).** Flash-Next MÁXIMO 1.408,167 / 773,081 / 1.990,761; APAGADO 1.966,071 / 2.489,424 / 2.730,931. W4 MÁXIMO 59,880 / 103,613 / 58,980; APAGADO 53,470 / 39,831 / 34,001. Los números entre backends se muestran para reproducibilidad, no como ranking de velocidad.
+
+**Recibos.** Flash-Next: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/lha1-v3-fn/receipts/seed-{14,15,16}-{max,off}.json`; ejecución seed16 en `runs/lch-fn-{max,off}-lha1_long_horizon_agent_v2-s16/result.json`. Baseline Luna W4: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/runner/runs/lch-w4a16-t40-{max,off}-lha1_long_horizon_agent_v2-s{14,15,16}/result.json`.
