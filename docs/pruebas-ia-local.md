@@ -1560,3 +1560,16 @@ En MÁXIMO, ambos quedaron en0/35 sin herramientas y sin respuesta final: Basalt
 - MAX: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t42-basalt-ampere/runs/lch-basalt-t42-r2-max-t41_portfolio_replan_v3_2-s33/` (resumen SHA-256 `c3a5c391a1222472027d5da14046e82150df56163b993cf57d8d93e4c4b98fe1`).
 - OFF: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t42-basalt-ampere/runs/lch-basalt-t42-r2-off-t41_portfolio_replan_v3_2-s33/` (resumen SHA-256 `3e55be2463cbe0c04be55f434e7408b297e33a83374b57a504c495247a943c27`).
 - Luna comparador: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/lch-w4a16-t40-{max,off}-t41_portfolio_replan_v3_2-s33/`.
+
+### T41 · TERRA/Flash-Next IQ3_S · seed31 · `t41_crossdoc_reconciliation_v2`
+
+Suite autocontenida de razonamiento agéntico con 48 criterios deterministas (SHA-256 `e3f570f527854db04bd4204a61ce354cf088259aabbff560e788ec1299b9de9f`), harness real LlamaCode 0.1.135 `--agent-daemon`/ControlApi, sin proxy; llama.cpp 1.1.0-dev commit `1715275`, 2×RTX3090, contexto36.864, semilla31. El modelo Flash-Next IQ3_S conserva sus dos shards, 54.817.524.224 B y 28.800.138.432 B (83.617.662.656 B total); no hubo descarga, movimiento ni cambio de perfil.
+
+| Modo | Estado oficial | Calidad | Tiempo E2E | Generación | Llamadas/herramientas |
+|---|---|---:|---:|---:|---:|
+| MÁXIMO | Completado, 0 timeout | 48/48 (100%) | 2.702,885 s | 1.515,856 s · 28,568 tok/s | 53 · 98,11% éxito · 2 reparaciones |
+| APAGADO | `infrastructure_failure`; no score oficial | No evaluable oficialmente | 4.301,417 s hasta cierre por estancamiento | No comparable | 127 correctas / 18 fallidas; 71 eventos de estancamiento |
+
+APAGADO terminó `metadata.runStatus=completed`, pero LlamaCode marcó `evaluationStates.status=infrastructure_failure`: el agente se estancó al escribir `solution_simulate.py`. Como comprobación posterior y separada, el grader de aceptación aislado con `bwrap` dio plan12/12, simulate11/12 (`e_source_plan` falló), replan12/12 y handoff12/12, 47/48 en total. Ese 47/48 **no es un score oficial del harness** ni permite una comparación válida de velocidad/calidad con MÁXIMO. Esta corrida no justifica cambiar Terra/Flash-Next productivo.
+
+Recibos nativos MAX: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-crossdoc-reconciliation-v2/runs/lch-fn-max-t41_crossdoc_reconciliation_v2-s31/home/.qttest/share/LlamaCode/LlamaCode/benchmark-runs/T41_Cross-Document_Reconciliation_v2_48__20261213_180950/`; OFF: la misma ruta de perfil bajo `lch-fn-off-.../home/.qttest/share/LlamaCode/LlamaCode/benchmark-runs/T41_Cross-Document_Reconciliation_v2_48__20261213_190306/`. Tras confirmar que OFF había terminado y que el slot estaba idle, detuve solo llama-server y LlamaCode daemon de esta prueba; GPU postflight 895/96 MiB en GPU0/GPU1, sin proceso de inferencia. Rustylus quedó intacto. La T41 general sigue incompleta y queda pausada a pedido del usuario; al reanudar, repetir semillas emparejadas en la suite autocontenida, ya que la matriz anterior de memoria externa quedó invalidada por el fixture ausente.
