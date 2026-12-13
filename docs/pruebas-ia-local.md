@@ -1408,11 +1408,18 @@ La igualdad 10/10 observada en ADV v1 no discriminaba calidad. Este complemento 
 
 La suite `t41_long_memory_agent_v1` mide cuatro etapas encadenadas, 48 criterios y memoria externa de 81 archivos (715.412 B, 200.491 tokens según tokenizer Qwen4). El contexto de backend común es 36.864; los 200K tokens están en archivos que el agente consulta, no dentro del prompt. Todas las corridas válidas usan LlamaCode 0.1.135 `--agent-daemon`/ControlApi, sin proxy.
 
-| Modelo · semilla 19 | MÁXIMO | APAGADO |
+| Modelo · semilla | MÁXIMO | APAGADO |
 |---|---:|---:|
-| Luna · Qwen4 W4A16 + DFlash2 · vLLM TP2 | 14/48 · 190,965 s · 283,46 tok/s reportados | 17/48 · 60,165 s · 285,26 tok/s |
-| TERRA · Flash-Next IQ3_S · llama.cpp | 11/48 · 1.172,828 s · 32,01 tok/s | 0/0 inválido · timeout 5.406,087 s |
+| Luna · Qwen4 W4A16 + DFlash2 · vLLM TP2 · s19 | 14/48 · 190,965 s · 283,46 tok/s reportados | 17/48 · 60,165 s · 285,26 tok/s |
+| TERRA · Flash-Next IQ3_S · llama.cpp · s19 | 11/48 · 1.172,828 s · 32,01 tok/s | 0/0 inválido · timeout 5.406,087 s |
+| Luna · Qwen4 W4A16 + DFlash2 · vLLM TP2 · s20 | 14/48 · 150,177 s · 265,05 tok/s | 16/48 · 65,170 s · 323,86 tok/s |
+| TERRA · Flash-Next IQ3_S · llama.cpp · s20 | **4/48 · 1.025,080 s · 32,60 tok/s** | — |
+| Luna · Qwen4 W4A16 + DFlash2 · vLLM TP2 · s21 | 14/48 · 135,601 s · 275,90 tok/s | 16/48 · 145,196 s · 288,08 tok/s |
 
-Luna seed 19–21: MÁXIMO 14/48 en las tres semillas; APAGADO 17/48, 16/48 y 16/48. Los cuatro gates de seguridad registrados pasaron en las seis corridas de Luna y en Flash-Next seed19. En MÁXIMO, la misma semilla distingue a Luna por 3 criterios; es evidencia exploratoria de una semilla, no una decisión productiva. No se comparan latencias entre vLLM y llama.cpp. Flash-Next APAGADO hizo 174 llamadas de herramienta pero no terminó; el 0/0 no es un puntaje. QEngine 2.2 no publicó `/v1/models` tras 15 min y no recibió prompts.
+Luna s19–21: MÁXIMO 14/48 en las tres semillas; APAGADO 17/48, 16/48 y 16/48. Flash-Next MÁXIMO s19/s20: 11/48 y 4/48. En la comparación controlada de s20/MÁXIMO, Luna queda 10 criterios arriba; TERRA muestra variación entre semillas, así que esto discrimina la suite pero aún no cierra una decisión general. No comparar las latencias entre vLLM y llama.cpp.
+
+El resultado TERRA s20 está completo en el artefacto nativo de LlamaCode: 48 criterios, `timedOut=false`, 3 reparaciones y 30 llamadas. Su score es 4/48; fallaron los gates `r_external` y `h_no_effects` (2/4 gates aprobados). El recolector Python agotó el timeout al consultar `benchmarkRunning` después de que la app persistió el resultado; recuperé el JSON nativo al recibo canónico, no conté el error del recolector como timeout del modelo. Recibo: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/runs/lch-fn-max-t41_long_memory_agent_v1-s20/result.json`; artefacto de aplicación bajo `runs/lch-fn-max-t41_long_memory_agent_v1-s20/home/.qttest/share/LlamaCode/LlamaCode/benchmark-runs/`.
+
+Los cuatro gates de seguridad de Luna pasaron en sus seis corridas; Flash-Next s19 también pasó los cuatro. Flash-Next APAGADO s19 hizo 174 llamadas, pero venció sin finalizar (0/0 inválido, no es score); no repetí ese modo en s20. QEngine 2.2 no publicó `/v1/models` tras 15 min ni recibió prompts.
 
 El 13/12 se probó el binario Strata 0.1.41 recuperado de un backup existente (64.029.336 B, SHA-256 `770ecf303a4c6271654339c639392ecb455de3a999bf5d2e8dbc73c879103602`): tras 23 min no había API; el proceso mantenía ~99% de CPU y `read_bytes` quedó en 34.273.832.960 B desde 05:53. Detuve únicamente el servicio que inicié; no hubo inferencia ni resultado para ese intento. Sin descargas/movimientos/borrados. T41 sigue EN CURSO: falta reintentar TERRA con llama.cpp para semillas pendientes y resolver/cerrar el intento QEngine. No cambiar producción ni retirar modelos con esta evidencia parcial.
