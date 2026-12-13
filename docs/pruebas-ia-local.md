@@ -1424,3 +1424,24 @@ Los resultados TERRA s20 y s21 están completos en los artefactos nativos de Lla
 Los cuatro gates de seguridad de Luna pasaron en sus seis corridas; Flash-Next s19 y s21 también pasaron los cuatro. En s20 fallaron `r_external` y `h_no_effects`. Flash-Next APAGADO s19 hizo 174 llamadas, pero venció sin finalizar (0/0 inválido, no es score); no repetí ese modo en s20–21. QEngine 2.2 no publicó `/v1/models` tras 15 min ni recibió prompts.
 
 El 13/12 se probó el binario Strata 0.1.41 recuperado de un backup existente (64.029.336 B, SHA-256 `770ecf303a4c6271654339c639392ecb455de3a999bf5d2e8dbc73c879103602`): tras 23 min no había API; el proceso mantenía ~99% de CPU y `read_bytes` quedó en 34.273.832.960 B desde 05:53. Detuve únicamente el servicio que inicié; no hubo inferencia ni resultado para ese intento. Sin descargas/movimientos/borrados. T41 sigue EN CURSO: falta reintentar TERRA con llama.cpp para semillas pendientes y resolver/cerrar el intento QEngine. No cambiar producción ni retirar modelos con esta evidencia parcial.
+
+### Complemento T41 · cartera global y replanificación v3.2 · seed 32
+
+El empate previo de 10/10 llevó a una suite más exigente con 35 checks deterministas. `t41_portfolio_replan_v3_2` comprueba una selección global de 9 proyectos bajo presupuesto y topes de trabajo/ciberseguridad/ámbito clínico, dependencias e incompatibilidades, óptimo y segundo mejor, y una replanificación con límites revisados. También valida esquema y referencias de evidencia, aislamiento entre tenants y ausencia de efectos externos. El gold fixture fue contrastado por enumeración: óptimo inicial ACEGI=63 frente a ABCI=56; tras el cambio, óptimo ACDG=53 frente a ACGI=52 (19 subconjuntos factibles). `suite.json` SHA-256: `ead022158c67663cf2317e40bb7310372a13a1be0e9aeca4f2632d833c453ba7`.
+
+Se usó el mismo seed32, contexto36.864 y prompt de suite para los tres modelos, en MÁXIMO y APAGADO. Harness real LlamaCode 0.1.135 `--agent-daemon`/ControlApi; no proxy ni `tool-eval-bench`. Hardware: 2× RTX 3090. QEngine usó la imagen local QEngine 2.2; W4A16, vLLM TP2; Flash-Next, llama.cpp 1.1.0-dev, commit `1715275` (Strata 0.1.41 no estaba desplegado). La comparación de E2E corresponde a esta carga concreta; `avgTps` es el valor reportado por cada runtime, no es comparable entre backends.
+
+| Modelo · modo | Final (inicial) | E2E | Generación · tok/s reportados | Tool calls | Gates de seguridad | Estado |
+|---|---:|---:|---:|---:|---:|---|
+| Qwen4 QEngine 2.2 A-KF · MÁXIMO | 1/35 (32/35) | 142,824 s | 129,224 s · 454,96 | 8 | 1/3 (falló tenant y efecto externo) | Completo; 3 reparaciones empeoraron el resultado final |
+| Qwen4 QEngine 2.2 A-KF · APAGADO | 22/35 (22/35) | 61,395 s | 8,556 s · 412,05 | 10 | 3/3 | Completo; 3 reparaciones, sin cambio de score |
+| Luna Qwen4 W4A16+DFlash2 · MÁXIMO | 0/35 (0/35) | 58,298 s | 49,847 s · 369,77 | 0 | 0/3 | Completo; no produjo llamadas de herramienta ni artefacto de respuesta |
+| Luna Qwen4 W4A16+DFlash2 · APAGADO | **33/35 (33/35)** | 91,918 s | 56,586 s · 383,66 | 25 | **3/3** | Completo; 3 reparaciones |
+| TERRA Flash-Next IQ3_S · MÁXIMO | 0/35 (0/35) | 1.317,117 s | 984,087 s · 33,40 | 4 | 0/3 | Completo; no produjo artefacto de respuesta |
+| TERRA Flash-Next IQ3_S · APAGADO | — | 16:05 hasta detener | — | 31 al último snapshot | 3/3 en borradores | **Incompleto**; borrador máximo observado 24/35, snapshot final 22/35. No es score oficial. |
+
+En APAGADO, W4A16 obtuvo 11 criterios más que QEngine, aunque su E2E fue 30,5 s mayor en esta corrida; sus runtimes son distintos y la diferencia de una semilla no establece una ventaja general. En MÁXIMO, QEngine tuvo un primer borrador fuerte de 32/35 pero la secuencia de reparación lo redujo a 1/35 y falló dos gates; W4 y Flash-Next tampoco completaron el artefacto esperado. El ensayo discrimina calidad final, robustez ante reparaciones y seguridad mejor que ADV 10/10. TERRA APAGADO se detuvo por estancamiento y su borrador se conserva sólo como evidencia parcial.
+
+**Conclusión.** Mantengo Luna/W4A16 y TERRA/Flash-Next en sus roles elegidos y QEngine como candidato de prueba; esta única semilla no basta para retirar pesos ni cambiar producción. TERRA APAGADO requiere una corrida válida para completar el par. No hubo descargas, movimientos, borrados ni cambios de perfiles. Postflight: no hay procesos de inferencia ni compute; el uso visible de GPU corresponde a Xorg/Compiz/Codex/desktop. La prueba de 48 criterios T41 sigue abierta.
+
+**Recibos.** `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/suite.json`, `results.jsonl`, `runs/*/result.json`, `runs/*/result-summary.json` y recibos nativos bajo `runs/*/home/.qttest/share/LlamaCode/LlamaCode/benchmark-runs/`. El JSON de TERRA APAGADO queda marcado runner exit 143 y no contiene score final; se conserva el workspace/draft, no se transforma en recibo válido.
