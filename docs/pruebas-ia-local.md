@@ -1505,3 +1505,7 @@ Recibos: /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lchar
 Estado posterior · GPU ocupada por sesión del usuario
 
 Estado posterior · GPU ocupada por sesión del usuario: en revisión de 13:16 (-03), Rustylus PID84441 estaba activo (CPU 12,7% durante 2:30; GPU0 16–17%, GPU1 33–37%). Sin Compute Apps ni inferencia LlamaCode. TERRA APAGADO seed33 queda en cola; no se interfirió con el juego.
+
+Estado posterior · TERRA en cola por carga gráfica ajena
+
+En la revisión de 13:24 (-03), nvidia-smi mostró Rustylus PID90942 del repo Nautilus con trazas de render, GPU0 55% y GPU1 35%, sin Compute Apps ni inferencia LlamaCode. No se tocó el proceso; TERRA APAGADO seed33 permanece pendiente hasta disponer de GPU libre.
