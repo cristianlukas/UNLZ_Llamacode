@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-13 11:39 -0300 por **IA-B** (diagnosticado el límite de salida probable en W4 MÁXIMO).
+Última actualización: 2026-12-13 17:42 -0300 por **IA-B** (T42 Basalt-Ampere cerrado; APAGADO comparado con Luna y recibos sincronizados).
 
 ---
 
