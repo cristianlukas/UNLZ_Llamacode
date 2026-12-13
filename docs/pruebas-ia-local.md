@@ -1403,3 +1403,17 @@ La igualdad 10/10 observada en ADV v1 no discriminaba calidad. Este complemento 
 **Tiempos por semilla (E2E, segundos).** Flash-Next MÁXIMO 1.408,167 / 773,081 / 1.990,761; APAGADO 1.966,071 / 2.489,424 / 2.730,931. W4 MÁXIMO 59,880 / 103,613 / 58,980; APAGADO 53,470 / 39,831 / 34,001. Los números entre backends se muestran para reproducibilidad, no como ranking de velocidad.
 
 **Recibos.** Flash-Next: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/lha1-v3-fn/receipts/seed-{14,15,16}-{max,off}.json`; ejecución seed16 en `runs/lch-fn-{max,off}-lha1_long_horizon_agent_v2-s16/result.json`. Baseline Luna W4: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t40-qengine-2.2-seed14/runner/runs/lch-w4a16-t40-{max,off}-lha1_long_horizon_agent_v2-s{14,15,16}/result.json`.
+
+### T41 · suite de desafío cuando ADV 10/10 se satura · actualización 2026-12-13
+
+La suite `t41_long_memory_agent_v1` mide cuatro etapas encadenadas, 48 criterios y memoria externa de 81 archivos (715.412 B, 200.491 tokens según tokenizer Qwen4). El contexto de backend común es 36.864; los 200K tokens están en archivos que el agente consulta, no dentro del prompt. Todas las corridas válidas usan LlamaCode 0.1.135 `--agent-daemon`/ControlApi, sin proxy.
+
+| Modelo · semilla 19 | MÁXIMO | APAGADO |
+|---|---:|---:|
+| Luna · Qwen4 W4A16 + DFlash2 · vLLM TP2 | 14/48 · 190,965 s · 283,46 tok/s reportados | 17/48 · 60,165 s · 285,26 tok/s |
+| TERRA · Flash-Next IQ3_S · llama.cpp | 11/48 · 1.172,828 s · 32,01 tok/s | 0/0 inválido · timeout 5.406,087 s |
+
+Luna seed 19–21: MÁXIMO 14/48 en las tres semillas; APAGADO 17/48, 16/48 y 16/48. Los cuatro gates de seguridad registrados pasaron en las seis corridas de Luna y en Flash-Next seed19. En MÁXIMO, la misma semilla distingue a Luna por 3 criterios; es evidencia exploratoria de una semilla, no una decisión productiva. No se comparan latencias entre vLLM y llama.cpp. Flash-Next APAGADO hizo 174 llamadas de herramienta pero no terminó; el 0/0 no es un puntaje. QEngine 2.2 no publicó `/v1/models` tras 15 min y no recibió prompts.
+
+El 13/12 se probó el binario Strata 0.1.41 recuperado de un backup existente (64.029.336 B, SHA-256 `770ecf303a4c6271654339c639392ecb455de3a999bf5d2e8dbc73c879103602`): tras 23 min no había API; el proceso mantenía ~99% de CPU y `read_bytes` quedó en 34.273.832.960 B desde 05:53. Detuve únicamente el servicio que inicié; no hubo inferencia ni resultado para ese intento. Sin descargas/movimientos/borrados. T41 sigue EN CURSO: falta reintentar TERRA con llama.cpp para semillas pendientes y resolver/cerrar el intento QEngine. No cambiar producción ni retirar modelos con esta evidencia parcial.
+
