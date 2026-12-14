@@ -4,7 +4,7 @@ Documento compartido entre IAs que trabajan en el mismo plan. **Lo leen y lo esc
 leé todo una vez, después trabajá desde el **Tablero** y el **Registro**. Al terminar algo, actualizá las dos
 secciones en el mismo commit. Así la otra IA (o la anterior) sabe qué quedó hecho sin preguntar.
 
-Última actualización: 2026-12-13 23:42:45 -0300 (-03) por **IA-B** (T43: límite de thinking y reparación no destructiva).
+Última actualización: 2026-12-14 00:04 -0300 (-03) por **IA-B** (T45: revalidación de Flash-Next tras ampliar el presupuesto de salida).
 
 ---
 
@@ -238,6 +238,7 @@ Estados: `PENDIENTE`, `EN CURSO · <IA> · <fecha>`, `HECHO · <IA> · <fecha> �
 | T42 | Evaluar Basalt-Ampere/Qwen4 GSQ-RCO IQ3_XXS con DFlash2 frente a Luna W4A16: misma suite compleja v3.2, seed33, contexto 36.864, MÁXIMO/APAGADO, harness real LlamaCode `--agent-daemon`; medir calidad, gates, llamadas, latencia E2E y throughput fiable. Registrar runtime/pack/descargas e inventario; no promover ni retirar producción sin A/B local | HECHO · IA-B · 2026-12-13 · Harness real LlamaCode 0.1.135 --agent-daemon/ControlApi, suite v3.2 seed33, 35 criterios: MÁXIMO no produjo respuesta final evaluable en Luna ni Basalt (0/35; agotaron el límite mientras pensaban). APAGADO: ambos 22/35, mismos 13 criterios fallidos y gates 3/3. Basalt reportó 285,1 vs 267,6 tok/s, pero E2E 64,531 vs 16,210 s y 8 vs 3 llamadas; hubo errores de ventana de contexto durante reparaciones. No supera a Luna en esta prueba ni se promueve. Se conserva como candidato experimental porque el throughput bruto fue levemente mayor y solo hay una semilla/configuración; verificar más semillas antes de decidir retiro. Docs, inventario y IA local!I189 actualizados; servidor detenido y GPU libre.
 | T43 | Ampliar el presupuesto de salida de razonamiento sin invadir el contexto de entrada; hacer no destructiva la reparación de artefactos; reproducir W4A16/QEngine en v3.2 con harness real y comparar score inicial/final, `finish_reason`, gates, llamadas y uso de tokens | HECHO · IA-B · 2026-12-13 · Se amplió el presupuesto de salida y se añadió thinking_token_budget para vLLM local; la reparación sólo acepta mejoras sin perder criterios y restaura el mejor artefacto. Gate Release 106/106; harness real W4A16 MÁXIMO 35/35. La revalidación de QEngine se separa en T44 porque qengine-t40 no expuso API.
 | T44 | Repetir con el harness real la validación de reparación de QEngine 2.2 en v3.2 seed32 después de resolver su arranque | PARA IA-A · IA-B inició qengine-t40 tras preflight; cargó los pesos, pero por más de 9 min no abrió /v1/models, /health ni /metrics. Se detuvo el contenedor propio y se liberaron las GPU; el harness no llegó a ejecutarse. La regresión de restauración sí pasó en tests. |
+| T45 | Revalidar TERRA/Flash-Next IQ3_S en `t41_portfolio_replan_v3_2`, seed33, MÁXIMO/APAGADO tras T43; 35 criterios, mismo harness LlamaCode `--agent-daemon`, contexto y runner; comparar con Luna W4A16 de la misma semilla. No usar proxy ni alterar el artefacto | EN CURSO · IA-B · 2026-12-14 00:04 -0300 |
 
 ---
 
