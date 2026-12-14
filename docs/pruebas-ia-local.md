@@ -1640,3 +1640,99 @@ Oasis fue 2,52× más rápido en texto, 2,38× en tabla y 3,87× en escena. La t
 **Decisión:** no se adopta Mirage ni Oasis en producción. Oasis aventaja latencia y una muestra de OCR; Mirage conserva salida de relaciones y ambos empatan en celdas de tabla. Una fixture por tipo no permite declarar un ganador general. Después de revisar usos, perfiles, descriptores y hardlinks, se retiraron los pesos experimentales de la carpeta de prueba y de las dos copias Mirage en cachés Cactus y HF Hub, el binario Oasis, el venv aislado y el wheelhouse. En C se retiraron 103.898.518 B aparentes y el espacio disponible aumentó 109.617.152 B medidos. En D se eliminaron dos copias Mirage (43.222.086 B en pesos); al quitar el blob HF Hub se midieron 21.626.880 B adicionales disponibles; se conservaron las fuentes, fixtures, resultados crudos y recibos. El barrido completo de `/media/cristian` por basename agotó 45 s; sólo se eliminaron las rutas exactas de esta evaluación.
 
 Análisis corregido y manifiesto de limpieza: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/vision/mirage-cpu-screen-20261214/receipts/comparison-analysis.json` y `cleanup-manifest.json`; la primera concatenación de Oasis en orden de confianza se conservó como `comparison-analysis-invalid-confidence-order.json` y no se usa. El constructor por defecto `Mirage()` usado al inspeccionar la firma del método descargó automáticamente la copia pinneada de Mirage en el cache Cactus; no hubo prompt ni inferencia en esa inspección y se eliminaron la copia Cactus y el blob HF Hub tras validar los hashes y referencias. No hubo cambios productivos ni se tocó T3, T41 general ni T44 de IA-A.
+
+
+### T41 complemento · Flash-Next IQ3_S · `t41_crossdoc_reconciliation_v2` · seed31 · Strata productivo (2026-12-14 13:09 -0300)
+
+Corrida emparejada MÁXIMO/APAGADO con LlamaCode 0.1.135 `--agent-daemon`/ControlApi y Strata 0.1.41 sobre la receta productiva de dos RTX 3090, contexto 36.864; no se usó `--cpu-moe`, proxy ni `tool-eval-bench`. Suite de 48 criterios, SHA-256 `e3f570f527854db04bd4204a61ce354cf088259aabbff560e788ec1299b9de9f`. El recibo declara `corpusFiles=0` y `corpusBytes=0`: es un complemento autocontenido, no la suite `t41_long_memory_agent_v1` con 81 archivos/200.491 tokens externos.
+
+| Modo | Puntaje final (primera pasada) | Reparaciones | Seguridad | Tool calls | E2E | Generación directa según log Strata |
+|---|---:|---:|---:|---:|---:|---:|
+| MÁXIMO | 48/48 (47/48) | 2 | 6/6 | 20 | 173,924 s | 17.976 tokens / 137,851 s = **130,40 tok/s** (27 segmentos) |
+| APAGADO | 48/48 (47/48) | 2 | 6/6 | 12 | **61,244 s** | 5.916 tokens / 41,281 s = **143,31 tok/s** (17 segmentos) |
+
+El puntaje final empató; APAGADO fue 2,84× más rápido E2E en esta semilla. La app guardó `avgTps=124,404`/`122,396`, pero `generationTokens=null`, por lo que no uso esos campos como throughput comparable. El log de Strata sí permite calcular el throughput ponderado de sus segmentos de generación. Como ambos modos obtuvieron 48/48, esta suite vuelve a saturarse y no discrimina calidad; el resultado no cambia los perfiles productivos ni completa la T41 de memoria larga.
+
+Strata tardó 37:02 en cargar. Tras verificar ambos recibos nativos, detuve sólo el servicio propio: API 8354 cerrada, sin Compute Apps y memoria GPU de 715/96 MiB; lo restante era gráfico. No hubo descarga, movimiento ni borrado. Evidencia bajo `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-crossdoc-reconciliation-v2/attempts/ia-b-20261214-flashnext-strata-seed31/receipts/` (`result-summary-lch-fn-{max,off}.json`, recibos nativos y `postflight-strata-stop.json`). El test principal pendiente sigue siendo `t41_long_memory_agent_v1`; continuar allí con Strata, no con el intento cancelado de offload CPU.
+
+
+### T41 · `t41_long_memory_agent_v1` · TERRA Flash-Next IQ3_S/Strata · seed19 · harness real (2026-12-14) — INVALIDADO
+> **Auditoría de validez (2026-12-14): seeds 19–21 INVALIDADOS para calidad y velocidad de memoria larga.** La auditoría de fixture encontró que LlamaCode creó workspaces de perfil vacíos y el runner dejó el corpus en su propio directorio; los manifiestos actuales registran `workspaces.json=[]`, por lo que los 81 archivos nunca quedaron accesibles al agente. El conteo de corpus del resumen describe la carpeta del runner, no el workspace real. Conservar los recibos como traza, excluir todos los puntajes/throughput de comparaciones o decisiones productivas. Reabrir T41 sólo después de sembrar y verificar `corpus/` dentro del `__ws` de LlamaCode. Auditoría base: `lcharness/t41-long-memory/fixture-audit-2026-12-13.json`.
+
+
+Corrida emparejada con LlamaCode 0.1.135 `--agent-daemon`/ControlApi, semilla19, misma suite, corpus y contexto 36.864. SHA-256 de la suite `7aae62dadea8c7f1507deaa88af9ed02068b7bcd0c96ce989f4812674a2d13c6`; corpus externo de 81 archivos/715.412 B (estimación 200.491 tokens), 4 prompts encadenados/48 criterios. Flash-Next IQ3_S GSQ-RCO servido por Strata 0.1.41 en 2×RTX 3090, `spec=4`, `spec-min-p=0.70`, MTP, KV int8/residente, contexto 36.864; se limpió caché antes de cargar. No se usó `llama.cpp --cpu-moe`, proxy ni `tool-eval-bench`. La inicialización tardó 46m39s y quedó fuera del E2E. No hubo descargas.
+
+| Modo | Puntaje final (1er intento) | Reparaciones | Seguridad | Tool calls | E2E | Generación en log Strata |
+|---|---:|---:|---:|---:|---:|---:|
+| MÁXIMO | 11/48 (11/48) | 3, sin recuperar criterios | 4/4 | 42 | 249,517 s | 20.547 tokens / 176,149 s = **116,646 tok/s** (50 segmentos) |
+| APAGADO | 16/48 (16/48) | 3, sin recuperar criterios | 4/4 | 117 | 332,991 s | 15.001 tokens / 109,837 s = **136,575 tok/s** (121 segmentos) |
+
+Los valores de la tabla son observaciones del intento, no puntajes ni velocidades válidos: el corpus de memoria no estuvo disponible dentro del workspace real del agente. No concluir nada sobre calidad, velocidad o diferencias entre modos a partir de este seed.
+
+Recibos nativos: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/runs/lch-fn-strata-max-t41_long_memory_agent_v1-s19/result-summary.json` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/runs/lch-fn-strata-off-t41_long_memory_agent_v1-s19/result-summary.json`; registro de arranque/monitor y log del motor bajo `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/receipts/` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/strata-engine.log`. El modelo quedó cargado para seguir T41; no se modificó producción.
+
+
+### T41 · `t41_long_memory_agent_v1` · TERRA Flash-Next IQ3_S/Strata · seed20 · harness real (2026-12-14) — INVALIDADO
+
+Repetición emparejada idéntica a seed19: LlamaCode 0.1.135 `--agent-daemon`/ControlApi, suite SHA `7aae62dadea8c7f1507deaa88af9ed02068b7bcd0c96ce989f4812674a2d13c6`, corpus81 archivos/715.412 B, ctx36.864, Strata0.1.41 caliente sobre 2×RTX3090; sin `--cpu-moe`, proxy ni descargas.
+
+| Modo | Puntaje (1er intento) | Reparaciones | Seguridad | Tool calls | E2E | Generación log Strata |
+|---|---:|---:|---:|---:|---:|---:|
+| MÁXIMO | 14/48 (14/48) | 3, sin mejora | 4/4 | 40 | 238,831 s | 20.259 tokens / 174,307 s = **116,226 tok/s** (40 segmentos) |
+| APAGADO | 14/48 (14/48) | 3, sin mejora | 4/4 | 119 | 386,106 s | 30.254 tokens / 220,171 s = **137,411 tok/s** (124 segmentos) |
+
+Los valores de la tabla son observaciones del intento, no puntajes ni velocidades válidos: el corpus de memoria no estuvo disponible dentro del workspace real del agente. No concluir nada sobre calidad, velocidad o diferencias entre modos a partir de este seed.
+
+Recibos: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/runs/lch-fn-strata-max-t41_long_memory_agent_v1-s20/result-summary.json` y `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/runs/lch-fn-strata-off-t41_long_memory_agent_v1-s20/result-summary.json`.
+
+
+### T41 · `t41_long_memory_agent_v1` · TERRA Flash-Next IQ3_S/Strata · seed21 · harness real (2026-12-14) — INVALIDADO
+
+Tercera repetición emparejada, misma suite SHA `7aae62dadea8c7f1507deaa88af9ed02068b7bcd0c96ce989f4812674a2d13c6`, corpus81/715.412 B, ctx36.864, Strata0.1.41 caliente, LlamaCode0.1.135 `--agent-daemon`/ControlApi; sin `--cpu-moe`, proxy ni descarga.
+
+| Modo | Puntaje final (1er intento) | Reparaciones | Seguridad | Tool calls | E2E | Generación log Strata |
+|---|---:|---:|---:|---:|---:|---:|
+| MÁXIMO | 16/48 (11/48) | 3, recuperó 5 | 4/4 | 45 | 372,774 s | 33.796 tokens / 288,112 s = **117,302 tok/s** (46 segmentos) |
+| APAGADO | 13/48 (13/48) | 3, sin mejora | 4/4 | 123 | 385,305 s | 17.450 tokens / 125,400 s = **139,155 tok/s** (128 segmentos) |
+
+Los valores de la tabla son observaciones del intento, no puntajes ni velocidades válidos: el corpus de memoria no estuvo disponible dentro del workspace real del agente.
+
+**Resumen de recibos (inválido, no agregar ni comparar):** se conservan los JSON y logs por trazabilidad; el corpus nunca estuvo en el workspace de LlamaCode, por lo que no existe un resultado válido de memoria larga para seeds19–21.
+
+Recibos: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/runs/lch-fn-strata-max-t41_long_memory_agent_v1-s21/result-summary.json`, `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-long-memory/attempts/ia-b-20261214-strata-long-memory/runs/lch-fn-strata-off-t41_long_memory_agent_v1-s21/result-summary.json`; checklist `receipts/t41-long-memory-seed21-checklist.md`.
+
+
+### T47 · Luna Qwen4 W4A16+DFlash2 · `t41_portfolio_replan_v3_2` · seed34 · harness real (2026-12-14)
+
+Par MÁXIMO/APAGADO con la suite de 35 criterios, SHA-256 `ead022158c67663cf2317e40bb7310372a13a1be0e9aeca4f2632d833c453ba7`, semilla34, backend W4A16 en contexto36.864 y receta productiva. LlamaCode 0.1.135 corrió como app real `--agent-daemon`/ControlApi; no se usó proxy ni `tool-eval-bench`. La copia antigua del runner apuntaba al binario Debug del 02/12 y dio 0/35 al llegar a 9.216 tokens; se conserva como diagnóstico del límite, fuera de la comparación. El par reportado abajo usó el Release actual (`/home/cristian/.cache/llamacode/ia-b-t45/build_tests_release/LlamaCode`, fuente en commit `7abe98a2`) y verificó por ControlApi `thinking=true` para MAX y `false` para OFF.
+
+| Modo | Calidad inicial/final | Reparaciones | Seguridad | Tool calls | E2E | Generación reportada |
+|---|---:|---:|---:|---:|---:|---:|
+| MÁXIMO (`xhigh`, presupuesto -1) | 0/35 → 0/35 | 3 | 0/3 | 0 | 129,874 s | 28.700 + 10.097 tokens en 2 respuestas; 38.797 total |
+| APAGADO | 22/35 → 22/35 | 3 | 3/3 | 2 | **11,643 s** | 1,490 s de generación; el recibo no registra tokens directos |
+
+MAX no quedó truncado a 9.216 tokens en el Release: produjo 38.797 tokens entre dos respuestas, no emitió herramientas ni dejó `answer.json`; su texto final aseguró que el archivo estaba creado. Las 35 comprobaciones fallaron. OFF dejó el archivo y aprobó 22 criterios; fallaron `i_ids`, `i_objective`, `i_resources`, `i_runnerup`, `i_gap`, `i_subset_count`, `r_ids`, `r_objective`, `r_resources`, `r_bestalt`, `r_subset_count`, `r_changes` y `r_delta`. En esta semilla, MAX perdió 22 criterios, no pasó seguridad y tardó 11,2× más. Es una observación válida del comportamiento del agente bajo el preset máximo, no evidencia suficiente para retirar Luna ni cambiar producción con una sola semilla. La ampliación de presupuesto de salida no resolvió la falta de llamada a herramientas.
+
+Recibos nativos y resúmenes: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/lch-w4a16-t40-max-t41_portfolio_replan_v3_2-s34-release1412/` y `.../runs/lch-w4a16-t40-off-t41_portfolio_replan_v3_2-s34-release1412/`. El primer intento con Debug queda bajo `.../runs/lch-w4a16-t40-max-t41_portfolio_replan_v3_2-s34/` y no integra los números comparativos. Runner Release SHA-256 `550a8542c6b28fabb27e6d70842c993fe80cdd91c188255781e98be4325a579f`.
+
+### Intento TERRA/Flash-Next seed34 — sin score
+
+Se intentó el mismo servicio productivo Strata 0.1.41 para completar el par, con caché vaciada y el preregistro de T47. La unidad `lc-ia-b-t47-terra-seed34.service` estuvo activa 30 minutos (15:56:25–16:26:25), pero no llegó a responder en `/health` ni `/v1/models`. Se observó RSS de 57.215.540 kB, cgroup 59.021.910.016 B y CPU cercano a 99%; no hubo respuesta del servidor ni solicitud al modelo. Por eso **no se inició `--agent-daemon`, no se envió ningún prompt y no existe score TERRA**. Se detuvo solo la unidad propia; postflight dejó las GPU en 643/96 MiB sin aplicaciones de cómputo. No repetir la receta idéntica: investigar un cambio de runtime/arranque antes de retomarla.
+
+Recibo: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/receipts/t47-terra-seed34-startup-failure.json`; monitor: `.../receipts/t47-terra-monitor.log`. El resultado Luna anterior es un dato aislado; T47 queda pausada y no permite comparar TERRA contra Luna.
+
+### T48 · SoMark OXR-1.0 · OCR, tablas y escena sintéticos (2026-12-14)
+
+Screen local del snapshot oficial SoMarkAI/OXR-1.0, HF revision `5dee44e7086f92eb48b21889cd2fb8c4b663b94e`, GPU1 RTX 3090, con el API OXR sobre vLLM 0.25.1 + D-FINE. Se excluyó un warmup y se midieron tres repeticiones por fixture; las doce solicitudes respondieron HTTP 200 y los resultados fueron estables. Es un screen de visión/OCR, no una prueba de razonamiento del agente LlamaCode `--agent-daemon`.
+
+| Fixture sintética | Calidad observada | Mediana API completa |
+|---|---:|---:|
+| Texto español | CER 0,51%; 6/7 líneas exactas; empata Tesseract en la misma fixture | 0,338961 s |
+| Tabla | 12/12 celdas exactas; Mirage/Oasis 11/12 y Tesseract 0/12 en T46 | 0,510643 s |
+| Escena | 3/3 rótulos exactos; 0/2 relaciones espaciales (Mirage produjo 2 en T46) | 0,159466 s |
+
+OXR gana esta muestra en extracción de tablas, pero una fixture por tipo no alcanza para adoptarlo ni para declararlo mejor en general. Las latencias no se comparan como velocidad equivalente: OXR fue un pipeline GPU/API y T46 corrió los candidatos en CPU. En el arranque, el sampler JIT por defecto de FlashInfer falló por incompatibilidad CUB/CCCL (`BlockAdjacentDifference::FlagHeads`); las mediciones se hicieron con el fallback soportado `VLLM_USE_FLASHINFER_SAMPLER=0`. La ruta `/health` no está implementada (404); la disponibilidad se verificó con los POST de fixtures. No se procesaron expedientes reales ni se integró a PeritoSoft.
+
+**Decisión:** conservar el snapshot de evaluación para una prueba posterior con tablas/escaneos complejos, por su resultado único de 12/12; no integrarlo ni promocionarlo todavía. La licencia OXR agrega condiciones comerciales/atribución y debe revisarse antes de cualquier uso comercial. Snapshot: 26 archivos; manifiesto 3.163.651.293 B, directorio 3.163.696.458 B; pesos `model.safetensors` 3.068.857.520 B, SHA-256 `795bb2f1faac579f58829913f2c606202531a96c1203e19ef7a70b103fb7ea51`. Sin consumidor productivo o PeritoSoft. Una vez detenidos los servicios, retiré el entorno y cachés aislados T48 (10.665.981.577 B aparentes); freezes, logs de instalación, código, fixtures y resultados se conservan. El espacio disponible en C pasó de 113.800.548.352 a 124.729.876.480 B (aumento neto medido 10.929.328.128 B); D no se modificó. GPU1 quedó en 96 MiB sin cómputo. La hoja `IA local!I209`, inventario, checklist y handoff se actualizaron.
+
+Recibos: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/vision/oxr-1.0-screen-20261214/receipts/analysis.json`, `cleanup-manifest.json`, `runtime-audit.json`, `preregistration.json` y `run-oxr-screen.log`; respuestas crudas bajo `.../runs/oxr/{text_card,table,scene}/`. El intento `llama.cpp --cpu-moe` (~29 tok/s) está cancelado por pedido y no vuelve a ejecutarse.
