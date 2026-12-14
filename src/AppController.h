@@ -1730,6 +1730,11 @@ public:
     static bool benchmarkHardTimeoutRemainsArmedForRepair(bool repairScheduled);
     static bool benchmarkRepairToolMayMutateForTest(const QString &toolName);
     static QString benchmarkRepairAcceptanceGuidanceForTest(const QVariantList &acceptanceRows);
+    static bool benchmarkRepairImprovesBestForTest(const QVariantList &bestRows,
+                                                    const QVariantList &candidateRows);
+    static QVariantMap benchmarkWorkspaceSnapshotForTest(const QString &workspace);
+    static bool benchmarkWorkspaceRestoreForTest(const QString &workspace,
+                                                 const QVariantMap &snapshot);
     static bool benchmarkRepairInspectionLoopForTest(bool agentBusy,
                                                        bool workspaceChanged,
                                                        bool mutationToolSeen,

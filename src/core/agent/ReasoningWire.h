@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QtGlobal>
 
 namespace ReasoningWire {
 
@@ -41,13 +42,41 @@ inline QJsonObject templateKwargs(bool thinkingEnabled,
 // Strata un -1 explícito anula el tope de su config y el default de 32768 de
 // DeepSeek V4.1 (reasoning_budget() toma el valor del pedido antes que el de la
 // config), y en llama.cpp ausente y -1 ya significan lo mismo.
-inline void insertBudget(QJsonObject &payload, int budget)
+inline void insertBudget(QJsonObject &payload, int budget,
+                         bool vllmThinkingBudget = false, int maxTokens = 0)
 {
     payload.insert(QStringLiteral("reasoning_budget"), budget);
     if (budget >= 0)
         payload.insert(QStringLiteral("reasoning_budget_tokens"), budget);
     else
         payload.remove(QStringLiteral("reasoning_budget_tokens"));
+
+    // vLLM uses a distinct field to force the end of a thinking block. The
+    // llama.cpp/Strata compatibility fields above do not constrain vLLM. Only
+    // send the extension when the endpoint is known to support it and the
+    // budget satisfies vLLM's request validation (>=1024 and < max_tokens).
+    if (vllmThinkingBudget && budget >= 1024 && maxTokens > budget)
+        payload.insert(QStringLiteral("thinking_token_budget"), budget);
+    else
+        payload.remove(QStringLiteral("thinking_token_budget"));
+}
+
+// With unbounded xhigh/max reasoning, leave room inside max_tokens for the
+// actual answer or a native tool call. The output cap still bounds total work;
+// this budget only prevents hidden reasoning from consuming the whole reply.
+inline int budgetForOutput(int configuredBudget, bool thinkingEnabled,
+                           bool extendedReasoning, int maxTokens)
+{
+    if (!thinkingEnabled)
+        return 0;
+    if (!extendedReasoning || maxTokens <= 0)
+        return configuredBudget;
+
+    const int responseReserve = qMin(4096, qMax(256, maxTokens / 4));
+    const int answerProtectedBudget = qMax(0, maxTokens - responseReserve);
+    return configuredBudget >= 0
+        ? qMin(configuredBudget, answerProtectedBudget)
+        : answerProtectedBudget;
 }
 
 } // namespace ReasoningWire

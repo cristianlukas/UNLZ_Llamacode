@@ -293,7 +293,8 @@ public:
     // overflow. Permite aprender el n_ctx real cuando el endpoint no expone
     // /props (por ejemplo vLLM detrás de un perfil cloud).
     static int contextLimitFromError(const QString &errorText);
-    static int outputTokenReservation(int contextLimit, int estimatedInputTokens);
+    static int outputTokenReservation(int contextLimit, int estimatedInputTokens,
+                                      bool extendedReasoning = false);
 
     // Sección del system prompt sobre contexto del proyecto: entender el PORQUÉ
     // antes de tocar (no romper workarounds deliberados), revisar co-cambios por

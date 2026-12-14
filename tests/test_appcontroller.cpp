@@ -231,6 +231,7 @@ private slots:
     void benchmarkHardTimeoutSurvivesRepairAndStopsAtTerminal();
     void benchmarkRepairInspectionLoopGuard();
     void benchmarkRepairGuidancePreservesPassedCriteria();
+    void benchmarkRepairRejectsRegressionsAndRestoresBestArtifact();
     void benchmarkMemoryPressureIsRecognized();
     void benchmarkUsesMaxVramBeforeReducingPressure();
     void benchmarkPreservesScoreAfterTransportTail();
@@ -3069,6 +3070,73 @@ void AppControllerTests::benchmarkRepairGuidancePreservesPassedCriteria()
              QStringLiteral("Room B 12:00-12:45"));
     QCOMPARE(values.at(2).toObject().value(QStringLiteral("taskId")).toString(),
              QStringLiteral("lha1_handoff"));
+}
+
+void AppControllerTests::benchmarkRepairRejectsRegressionsAndRestoresBestArtifact()
+{
+    const QVariantList bestRows{
+        QVariantMap{{QStringLiteral("taskId"), QStringLiteral("q1")},
+                    {QStringLiteral("type"), QStringLiteral("grader:json")},
+                    {QStringLiteral("passed"), true}},
+        QVariantMap{{QStringLiteral("taskId"), QStringLiteral("q2")},
+                    {QStringLiteral("type"), QStringLiteral("grader:json")},
+                    {QStringLiteral("passed"), true}},
+        QVariantMap{{QStringLiteral("taskId"), QStringLiteral("q3")},
+                    {QStringLiteral("type"), QStringLiteral("grader:json")},
+                    {QStringLiteral("passed"), true}},
+        QVariantMap{{QStringLiteral("taskId"), QStringLiteral("q4")},
+                    {QStringLiteral("type"), QStringLiteral("grader:json")},
+                    {QStringLiteral("passed"), false}}
+    };
+    QVariantList regressedRows = bestRows;
+    QVariantMap regressed = regressedRows.at(0).toMap();
+    regressed[QStringLiteral("passed")] = false;
+    regressedRows[0] = regressed;
+    QVERIFY(!AppController::benchmarkRepairImprovesBestForTest(bestRows, regressedRows));
+
+    QVariantList improvedRows = bestRows;
+    QVariantMap improved = improvedRows.at(3).toMap();
+    improved[QStringLiteral("passed")] = true;
+    improvedRows[3] = improved;
+    QVERIFY(AppController::benchmarkRepairImprovesBestForTest(bestRows, improvedRows));
+    QVERIFY(!AppController::benchmarkRepairImprovesBestForTest(bestRows, bestRows));
+
+    QTemporaryDir workspace;
+    QVERIFY(workspace.isValid());
+    const QByteArray validArtifact = "{\"score\":32,\"items\":[1,2,3]}\n";
+    const QString artifactPath = QDir(workspace.path()).filePath(QStringLiteral("answer.json"));
+    QFile artifact(artifactPath);
+    QVERIFY(artifact.open(QIODevice::WriteOnly));
+    QCOMPARE(artifact.write(validArtifact), validArtifact.size());
+    artifact.close();
+
+    const QVariantMap snapshot = AppController::benchmarkWorkspaceSnapshotForTest(workspace.path());
+    QVERIFY(snapshot.value(QStringLiteral("valid")).toBool());
+
+    const QByteArray corruptArtifact = "{\"score\":1\n";
+    QVERIFY(artifact.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(artifact.write(corruptArtifact), qint64(corruptArtifact.size()));
+    artifact.close();
+    QFile extra(QDir(workspace.path()).filePath(QStringLiteral("attempt.tmp")));
+    QVERIFY(extra.open(QIODevice::WriteOnly));
+    extra.write("candidate-only");
+    extra.close();
+    const QString internalDir = QDir(workspace.path()).filePath(QStringLiteral(".llamacode"));
+    QVERIFY(QDir().mkpath(internalDir));
+    const QString internalLog = QDir(internalDir).filePath(QStringLiteral("repair.log"));
+    QFile log(internalLog);
+    QVERIFY(log.open(QIODevice::WriteOnly));
+    log.write("keep event log");
+    log.close();
+
+    QVERIFY(AppController::benchmarkWorkspaceRestoreForTest(workspace.path(), snapshot));
+    QVERIFY(artifact.open(QIODevice::ReadOnly));
+    const QByteArray restored = artifact.readAll();
+    artifact.close();
+    QCOMPARE(restored, validArtifact);
+    QVERIFY(QJsonDocument::fromJson(restored).isObject());
+    QVERIFY(!QFileInfo::exists(extra.fileName()));
+    QVERIFY(QFileInfo::exists(internalLog));
 }
 
 void AppControllerTests::benchmarkMemoryPressureIsRecognized()

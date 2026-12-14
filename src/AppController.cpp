@@ -811,6 +811,12 @@ bool launchThinkingEnabled(const QStringList &args, bool fallback)
 }
 
 using BenchmarkWorkspaceSnapshot = QMap<QString, qint64>;
+struct BenchmarkWorkspaceRollbackSnapshot {
+    QMap<QString, QByteArray> files;
+    QMap<QString, QString> symlinks;
+};
+
+constexpr qint64 kMaxBenchmarkRollbackBytes = 128LL * 1024 * 1024;
 
 bool isBenchmarkInternalPath(const QString &relativePath)
 {
@@ -839,6 +845,180 @@ BenchmarkWorkspaceSnapshot snapshotBenchmarkWorkspace(const QString &root)
         snapshot.insert(rel, lines);
     }
     return snapshot;
+}
+
+QString safeBenchmarkWorkspaceRelativePath(const QString &root, const QString &relativePath)
+{
+    const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(relativePath));
+    if (clean.isEmpty() || clean == QLatin1String(".")
+        || QDir::isAbsolutePath(clean) || clean == QLatin1String("..")
+        || clean.startsWith(QStringLiteral("../")) || isBenchmarkInternalPath(clean))
+        return {};
+
+    const QString canonicalRoot = QFileInfo(root).canonicalFilePath();
+    if (canonicalRoot.isEmpty())
+        return {};
+    QString parent = canonicalRoot;
+    const QStringList components = clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    for (int i = 0; i + 1 < components.size(); ++i) {
+        if (components.at(i) == QLatin1String("." )
+            || components.at(i) == QLatin1String(".."))
+            return {};
+        parent = QDir(parent).filePath(components.at(i));
+        const QFileInfo info(parent);
+        if (info.isSymLink() || (info.exists() && !info.isDir()))
+            return {};
+    }
+    return clean;
+}
+
+bool snapshotBenchmarkWorkspaceForRollback(const QString &root,
+                                           BenchmarkWorkspaceRollbackSnapshot *snapshot)
+{
+    if (!snapshot || !QFileInfo(root).isDir())
+        return false;
+    snapshot->files.clear();
+    snapshot->symlinks.clear();
+    qint64 totalBytes = 0;
+    QDirIterator it(root, QDir::Files | QDir::Hidden | QDir::System,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        const QString relative = QDir(root).relativeFilePath(it.filePath());
+        if (isBenchmarkInternalPath(relative))
+            continue;
+        const QString safeRelative = safeBenchmarkWorkspaceRelativePath(root, relative);
+        if (safeRelative.isEmpty())
+            return false;
+
+        const QFileInfo info = it.fileInfo();
+        if (info.isSymLink()) {
+            const QString target = info.symLinkTarget();
+            if (target.isEmpty())
+                return false;
+            snapshot->symlinks.insert(safeRelative, target);
+            continue;
+        }
+        if (!info.isFile() || info.size() < 0
+            || info.size() > kMaxBenchmarkRollbackBytes - totalBytes)
+            return false;
+        QFile file(it.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            return false;
+        const QByteArray bytes = file.readAll();
+        if (file.error() != QFileDevice::NoError || bytes.size() != info.size())
+            return false;
+        totalBytes += bytes.size();
+        snapshot->files.insert(safeRelative, bytes);
+    }
+    return true;
+}
+
+bool restoreBenchmarkWorkspaceSnapshot(const QString &root,
+                                       const BenchmarkWorkspaceRollbackSnapshot &snapshot)
+{
+    if (!QFileInfo(root).isDir())
+        return false;
+
+    QSet<QString> expectedPaths;
+    for (auto it = snapshot.files.cbegin(); it != snapshot.files.cend(); ++it)
+        expectedPaths.insert(it.key());
+    for (auto it = snapshot.symlinks.cbegin(); it != snapshot.symlinks.cend(); ++it)
+        expectedPaths.insert(it.key());
+
+    QDirIterator current(root, QDir::Files | QDir::Hidden | QDir::System,
+                         QDirIterator::Subdirectories);
+    while (current.hasNext()) {
+        current.next();
+        const QString relative = QDir::fromNativeSeparators(
+            QDir(root).relativeFilePath(current.filePath()));
+        if (isBenchmarkInternalPath(relative) || expectedPaths.contains(relative))
+            continue;
+        if (!QFile::remove(current.filePath()))
+            return false;
+    }
+
+    auto preparePath = [root](const QString &relative, bool replaceExisting) -> QString {
+        const QString safeRelative = safeBenchmarkWorkspaceRelativePath(root, relative);
+        if (safeRelative.isEmpty())
+            return {};
+        const QString path = QDir(root).filePath(safeRelative);
+        const QFileInfo currentInfo(path);
+        if (currentInfo.isSymLink() && !QFile::remove(path))
+            return {};
+        if (currentInfo.isDir() && !currentInfo.isSymLink()) {
+            if (!QDir(path).removeRecursively())
+                return {};
+        } else if (replaceExisting && QFileInfo::exists(path) && !QFile::remove(path)) {
+            return {};
+        }
+        if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+            return {};
+        return path;
+    };
+
+    for (auto it = snapshot.files.cbegin(); it != snapshot.files.cend(); ++it) {
+        const QString path = preparePath(it.key(), false);
+        if (path.isEmpty())
+            return false;
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly)
+            || file.write(it.value()) != it.value().size() || !file.commit())
+            return false;
+    }
+    for (auto it = snapshot.symlinks.cbegin(); it != snapshot.symlinks.cend(); ++it) {
+        const QString path = preparePath(it.key(), true);
+        if (path.isEmpty() || !QFile::link(it.value(), path))
+            return false;
+    }
+    return true;
+}
+
+QMap<QString, bool> benchmarkAcceptanceStatuses(const QVariantList &rows)
+{
+    QMap<QString, bool> statuses;
+    QHash<QString, int> duplicates;
+    for (const QVariant &value : rows) {
+        const QVariantMap row = value.toMap();
+        const QString baseKey = QStringList{
+            row.value(QStringLiteral("taskId")).toString(),
+            row.value(QStringLiteral("type")).toString(),
+            row.value(QStringLiteral("name")).toString(),
+            row.value(QStringLiteral("command")).toString(),
+            row.value(QStringLiteral("expectedStdout")).toString()
+        }.join(QChar(0x1f));
+        const int ordinal = duplicates.value(baseKey, 0);
+        duplicates.insert(baseKey, ordinal + 1);
+        statuses.insert(baseKey + QChar(0x1f) + QString::number(ordinal),
+                        row.value(QStringLiteral("passed")).toBool());
+    }
+    return statuses;
+}
+
+bool benchmarkRepairImprovesBest(const QVariantList &bestRows,
+                                 const QVariantList &candidateRows)
+{
+    if (bestRows.isEmpty() || candidateRows.isEmpty())
+        return false;
+    const QMap<QString, bool> best = benchmarkAcceptanceStatuses(bestRows);
+    const QMap<QString, bool> candidate = benchmarkAcceptanceStatuses(candidateRows);
+    if (best.size() != candidate.size())
+        return false;
+
+    int bestPassed = 0;
+    int candidatePassed = 0;
+    for (auto it = best.cbegin(); it != best.cend(); ++it) {
+        if (!candidate.contains(it.key()))
+            return false;
+        if (it.value()) {
+            ++bestPassed;
+            if (!candidate.value(it.key()))
+                return false;
+        }
+        if (candidate.value(it.key()))
+            ++candidatePassed;
+    }
+    return candidatePassed > bestPassed;
 }
 
 QVariantMap benchmarkWorkspaceDelta(const BenchmarkWorkspaceSnapshot &before,
@@ -22323,6 +22503,44 @@ QString AppController::benchmarkRepairAcceptanceGuidanceForTest(
     return QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Indented));
 }
 
+bool AppController::benchmarkRepairImprovesBestForTest(const QVariantList &bestRows,
+                                                        const QVariantList &candidateRows)
+{
+    return benchmarkRepairImprovesBest(bestRows, candidateRows);
+}
+
+QVariantMap AppController::benchmarkWorkspaceSnapshotForTest(const QString &workspace)
+{
+    BenchmarkWorkspaceRollbackSnapshot snapshot;
+    const bool valid = snapshotBenchmarkWorkspaceForRollback(workspace, &snapshot);
+    QVariantMap files;
+    QVariantMap symlinks;
+    if (valid) {
+        for (auto it = snapshot.files.cbegin(); it != snapshot.files.cend(); ++it)
+            files.insert(it.key(), QString::fromLatin1(it.value().toBase64()));
+        for (auto it = snapshot.symlinks.cbegin(); it != snapshot.symlinks.cend(); ++it)
+            symlinks.insert(it.key(), it.value());
+    }
+    return {{QStringLiteral("valid"), valid},
+            {QStringLiteral("files"), files},
+            {QStringLiteral("symlinks"), symlinks}};
+}
+
+bool AppController::benchmarkWorkspaceRestoreForTest(const QString &workspace,
+                                                      const QVariantMap &snapshotValue)
+{
+    if (!snapshotValue.value(QStringLiteral("valid")).toBool())
+        return false;
+    BenchmarkWorkspaceRollbackSnapshot snapshot;
+    const QVariantMap files = snapshotValue.value(QStringLiteral("files")).toMap();
+    for (auto it = files.cbegin(); it != files.cend(); ++it)
+        snapshot.files.insert(it.key(), QByteArray::fromBase64(it.value().toString().toLatin1()));
+    const QVariantMap symlinks = snapshotValue.value(QStringLiteral("symlinks")).toMap();
+    for (auto it = symlinks.cbegin(); it != symlinks.cend(); ++it)
+        snapshot.symlinks.insert(it.key(), it.value().toString());
+    return restoreBenchmarkWorkspaceSnapshot(workspace, snapshot);
+}
+
 bool AppController::benchmarkRepairInspectionLoopForTest(bool agentBusy,
                                                            bool workspaceChanged,
                                                            bool mutationToolSeen,
@@ -23132,8 +23350,15 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
         auto turnFirstMs = std::make_shared<qint64>(-1);
         auto turnMetrics = std::make_shared<QVariantList>();
         auto repairAttempts = std::make_shared<int>(0);
+        auto repairAttemptScores = std::make_shared<QVariantList>();
         auto firstAttemptScore = std::make_shared<int>(-1);
         auto firstAttemptTotal = std::make_shared<int>(0);
+        auto bestRepairScore = std::make_shared<int>(-1);
+        auto bestRepairTotal = std::make_shared<int>(0);
+        auto bestRepairRows = std::make_shared<QVariantList>();
+        auto bestRepairFiles = std::make_shared<QStringList>();
+        auto bestRepairResponse = std::make_shared<QString>();
+        auto bestRepairWorkspace = std::make_shared<BenchmarkWorkspaceRollbackSnapshot>();
         auto timeToFirstAttempt = std::make_shared<double>(0.0);
         // A hard acceptance failure receives a bounded third repair turn. In
         // the ASTRA TaskFlow ULTRA retest, two turns repeatedly left two checks
@@ -23472,15 +23697,90 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 *timeToFirstAttempt = promptElapsed;
             }
 
+            if (*bestRepairScore < 0) {
+                *bestRepairScore = qScore;
+                *bestRepairTotal = qTotal;
+                *bestRepairRows = acceptanceRows;
+                *bestRepairFiles = files;
+                *bestRepairResponse = finalText;
+            } else if (*repairAttempts > 0) {
+                const int previousBestScore = *bestRepairScore;
+                const int previousBestTotal = *bestRepairTotal;
+                const bool scoreImproved = benchmarkRepairImprovesBest(
+                    *bestRepairRows, acceptanceRows);
+                BenchmarkWorkspaceRollbackSnapshot candidateWorkspace;
+                const bool candidateSnapshotReady = scoreImproved
+                    && snapshotBenchmarkWorkspaceForRollback(workspace, &candidateWorkspace);
+                const bool selected = scoreImproved && candidateSnapshotReady;
+                QVariantMap attemptScore{
+                    {QStringLiteral("attempt"), *repairAttempts},
+                    {QStringLiteral("score"), qScore},
+                    {QStringLiteral("total"), qTotal},
+                    {QStringLiteral("bestBefore"), previousBestScore},
+                    {QStringLiteral("bestTotalBefore"), previousBestTotal},
+                    {QStringLiteral("selected"), selected}
+                };
+                if (!scoreImproved)
+                    attemptScore[QStringLiteral("reason")] =
+                        QStringLiteral("criteria_regressed_or_no_gain");
+                else if (!candidateSnapshotReady)
+                    attemptScore[QStringLiteral("reason")] =
+                        QStringLiteral("best_artifact_snapshot_failed");
+
+                if (selected) {
+                    *bestRepairScore = qScore;
+                    *bestRepairTotal = qTotal;
+                    *bestRepairRows = acceptanceRows;
+                    *bestRepairFiles = files;
+                    *bestRepairResponse = finalText;
+                    *bestRepairWorkspace = candidateWorkspace;
+                } else {
+                    if (!restoreBenchmarkWorkspaceSnapshot(workspace, *bestRepairWorkspace)) {
+                        *passFailed = true;
+                        *failureMessage = QStringLiteral(
+                            "No se pudo restaurar el mejor artefacto después de una reparación regresiva.");
+                        *failureDetail = QStringLiteral(
+                            "El intento %1 fue rechazado; falló la restauración del workspace guardado.")
+                            .arg(*repairAttempts);
+                    }
+                    acceptanceRows = *bestRepairRows;
+                    qScore = *bestRepairScore;
+                    qTotal = *bestRepairTotal;
+                    files = *bestRepairFiles;
+                    finalText = *bestRepairResponse;
+                }
+                repairAttemptScores->append(attemptScore);
+                QJsonObject repairEvent{
+                    {QStringLiteral("attempt"), *repairAttempts},
+                    {QStringLiteral("score"), qScore},
+                    {QStringLiteral("total"), qTotal},
+                    {QStringLiteral("selected"), selected},
+                    {QStringLiteral("reason"), attemptScore.value("reason").toString()}
+                };
+                AgentEventLog::append(workspace, QString(),
+                                      QStringLiteral("benchmark_repair_candidate"),
+                                      repairEvent);
+            }
+
             // Un puntaje parcial de CALIDAD no es una corrida fallada: 3/5 en una
             // suite de preguntas es el resultado, no un error, y marcarlo failed
             // esconde el score detrás de un badge rojo y dispara reparaciones al
             // pedo. Sólo los criterios duros (archivos que faltan, comandos que no
             // corren) cuentan como fallo de ejecución.
             const bool acceptanceFailed = benchHardCriteriaFailed(acceptanceRows);
-            const bool repairScheduled = !canceled && !*timedOut && !*passFailed
+            bool repairScheduled = !canceled && !*timedOut && !*passFailed
                 && !*serverCrashed && acceptanceFailed
                 && *repairAttempts < maxRepairAttempts;
+            if (repairScheduled && *repairAttempts == 0
+                    && !snapshotBenchmarkWorkspaceForRollback(workspace,
+                                                               bestRepairWorkspace.get())) {
+                repairScheduled = false;
+                *passFailed = true;
+                *failureMessage = QStringLiteral(
+                    "No se inició la reparación porque no se pudo guardar una copia segura del mejor artefacto.");
+                *failureDetail = QStringLiteral(
+                    "El workspace supera el límite de snapshot o contiene un archivo que no se pudo leer/restaurar.");
+            }
             if (!benchmarkHardTimeoutRemainsArmedForRepair(repairScheduled)
                     && *hardTimeoutWatchdog) {
                 (*hardTimeoutWatchdog)->stop();
@@ -23706,6 +24006,7 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             result["finalScore"] = qScore;
             result["finalTotal"] = qTotal;
             result["repairAttempts"] = *repairAttempts;
+            result["repairAttemptScores"] = *repairAttemptScores;
             result["transportAfterEvaluation"] = transportAfterEvaluation;
             const bool invalidNoResponse = (*serverCrashed && !transportAfterEvaluation)
                 || (*timedOut && finalText.startsWith(QStringLiteral("[timeout]")));

@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include "core/agent/LlamaAgentBackend.h"
+#include "core/agent/ReasoningWire.h"
 #include "core/agent/SubAgentRunner.h"
 #include "core/agent/DecisionJudge.h"
 #include "core/automation/DesktopComputerUse.h"
@@ -110,6 +111,9 @@ private slots:
     void completionErrorClassification_isSelective();
     void contextLimitFromError_readsVllmMessage();
     void outputTokenReservation_leavesContextHeadroom();
+    void outputTokenReservation_expandsOnlyForExtendedReasoning();
+    void reasoningBudget_reservesRoomForExtendedAnswer();
+    void reasoningBudget_usesVllmThinkingTokenBudgetOnlyWhenSupported();
     void sessionTitle_isBriefAndPromptDerived();
     void firstPromptTitlesAndPersistsSession();
     void startupRepairsDefaultTitleFromFirstPrompt();
@@ -718,6 +722,39 @@ void AgentWireTests::outputTokenReservation_leavesContextHeadroom()
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 24577), 7935);
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 32600), 256);
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(0, 100000), 32768);
+}
+
+void AgentWireTests::outputTokenReservation_expandsOnlyForExtendedReasoning()
+{
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 0, true), 32768);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 24000, true), 12608);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 36000, true), 608);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 0, false), 9216);
+}
+
+void AgentWireTests::reasoningBudget_reservesRoomForExtendedAnswer()
+{
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, true, 32768), 28672);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, true, 8192), 6144);
+    QCOMPARE(ReasoningWire::budgetForOutput(4096, true, true, 32768), 4096);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, true, 1536), 1152);
+    QCOMPARE(ReasoningWire::budgetForOutput(4096, true, true, 1536), 1152);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, false, 32768), -1);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, false, true, 32768), 0);
+}
+
+void AgentWireTests::reasoningBudget_usesVllmThinkingTokenBudgetOnlyWhenSupported()
+{
+    QJsonObject payload;
+    ReasoningWire::insertBudget(payload, 28672, true, 32768);
+    QCOMPARE(payload.value(QStringLiteral("reasoning_budget_tokens")).toInt(), 28672);
+    QCOMPARE(payload.value(QStringLiteral("thinking_token_budget")).toInt(), 28672);
+
+    ReasoningWire::insertBudget(payload, 28672, false, 32768);
+    QVERIFY(!payload.contains(QStringLiteral("thinking_token_budget")));
+
+    ReasoningWire::insertBudget(payload, 768, true, 1024);
+    QVERIFY(!payload.contains(QStringLiteral("thinking_token_budget")));
 }
 
 void AgentWireTests::parsesKatCoderXmlToolCallFallback()
@@ -3171,6 +3208,17 @@ void AgentWireTests::textToolPayloadCapsGenerationAndStopsAtToolCall()
                                    .first().toObject().value(QStringLiteral("content")).toString();
     QVERIFY(sysContent.contains(QStringLiteral("<think>")));
     QVERIFY(sysContent.contains(QStringLiteral("Nunca respondas vacío")));
+
+    QJsonObject extendedReasoning = nativePayload;
+    extendedReasoning.insert(QStringLiteral("reasoning_budget"), -1);
+    extendedReasoning.insert(QStringLiteral("thinking_token_budget"), 28672);
+    extendedReasoning.insert(QStringLiteral("chat_template_kwargs"),
+        QJsonObject{{QStringLiteral("enable_thinking"), true},
+                    {QStringLiteral("reasoning_effort"), QStringLiteral("max")}});
+    const QJsonObject protectedTextTool = be.buildTextToolPayloadForTest(extendedReasoning);
+    QCOMPARE(protectedTextTool.value(QStringLiteral("max_tokens")).toInt(), 1536);
+    QCOMPARE(protectedTextTool.value(QStringLiteral("reasoning_budget_tokens")).toInt(), 1152);
+    QCOMPARE(protectedTextTool.value(QStringLiteral("thinking_token_budget")).toInt(), 1152);
 }
 
 void AgentWireTests::textToolPayloadPreservesPromptCacheFlag()

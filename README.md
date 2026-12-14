@@ -2310,6 +2310,12 @@ propio (`solution_<task-id>.py`). El grader evalúa ese archivo exacto: así una
 respuesta no puede sobrescribir `solution.py` de tareas anteriores ni recibir
 crédito por el archivo de otra tarea. El sondeo de aceptación sólo vuelve a
 evaluar cuando cambian los artefactos del usuario y excluye `.llamacode/`.
+Con esfuerzo `xhigh`/`max`, `max_tokens` puede crecer hasta 32.768 según el
+contexto restante. Para vLLM local se envía `thinking_token_budget` para cerrar el
+bloque de pensamiento y reservar salida para la respuesta o la próxima tool. Una
+reparación sólo sustituye el mejor artefacto si conserva
+todos sus criterios aprobados y mejora el puntaje; si no, se restaura la versión
+anterior y el recibo conserva los puntajes de los intentos.
 Además, el contador previo a herramientas reconoce snapshots acumulativos de
 streaming y aplica watchdogs para que una cancelación incompleta no deje una
 corrida headless bloqueada.
