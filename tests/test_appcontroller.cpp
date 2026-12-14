@@ -224,6 +224,7 @@ private slots:
     void benchmarkRestartErrorsAreInfrastructure();
     void benchmarkDisablesEarlyAcceptanceForBigCodeBench();
     void benchmarkAgentSeedsVaryByPass();
+    void launchReasoningPolicyBeatsGlobalThinking();
     void benchmarkCoverageUsesExplicitAgentWithoutMutation();
     void benchmarkBusyTurnIsRetryableNotInfrastructure();
     void benchmarkRepairPrefillIsNotStagnation();
@@ -2963,6 +2964,19 @@ void AppControllerTests::benchmarkDisablesEarlyAcceptanceForBigCodeBench()
                     {QStringLiteral("artifactFile"),
                      QStringLiteral("solution_HumanEval_0.py")}}};
     QVERIFY(AppController::benchmarkAllowsEarlyAcceptanceForTest(humanEval));
+}
+
+// Launch policy decides effective Thinking in both chat context and agent
+// benchmarks; the global toggle is only the fallback when the launch is unset.
+void AppControllerTests::launchReasoningPolicyBeatsGlobalThinking()
+{
+    QVERIFY(AppController::launchReasoningEnabled(false, -1, QStringLiteral("xhigh")));
+    QVERIFY(!AppController::launchReasoningEnabled(true, 0, QString()));
+    QVERIFY(!AppController::launchReasoningEnabled(true, 0, QStringLiteral("xhigh")));
+    QVERIFY(AppController::launchReasoningEnabled(false, 2048, QString()));
+    QVERIFY(!AppController::launchReasoningEnabled(false, -1, QString()));
+    QVERIFY(AppController::launchReasoningEnabled(true, -1, QString()));
+    QVERIFY(!AppController::launchReasoningEnabled(false, -1, QStringLiteral("  ")));
 }
 
 void AppControllerTests::benchmarkAgentSeedsVaryByPass()

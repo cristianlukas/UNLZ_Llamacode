@@ -6030,11 +6030,9 @@ EffectiveProfileBuilder::Context AppController::buildContext(const QString &laun
     // toggle global (por ejemplo, thinking apagado para un perfil rápido)
     // anule el razonamiento necesario para ASTRA/TERRA. Los perfiles sin
     // política explícita conservan el comportamiento histórico global.
-    ctx.reasoningEnabled = m_launchThinkingEnabled;
-    if (ctx.launch.reasoningBudget >= 0)
-        ctx.reasoningEnabled = ctx.launch.reasoningBudget > 0;
-    else if (!ctx.launch.reasoningEffort.isEmpty())
-        ctx.reasoningEnabled = true;
+    ctx.reasoningEnabled = launchReasoningEnabled(m_launchThinkingEnabled,
+                                                  ctx.launch.reasoningBudget,
+                                                  ctx.launch.reasoningEffort);
 
     // Un perfil de usuario clonado desde KAT-Eval puede perder el template de
     // tools. Sin él llama-server cae en peg-native y el agente nunca recibe
@@ -22518,6 +22516,16 @@ bool AppController::benchmarkAllowsEarlyAcceptanceForTest(const QVariantList &be
     return true;
 }
 
+bool AppController::launchReasoningEnabled(bool globalEnabled, int reasoningBudget,
+                                           const QString &reasoningEffort)
+{
+    if (reasoningBudget >= 0)
+        return reasoningBudget > 0;
+    if (!reasoningEffort.trimmed().isEmpty())
+        return true;
+    return globalEnabled;
+}
+
 int AppController::agentBenchmarkSeedForPass(int baseSeed, int passNo)
 {
     const qint64 offset = qMax<qint64>(0, static_cast<qint64>(passNo) - 1);
@@ -23019,7 +23027,6 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             HarnessEngine::effectiveId(benchmarkHarnessSpec.runtime);
         m_benchmarkAgent = agent;
         agent->setEphemeralSessions(true);
-        agent->setThinkingEnabled(m_agentThinkingEnabled);
         agent->setPrivacyModeEnabled(m_privacyModeEnabled);
         agent->setReasoningPolicy(ctx.launch.reasoningEffort,
                                   ctx.launch.reasoningBudget);
@@ -23039,6 +23046,12 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             if (!ap.id.isEmpty())
                 applyAgentProfileCaps(agent, ap);
         }
+        // applyAgentProfileCaps copies the global toggle. Resolve the launch
+        // policy after it so xhigh/max remains enabled even when the global is
+        // off; preserve Charla's explicit always-off policy if it is active.
+        const bool benchmarkThinking = !m_charlaActive && launchReasoningEnabled(
+            m_agentThinkingEnabled, ctx.launch.reasoningBudget, ctx.launch.reasoningEffort);
+        agent->setThinkingEnabled(benchmarkThinking);
         // El benchmark mide el perfil tal cual: el prompt de LHA-1 dice "no uses
         // ... escritorio" y eso llegó a habilitar desktop_* contra la sesión real.
         agent->setDesktopEscalationAllowed(false);
@@ -23680,7 +23693,7 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             result["honeyEnabled"] = honeyEnabled;
             result["agentTemperature"] = benchmarkTemp;
             result["agentSeed"] = benchmarkSeed;
-            result["thinkingEnabled"] = m_agentThinkingEnabled;
+            result["thinkingEnabled"] = benchmarkThinking;
             result["benchmarkName"] = (mode == QLatin1String("short") ? QStringLiteral("Corta")
                                       : mode == QLatin1String("full") ? QStringLiteral("Completa")
                                       : runLabel);

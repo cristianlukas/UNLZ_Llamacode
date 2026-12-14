@@ -748,6 +748,11 @@ public:
     // Produce a distinct, reproducible seed for each benchmark pass. The base
     // can be overridden by LLAMACODE_AGENT_BENCHMARK_SEED_BASE for campaigns.
     static int agentBenchmarkSeedForPass(int baseSeed, int passNo);
+    // The launch policy wins over the global Thinking toggle. A nonnegative
+    // budget is authoritative (0 = off); otherwise an explicit effort enables
+    // reasoning and an unset policy falls back to the global toggle.
+    static bool launchReasoningEnabled(bool globalEnabled, int reasoningBudget,
+                                       const QString &reasoningEffort);
     static bool benchmarkTransportAfterEvaluationForTest(int evaluatedTaskCount,
                                                           int declaredTaskCount,
                                                           bool transportFailure);

@@ -1007,8 +1007,14 @@ persistencia para que probar Next no altere el historial existente.
   el modelo: `--reasoning on/off` en builds actuales, `--reasoning-budget` como
   fallback, o `--chat-template-kwargs {"enable_thinking":...}` en templates Qwen
   antiguos. Cambiarlo con el servidor ya iniciado requiere reiniciar el servidor
-  para que el modelo deje de generar tokens de razonamiento. Los perfiles de
-  agente, incluido **Máximo**, no activan `Pensar` si el checkbox está apagado.
+  para que el modelo deje de generar tokens de razonamiento. Un perfil de agente,
+  incluido **Máximo**, no activa `Pensar` por sí solo. En cambio, un perfil de
+  lanzamiento con política explícita prevalece sobre el toggle global: un
+  `reasoningBudget` no negativo decide (0 = apagado, positivo = encendido); con
+  presupuesto `-1`, un `reasoningEffort` válido enciende el razonamiento. Si el
+  lanzamiento no declara política, se usa el toggle global. Los recibos de
+  benchmark de agente guardan el valor efectivo tras aplicar los límites del
+  perfil de agente.
 - **Vista terminal**: log raw para debug
 - **Sesiones opencode**: historial persistido en opencode DB, agrupado por directorio/proyecto
 - **Sesiones concurrentes**: crear o abrir otra sesión no cancela una respuesta

@@ -62,7 +62,7 @@ def main() -> None:
         "const CommandResult workerLog", 1
     )[0]
     require('QStringLiteral("--grep")' in unlock_query, "gpu-unlock evidence must be searched across the current boot")
-    require('QStringLiteral("gpu_unlock: unlocked")' in unlock_query, "journal filter must select gpu-unlock success records")
+    require('QStringLiteral("gpu_unlock:")' in unlock_query, "journal filter must select gpu-unlock records across boot and resume")
     require('QStringLiteral("-n")' not in unlock_query, "boot-wide unlock evidence must not be truncated to recent lines")
     require("inputs.unlockKernelLog = unlockLog.output" in gui, "health check must consume the boot-wide unlock evidence")
 

@@ -75,6 +75,10 @@ void TrayTests::menuTextStartsNearLeftEdge()
     // El estilo nativo de Windows 11/Vista reserva una columna para iconos y
     // checks aunque ninguna accion tenga: el menu del tray quedaba con un
     // hueco grande a la izquierda de "Abrir"/"Salir".
+    // El gate Linux fuerza el backend offscreen, que no reproduce el menú
+    // nativo de Windows; su rasterización da un hueco distinto al escritorio.
+    if (QApplication::platformName() == QLatin1String("offscreen"))
+        QSKIP("la geometría del menú nativo no se puede validar en offscreen");
     QFETCH(QString, style);
     QApplication::setStyle(style);
     TrayController tray(QIcon{});
