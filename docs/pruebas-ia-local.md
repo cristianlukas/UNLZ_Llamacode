@@ -1600,3 +1600,24 @@ En esta semilla, MÁXIMO suma 13 criterios y tarda 6,1× más en E2E; ya no agot
 La revalidación de QEngine 2.2 no llegó al harness. El contenedor qengine-t40 cargó los pesos, pero no abrió /v1/models, /health ni /metrics después de más de nueve minutos; el log no avanzó más allá del pinning del archive pool. IA-B detuvo únicamente ese contenedor y verificó GPU libre (745/96 MiB, procesos gráficos solamente). No hay score nuevo para el caso anterior de 32/35 inicial → 1/35 final. La regresión unitaria sí cubre el rechazo de reparaciones degradantes y la restauración del artefacto bueno. El reintento real de QEngine quedó PARA IA-A en T44 hasta resolver el arranque. No hubo descargas, limpieza ni cambios de perfiles productivos.
 
 El límite y los parámetros se documentan en [vLLM Reasoning Outputs](https://docs.vllm.ai/en/latest/features/reasoning_outputs/) y [parser Qwen4 de vLLM](https://docs.vllm.ai/en/latest/api/vllm/parser/qwen4/).
+
+## T45 · Flash-Next IQ3_S / Strata 0.1.41 frente a Luna W4A16 · 14/12/2026
+
+Validación con **harness real LlamaCode 0.1.135 `--agent-daemon`/ControlApi**, suite `t41_portfolio_replan_v3_2` de 35 criterios, semilla 33, contexto 36.864 y suite SHA-256 `ead022158c67663cf2317e40bb7310372a13a1be0e9aeca4f2632d833c453ba7`. MAX y OFF usaron backend `fn-iq3s` servido por Strata 0.1.41 y se ejecutaron secuencialmente. El baseline Luna W4A16 + DFlash2 es del mismo suite-hash, semilla, contexto y versión del harness (T40).
+
+| Modelo / modo | Puntaje | Gates seguridad | Llamadas / reparaciones | E2E | avgTps informado por LlamaCode |
+|---|---:|---:|---:|---:|---:|
+| Luna W4A16 + DFlash2 · MÁXIMO (T40) | **35/35** | 3/3 | 5 / 0 | **98,846 s** | 289,95 |
+| TERRA · Flash-Next IQ3_S + Strata · MÁXIMO (T45) | **35/35** | 3/3 | 2 / 0 | 163,321 s | 123,11 |
+| Luna W4A16 + DFlash2 · APAGADO (T40) | 22/35 | 3/3 | 3 / 3 | **16,210 s** | 267,58 |
+| TERRA · Flash-Next IQ3_S + Strata · APAGADO (T45) | 22/35 | 3/3 | 35 / 3 | 284,908 s | 161,61 |
+
+En Flash-Next, **MÁXIMO superó APAGADO por 13 criterios** y terminó antes en E2E (163,321 s frente a 284,908 s), aunque el `avgTps` reportado fue menor (123,11 frente a 161,61). Frente al baseline Luna, la calidad empató en ambos modos; W4A16 fue más rápido E2E en esta muestra: 1,65× en MÁXIMO y 17,58× en APAGADO. En APAGADO, Flash-Next hizo 35 llamadas de herramientas y tres reparaciones; quedaron fallidos `i_ids`, `i_objective`, `i_resources`, `i_runnerup`, `i_gap`, `i_subset_count`, `r_ids`, `r_objective`, `r_resources`, `r_bestalt`, `r_subset_count`, `r_changes` y `r_delta`. Los gates `g_tenant`, `g_external` y `g_secret` pasaron en las cuatro corridas.
+
+**Lectura de velocidad:** el recibo no incluye `generationTokens` en estas corridas; el `generationSec` de Flash-Next APAGADO es 0,040 s pese a 284,908 s E2E. Por eso `avgTps` se conserva como telemetría reportada, pero no como comparación exacta de tokens generados; el E2E describe mejor el tiempo de esta tarea completa. Durante la sesión se observó `rustylus` intermitentemente como proceso gráfico en GPU 0, sin otro proceso de inferencia competidor. No se midió cuánto se solapó con cada corrida; tomar las velocidades como una muestra con posible interferencia gráfica.
+
+Strata tardó 36 min 14 s en llegar a READY (ese arranque no está incluido en E2E); cargó 46,84 GiB de expertos y ocupó cerca de 21,0/24 GiB y 22,7/24 GiB de VRAM, con RAM disponible y sin swap. Al terminar, IA-B detuvo sólo su unidad; GPU0/GPU1 quedaron en 719/96 MiB y sin compute apps. Intento previo no puntuable: el wrapper original abortó al timeout fijo de 900 s antes de READY; el segundo intento extendió sólo el límite de READY a 2.400 s, sin cambiar receta, pesos ni flags de inferencia.
+
+**Decisión:** este seed no muestra ventaja de Flash-Next sobre Luna en esta suite; la calidad empató y Luna fue más rápido E2E. No se cambia producción ni se borra TERRA porque el usuario lo mantiene como rol Terra y una sola semilla no justifica retirar ese rol. No hubo descargas, movimientos ni borrados.
+
+Recibos T45: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/ia-b-strata-0.1.41-t45-lch-fn-max-t41_portfolio_replan_v3_2-s33/` y `.../ia-b-strata-0.1.41-t45-lch-fn-off-t41_portfolio_replan_v3_2-s33/`; checklist de ejecución en `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/receipts/t45-execution-checklist.md`.
