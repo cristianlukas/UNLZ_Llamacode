@@ -217,6 +217,25 @@ bool LlamaAgentBackend::shouldAutoContinueAfterLength(const QString &finishReaso
         && continuations < maxContinuations;
 }
 
+bool LlamaAgentBackend::reasoningExhaustedOutput(const QString &finishReason,
+                                                 const QString &content,
+                                                 const QString &reasoning)
+{
+    return finishReason.trimmed().compare(QStringLiteral("length"), Qt::CaseInsensitive) == 0
+        && content.trimmed().isEmpty() && !reasoning.trimmed().isEmpty();
+}
+
+QString LlamaAgentBackend::reasoningExhaustedPrompt(const QString &reasoning)
+{
+    // El razonamiento no vuelve al historial: sin su final, el reintento
+    // empezaría de cero y volvería a agotar el mismo presupuesto.
+    return QStringLiteral(
+        "Usaste toda la respuesta pensando y no llegaste a actuar. La tarea sigue pendiente. "
+        "Así terminaba tu razonamiento:\n<<<\n%1\n>>>\nNo lo repitas: seguí desde ahí con la "
+        "próxima acción (una tool) o con la respuesta final. Si el cambio es grande, hacelo "
+        "en pasos chicos.").arg(reasoning.trimmed().right(3000));
+}
+
 QString LlamaAgentBackend::lengthContinuationPrompt()
 {
     return QStringLiteral(
@@ -3052,6 +3071,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_transportRetries = 0;
     m_contextRecoveries = 0;
     m_lengthContinues = 0;
+    m_reasoningLengthRetries = 0;
     m_textToolContinuationPrefix.clear();
     m_hiddenReasonRetries = 0;
     m_reasoningLoopRetries = 0;
@@ -3793,7 +3813,8 @@ void LlamaAgentBackend::runCompletion()
     // el off-by-one observado con vLLM al quedar el historial justo bajo n_ctx.
     const int estimatedInput = estimateApiTokens()
         + (usingTextTools() ? 0 : toolSchemaTokensOf(buildToolSchemas()));
-    const int outReserve = outputTokenReservation(m_ctxLimit, estimatedInput);
+    const int outReserve = outputTokenReservation(m_ctxLimit, estimatedInput,
+                                                  m_thinkingEnabled);
 
     const bool requireDesktopObservation =
         m_externalVerificationGate.requiresDesktopObservationTool();
@@ -4729,6 +4750,25 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             runCompletion();
             return;
         }
+        if (reasoningExhaustedOutput(m_streamFinishReason, apiContent, m_streamReason)
+            && m_reasoningLengthRetries < kMaxReasoningLoopRetries) {
+            ++m_reasoningLengthRetries;
+            emit logAppended(QStringLiteral(
+                "[turn] finish_reason=length sólo con razonamiento; reintento %1 de %2\n")
+                                 .arg(m_reasoningLengthRetries).arg(kMaxReasoningLoopRetries));
+            AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("failure"),
+                                  QJsonObject{{QStringLiteral("reason"),
+                                               QStringLiteral("reasoning_exhausted_output")},
+                                              {QStringLiteral("reasoningChars"),
+                                               m_streamReason.size()}});
+            const QString prompt = reasoningExhaustedPrompt(m_streamReason);
+            closeAssistantBubble();
+            appendApiMessage(QJsonObject{
+                {QStringLiteral("role"), QStringLiteral("user")},
+                {QStringLiteral("content"), prompt}});
+            runCompletion();
+            return;
+        }
         // No se encontró una llamada completa ni queda una continuación
         // automática: no transportar texto parcial a otra respuesta/turno.
         m_textToolContinuationPrefix.clear();
@@ -4902,6 +4942,7 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
     // Una tool inicia una nueva fase ReAct; no consumir el presupuesto de
     // continuación de la respuesta posterior a la tool.
     m_lengthContinues = 0;
+    m_reasoningLengthRetries = 0;
     m_textToolContinuationPrefix.clear();
 
     emit logAppended(QStringLiteral("[turn] model requested %1 tool call(s)\n").arg(toolCalls.size()));
@@ -10509,7 +10550,8 @@ int LlamaAgentBackend::allowedOutputFromError(const QString &errorText)
     return qMax(0, m.captured(1).toInt() - input);
 }
 
-int LlamaAgentBackend::outputTokenReservation(int contextLimit, int estimatedInputTokens)
+int LlamaAgentBackend::outputTokenReservation(int contextLimit, int estimatedInputTokens,
+                                              bool thinking)
 {
     if (contextLimit <= 0) return 32768;
     // Dejar margen para el token de cierre y para pequeñas diferencias entre la
@@ -10517,7 +10559,13 @@ int LlamaAgentBackend::outputTokenReservation(int contextLimit, int estimatedInp
     // casi lleno, conservar un mínimo pequeño permite que el server devuelva
     // una respuesta corta en vez de rechazar el request por un off-by-one.
     const int available = qMax(256, contextLimit - qMax(0, estimatedInputTokens) - 256);
-    return qMin(32768, qMax(256, qMin(contextLimit / 4, available)));
+    int reserve = qMin(contextLimit / 4, available);
+    // El razonamiento sale de este mismo tope: con un cuarto del contexto, Luna
+    // gastaba los 9216 tokens pensando y no llegaba a actuar. Si hay lugar libre,
+    // hasta la mitad, con margen porque la entrada es una estimación.
+    if (thinking)
+        reserve = qMax(reserve, qMin(contextLimit / 2, available - contextLimit / 16));
+    return qMin(32768, qMax(256, reserve));
 }
 
 void LlamaAgentBackend::forkSession(const QString &sessionId)

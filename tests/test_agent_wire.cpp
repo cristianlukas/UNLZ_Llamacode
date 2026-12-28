@@ -353,8 +353,13 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn_data()
     QTest::addColumn<int>("loops");
     QTest::addColumn<int>("requests");
     QTest::addColumn<bool>("answers");
-    QTest::newRow("se recupera") << 1 << 2 << true;
-    QTest::newRow("no se recupera") << 99 << 1 + LlamaAgentBackend::kMaxReasoningLoopRetries << false;
+    QTest::addColumn<bool>("exhausted");
+    const int all = 1 + LlamaAgentBackend::kMaxReasoningLoopRetries;
+    QTest::newRow("bucle: se recupera") << 1 << 2 << true << false;
+    QTest::newRow("bucle: no se recupera") << 99 << all << false << false;
+    // Luna en T52: 9216 tokens de razonamiento, finish=length y etapa vacía.
+    QTest::newRow("tope: se recupera") << 1 << 2 << true << true;
+    QTest::newRow("tope: no se recupera") << 99 << all << false << true;
 }
 
 // Antes el corte cerraba el turno con respuesta vacía y se perdía la tarea.
@@ -363,6 +368,7 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
     QFETCH(int, loops);
     QFETCH(int, requests);
     QFETCH(bool, answers);
+    QFETCH(bool, exhausted);
     QTemporaryDir cwd;
     QVERIFY(cwd.isValid());
     QList<QByteArray> bodies;
@@ -390,7 +396,11 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
             }
             bodies.append(body);
             QJsonObject delta;
-            if (bodies.size() <= loops)
+            const bool stuck = bodies.size() <= loops;
+            if (stuck && exhausted)
+                delta[QStringLiteral("reasoning_content")] = QStringLiteral(
+                    "Primero leo el módulo de precios. CIERRE-DEL-RAZONAMIENTO");
+            else if (stuck)
                 delta[QStringLiteral("reasoning_content")] = QStringLiteral(
                     "Tengo que decidir entre las dos fechas; primero reviso la agenda y después "
                     "el presupuesto. ").repeated(20);
@@ -398,7 +408,10 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
                 delta[QStringLiteral("content")] = QStringLiteral("Listo, terminé.");
             sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: "
                         + QJsonDocument(QJsonObject{{QStringLiteral("choices"), QJsonArray{QJsonObject{
-                              {QStringLiteral("delta"), delta}}}}}).toJson(QJsonDocument::Compact)
+                              {QStringLiteral("delta"), delta},
+                              {QStringLiteral("finish_reason"),
+                               stuck && exhausted ? QStringLiteral("length") : QStringLiteral("stop")}
+                          }}}}).toJson(QJsonDocument::Compact)
                         + "\n\ndata: [DONE]\n\n");
             sock->disconnectFromHost();
         });
@@ -419,7 +432,10 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
     QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 10000);
 
     QCOMPARE(bodies.size(), requests);
-    QVERIFY(bodies.at(1).contains("La tarea sigue pendiente"));
+    QVERIFY(bodies.at(1).contains("tarea sigue pendiente"));
+    QCOMPARE(bodies.at(1).contains("CIERRE-DEL-RAZONAMIENTO"), exhausted);
+    QVERIFY(QJsonDocument::fromJson(bodies.at(0)).object()
+                .value(QStringLiteral("max_tokens")).toInt() > 32768 / 4);
     const QString last = backend.messages().constLast().toMap()
                              .value(QStringLiteral("content")).toString();
     QCOMPARE(last.contains(QStringLiteral("Listo, terminé.")), answers);
@@ -824,6 +840,13 @@ void AgentWireTests::outputTokenReservation_leavesContextHeadroom()
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 24577), 7935);
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 32600), 256);
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(0, 100000), 32768);
+    // Pensando y con lugar libre: hasta la mitad del contexto.
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 6000), 9216);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 6000, true), 18432);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 20000, true), 14304);
+    // Con el contexto cargado no cambia nada.
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 24577, true), 7935);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 32600, true), 256);
 }
 
 void AgentWireTests::allowedOutputFromError_readsStrataAndVllm()

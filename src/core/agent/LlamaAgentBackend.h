@@ -293,7 +293,8 @@ public:
     // overflow. Permite aprender el n_ctx real cuando el endpoint no expone
     // /props (por ejemplo vLLM detrás de un perfil cloud).
     static int contextLimitFromError(const QString &errorText);
-    static int outputTokenReservation(int contextLimit, int estimatedInputTokens);
+    static int outputTokenReservation(int contextLimit, int estimatedInputTokens,
+                                      bool thinking = false);
     // Salida máxima que el server todavía admite según su 400 por exceso de
     // contexto (Strata y vLLM lo informan). 0 = el error no es de ese tipo.
     static int allowedOutputFromError(const QString &errorText);
@@ -407,6 +408,10 @@ public:
     // pensar código es normal releer tres veces la misma línea.
     static int repeatedReasoningStart(const QString &text);
     static constexpr int kMaxReasoningLoopRetries = 2;
+    // El modelo gastó todo max_tokens pensando y no llegó a responder.
+    static bool reasoningExhaustedOutput(const QString &finishReason, const QString &content,
+                                         const QString &reasoning);
+    static QString reasoningExhaustedPrompt(const QString &reasoning);
     bool recordToolOutcomeForTest(const QString &tool, bool ok, bool isWrite,
                                   const QString &result) {
         return recordToolOutcome(tool, ok, isWrite, result);
@@ -989,6 +994,7 @@ private:
     bool m_streamRepetitionDetected = false; // loop textual cortado durante generación
     bool m_streamReasoningLoopCut = false;   // el loop fue en el razonamiento, sin respuesta
     int  m_reasoningLoopRetries = 0;         // reintentos seguidos por eso
+    int  m_reasoningLengthRetries = 0;       // ídem, por agotar max_tokens pensando
     bool m_streamToolCallCut = false;
     int  m_streamHiddenReasonChars = 0;      // reasoning_content con Pensar apagado
     bool m_streamHiddenReasonCut = false;    // cortado por razonamiento oculto
