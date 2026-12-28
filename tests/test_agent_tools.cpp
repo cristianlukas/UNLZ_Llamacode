@@ -170,6 +170,7 @@ private slots:
     void readOnly_blocksMutationButAllowsRead();
     void editFile_missingFails();
     void editFile_whitespaceNearMissExplains();
+    void editFile_rejectsDuplicatedIndent();
     void parseErrorExplainsChunking();
     void grep_findsMatch();
     void grep_searchesSingleFile();
@@ -578,6 +579,28 @@ void AgentToolsTests::editFile_whitespaceNearMissExplains()
     QVERIFY(!e.value("ok").toBool());
     const QString result = e.value("result").toString();
     QVERIFY(result.contains("ignoran espacios") || result.contains("indentación"));
+}
+
+// Luna y Glimmer (T52) rompieron el archivo así: "agregaban" una sangría que ya estaba.
+void AgentToolsTests::editFile_rejectsDuplicatedIndent()
+{
+    const QString original = QStringLiteral("class A:\n    def f(self):\n        return 1\n");
+    call("write_file", {{"path", "ind.py"}, {"content", original}});
+    const auto content = [this]() {
+        QFile f(m_dir.filePath("ind.py"));
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    const QVariantMap bad = call("edit_file", {{"path", "ind.py"}, {"old_string", "def f(self):"},
+                                                {"new_string", "    def f(self):"}});
+    QVERIFY(!bad.value("ok").toBool());
+    QVERIFY(bad.value("result").toString().contains(QStringLiteral("YA tiene 4")));
+    QCOMPARE(content(), original);
+    // Sin repetir la sangría, o cambiándola a propósito, se edita normalmente.
+    QVERIFY(call("edit_file", {{"path", "ind.py"}, {"old_string", "def f(self):"},
+                               {"new_string", "def g(self):"}}).value("ok").toBool());
+    QVERIFY(call("edit_file", {{"path", "ind.py"}, {"old_string", "        return 1"},
+                               {"new_string", "            return 1"}}).value("ok").toBool());
+    QCOMPARE(content(), QStringLiteral("class A:\n    def g(self):\n            return 1\n"));
 }
 
 void AgentToolsTests::parseErrorExplainsChunking()

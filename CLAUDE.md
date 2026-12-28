@@ -66,7 +66,7 @@ necesitan numpy/matplotlib se saltean solos con `skipUnless`.
 | MonitorFormat.js (formato y reparto de barras de GPU/contexto del Monitor) | `tests/qml/tst_monitor_format.qml` (ctest `qml_monitor_format`) |
 | LlmGateway `/llamacode/v1/status` + seguimiento LAN de la carga remota (`remoteLoadFromStatus`) | `tests/test_gateway.cpp` |
 | `modelLoadStatus` de AppController (conectando LAN / carga local / remota) | `tests/test_appcontroller.cpp` |
-| AgentToolRunner (tools nativas; `path` puede ser un archivo en grep/search_docs, y una ruta inexistente se informa) | `tests/test_agent_tools.cpp` |
+| AgentToolRunner (tools nativas; `path` puede ser un archivo en grep/search_docs, y una ruta inexistente se informa; `edit_file` rechaza duplicar la sangría de una línea) | `tests/test_agent_tools.cpp` |
 | LlamaAgentBackend (system prompt: discipline/test-net/contexto) | `tests/test_agent_wire.cpp` |
 | Reparación del benchmark de agente: los tres intentos llegan al modelo (`finishTurn` avisa dos veces y el segundo aviso cerraba la reparación antes de mandarla; antes contaba uno solo y con el pedido duplicado) | `tests/test_appcontroller.cpp` |
 | 400 por prompt + `max_tokens` > contexto (Strata, vLLM): `allowedOutputFromError` reintenta con la salida admitida y conserva las tools nativas; antes la sesión quedaba en protocolo textual con 1536 tokens por respuesta. Si el prompt solo ya no entra (`promptOverflow`), va directo a la compactación de emergencia, sin pasar por los fallbacks de tools | `tests/test_agent_wire.cpp` |

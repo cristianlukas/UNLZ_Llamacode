@@ -4243,6 +4243,17 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
             newText.replace(oldS, newS);
         } else {
             const int idx = oldText.indexOf(oldS);
+            // El modelo cree que la línea perdió la sangría y la "agrega": como
+            // old_string coincide después de ella, quedaría duplicada.
+            const int lineStart = idx > 0 ? oldText.lastIndexOf(QLatin1Char('\n'), idx - 1) + 1 : 0;
+            const QString indent = oldText.mid(lineStart, idx - lineStart);
+            if (!indent.isEmpty() && indent.trimmed().isEmpty()
+                && !oldS.at(0).isSpace() && newS.startsWith(indent))
+                return QStringLiteral("[no se editó %1: esa línea YA tiene %2 caracteres de sangría "
+                                      "antes de old_string y new_string los repite; quedaría con el "
+                                      "doble. Si la sangría está bien, no hay nada que corregir. Para "
+                                      "cambiarla, incluí la sangría actual también en old_string.]")
+                           .arg(rel).arg(indent.size());
             newText = oldText.left(idx) + newS + oldText.mid(idx + oldS.size());
         }
 
