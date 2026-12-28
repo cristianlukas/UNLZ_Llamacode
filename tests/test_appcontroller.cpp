@@ -24,6 +24,7 @@
 #include <QTimer>
 #include <QSignalSpy>
 #include <QSet>
+#include <QScopeGuard>
 #include <QSettings>
 #include "AppController.h"
 #include "core/agent/BrowserTeach.h"
@@ -175,6 +176,7 @@ class AppControllerTests : public QObject
 private slots:
     void initTestCase();
     void charlaOffersDailyDigestOncePerDay();
+    void benchmarkRepairAttemptsEachReachTheModel();
     void googleWorkspaceSettingsStayDisconnectedUntilExplicitConnect();
     void googleWorkspaceClientIdUsesRuntimeDefault();
     void buildPlatformIsCompileTimeQtPlatform();
@@ -2580,6 +2582,98 @@ void AppControllerTests::charlaJarvisStopsOrQueuesWhileAgentWorks()
         QCOMPARE(fake->cancels(), 0);
         app.setCharlaActiveForTest(false);
     }
+}
+
+// finishTurn avisa dos veces ("[turn] completed" en el log y turnFinished). El
+// segundo aviso cerraba la reparación recién agendada antes de mandarla: de tres
+// intentos sólo uno llegaba al modelo, con el pedido duplicado en el contexto.
+void AppControllerTests::benchmarkRepairAttemptsEachReachTheModel()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QList<QByteArray> bodies;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, buf, &bodies]() {
+            *buf += sock->readAll();
+            const int hdrEnd = buf->indexOf("\r\n\r\n");
+            if (hdrEnd < 0) return;
+            const QRegularExpression lenRe(QStringLiteral("content-length:\\s*(\\d+)"),
+                                           QRegularExpression::CaseInsensitiveOption);
+            const int len = lenRe.match(QString::fromLatin1(buf->left(hdrEnd))).captured(1).toInt();
+            if (buf->size() < hdrEnd + 4 + len) return;
+            QByteArray type = "application/json", reply = "{\"data\":[{\"id\":\"stub\"}]}";
+            if (buf->startsWith("POST /v1/chat/completions")) {
+                bodies << buf->mid(hdrEnd + 4, len);
+                type = "text/event-stream";
+                reply = "data: {\"choices\":[{\"delta\":{\"content\":\"No pude.\"},\"finish_reason\":null}]}\n\n"
+                        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            }
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: "
+                        + QByteArray::number(reply.size()) + "\r\nConnection: close\r\n\r\n" + reply);
+            sock->disconnectFromHost();
+        });
+    });
+
+    const QString dir = qEnvironmentVariable("LLAMACODE_PROFILES_DIR");
+    QVERIFY(QDir().mkpath(dir));
+    QHash<QString, QByteArray> saved;
+    const auto writeProfiles = [&](const QString &name, const QJsonArray &rows) {
+        QFile f(dir + QLatin1Char('/') + name);
+        if (f.open(QIODevice::ReadOnly)) { saved.insert(name, f.readAll()); f.close(); }
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(rows).toJson());
+    };
+    const auto restore = qScopeGuard([&]() {
+        for (const QString &name : {QStringLiteral("backends.json"), QStringLiteral("launches.json")}) {
+            QFile f(dir + QLatin1Char('/') + name);
+            if (!saved.contains(name)) { f.remove(); continue; }
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(saved.value(name));
+        }
+    });
+    writeProfiles(QStringLiteral("backends.json"), {QJsonObject{
+        {"id", "bk-repair"}, {"name", "Stub"}, {"kind", "cloud"}, {"cloudModel", "stub"},
+        {"cloudCtx", 32768},
+        {"cloudBaseUrl", QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort())}}});
+    writeProfiles(QStringLiteral("launches.json"), {QJsonObject{
+        {"id", "lch-repair"}, {"name", "Stub"}, {"backendProfileId", "bk-repair"},
+        {"agentProfileId", "agent-chat"}}});
+
+    AppController app;
+    const QString suite = app.saveCustomBenchmark(QVariantMap{
+        {"id", "repair_attempts"}, {"name", "Repair attempts"},
+        {"prompts", QVariantList{QVariantMap{
+            {"id", "solve"}, {"artifactFile", "answer.json"}, {"prompt", "Escribí answer.json."},
+            {"acceptance", QVariantMap{{"commands", QVariantList{QVariantMap{
+                {"name", "never"}, {"command", "cmake -E false"}}}}}}}}}});
+    const double startedMs = double(QDateTime::currentMSecsSinceEpoch());
+    app.startCustomBenchmark({QStringLiteral("lch-repair")}, suite, 1, QStringLiteral("agent"),
+                             120, QStringLiteral("agent-chat"));
+    // Los resultados persisten entre corridas: sólo vale uno posterior al arranque.
+    QVariantMap result;
+    const auto finished = [&]() {
+        for (const QVariant &v : app.benchmarkResults()) {
+            const QVariantMap row = v.toMap();
+            if (row.value("profileId") == QLatin1String("lch-repair")
+                && row.value("timestamp").toDouble() >= startedMs) result = row;
+        }
+        return !result.isEmpty();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(finished(), 60000);
+    app.removeBenchmarkResultById(result.value("id").toString());
+    app.deleteCustomBenchmark(suite);
+
+    QCOMPARE(result.value("repairAttempts").toInt(), 3);
+    QSet<int> attemptsSeen;
+    for (const QByteArray &body : bodies)
+        for (int n = 1; n <= 3; ++n)
+            if (body.contains(QStringLiteral("Intento de reparacion: %1/3").arg(n).toUtf8()))
+                attemptsSeen.insert(n);
+    QCOMPARE(attemptsSeen, (QSet<int>{1, 2, 3}));
+    int withRepair = 0;
+    for (const QByteArray &body : bodies) withRepair += body.contains("MODO REPARACION BENCHMARK");
+    QVERIFY2(withRepair >= 3, qPrintable(QString::number(withRepair)));
 }
 
 // Charla multitarea: con slots libres en el server, un pedido dicho mientras el

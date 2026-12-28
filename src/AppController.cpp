@@ -23559,10 +23559,10 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 emit benchmarkStatusChanged();
                 *turnStartMs = QDateTime::currentMSecsSinceEpoch();
                 *turnFirstMs = -1;
-                // The repair is a new backend turn. The preceding benchmark
-                // prompt already marked this guard handled, so reset it or
-                // the repair's authoritative turnFinished signal is ignored.
-                *turnCompletionHandled = false;
+                // The repair is a new backend turn, so the guard must be reset,
+                // but only when it is really sent (below). finishTurn reports the
+                // turn twice ("[turn] completed" and turnFinished): resetting it
+                // here let the second report close this attempt before it started.
                 *lastActivityMs = *turnStartMs;
                 *repairBaselineFingerprint = workspaceFingerprint();
                 *repairLastProgressMs = *turnStartMs;
@@ -23647,7 +23647,9 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 // cancela ese residuo y abre el turno correctivo sin convertirlo
                 // en el falso error "Hay un turno en curso".
                 QTimer::singleShot(1500, this, [=]() {
-                    if (!*finished) agent->steerMessage(repair);
+                    if (*finished) return;
+                    *turnCompletionHandled = false;
+                    agent->steerMessage(repair);
                 });
                 return;
             }
@@ -23897,6 +23899,11 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
         };
         *sendNext = [=]() {
             if (!*toolsReady || *promptInFlight) return;
+            // Un arranque o reintento tardío con todo ya enviado no cierra el turno
+            // en curso ni una reparación agendada: de eso se ocupa handleTurnCompleted.
+            if (!m_benchmarkCanceled && !prompts.isEmpty() && *promptIdx >= prompts.size()
+                    && (agent->isBusy() || *repairAttempts > 0))
+                return;
             if (m_benchmarkCanceled || *promptIdx >= prompts.size()) { (*finalize)(); return; }
             if (agent->isBusy()) {
                 (*retrySendNext)();
@@ -23979,12 +23986,12 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 *lastGeneratedChars = -1;
                 *turnStartMs = QDateTime::currentMSecsSinceEpoch();
                 *turnFirstMs = -1;
-                *turnCompletionHandled = false;
                 AgentEventLog::append(workspace, QString(),
                                       QStringLiteral("benchmark_tool_recovery"),
                                       QJsonObject{{QStringLiteral("attempt"), *preToolRecoveryAttempts}});
                 QTimer::singleShot(1500, this, [=]() {
                     if (*finished) return;
+                    *turnCompletionHandled = false;   // recién acá: ver la reparación
                     agent->sendMessage(QStringLiteral(
                         "CORRECCION CRITICA: no describas un plan ni escribas codigo en el chat. "
                         "Usa ahora mismo la herramienta write_file para crear `%1` "
