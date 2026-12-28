@@ -4022,6 +4022,26 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
                     qMax(256, qMin(32768, m_ctxLimit / 4));
             return adjusted;
         };
+        // El pedido es válido pero prompt + max_tokens no entra (la estimación de
+        // tokens del prompt quedó corta). Reintentar igual con la salida que el
+        // server admite: tratarlo como "no soporta tools" degradaba el resto de la
+        // sesión al protocolo textual, con 1536 tokens por respuesta.
+        const int allowedOutput = !ok && status == 400
+            ? allowedOutputFromError(body) : 0;
+        if (allowedOutput >= 256
+            && allowedOutput < payload.value(QStringLiteral("max_tokens")).toInt()) {
+            emit logAppended(QStringLiteral("[turn] la salida pedida no entra en el contexto; "
+                                            "reintentando con max_tokens=%1\n").arg(allowedOutput));
+            QJsonObject fitted = payload;
+            fitted[QStringLiteral("max_tokens")] = allowedOutput;
+            const QString budgetKey = QStringLiteral("reasoning_budget_tokens");
+            if (fitted.value(budgetKey).toInt() >= allowedOutput) {
+                fitted[budgetKey] = allowedOutput * 3 / 4;
+                fitted[QStringLiteral("reasoning_budget")] = allowedOutput * 3 / 4;
+            }
+            postCompletionRequest(fitted, mode);
+            return;
+        }
         if (!ok && mode == NativeFull && status == 400) {
             emit logAppended(QStringLiteral("[turn] server rechazó payload completo (400); "
                                             "reintentando modo compatible sin campos opcionales%1\n").arg(why));
@@ -10421,6 +10441,25 @@ int LlamaAgentBackend::contextLimitFromError(const QString &errorText)
         QRegularExpression::CaseInsensitiveOption);
     const QRegularExpressionMatch match = re.match(errorText);
     return match.hasMatch() ? match.captured(1).toInt() : 0;
+}
+
+int LlamaAgentBackend::allowedOutputFromError(const QString &errorText)
+{
+    static const QRegularExpression strata(
+        QStringLiteral("exceeds the context.*max_tokens \\(at most ([0-9]+) here\\)"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    // "maximum context length is 36864 tokens and your request has 30000 input
+    // tokens" / "... However, you requested 40000 tokens (30000 in the messages".
+    static const QRegularExpression vllm(
+        QStringLiteral("maximum context length (?:is|of) ([0-9]+).*?"
+                       "(?:has ([0-9]+) input tokens|\\(([0-9]+) in the messages)"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    QRegularExpressionMatch m = strata.match(errorText);
+    if (m.hasMatch()) return m.captured(1).toInt();
+    m = vllm.match(errorText);
+    if (!m.hasMatch()) return 0;
+    const int input = (m.captured(2).isEmpty() ? m.captured(3) : m.captured(2)).toInt();
+    return qMax(0, m.captured(1).toInt() - input);
 }
 
 int LlamaAgentBackend::outputTokenReservation(int contextLimit, int estimatedInputTokens)

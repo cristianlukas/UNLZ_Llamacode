@@ -110,6 +110,8 @@ private slots:
     void completionErrorClassification_isSelective();
     void contextLimitFromError_readsVllmMessage();
     void outputTokenReservation_leavesContextHeadroom();
+    void allowedOutputFromError_readsStrataAndVllm();
+    void contextOverflow400KeepsNativeTools();
     void sessionTitle_isBriefAndPromptDerived();
     void firstPromptTitlesAndPersistsSession();
     void startupRepairsDefaultTitleFromFirstPrompt();
@@ -720,6 +722,20 @@ void AgentWireTests::outputTokenReservation_leavesContextHeadroom()
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(0, 100000), 32768);
 }
 
+void AgentWireTests::allowedOutputFromError_readsStrataAndVllm()
+{
+    QCOMPARE(LlamaAgentBackend::allowedOutputFromError(QStringLiteral(
+                 "prompt (5563 tokens) + max tokens (31636) exceeds the context (36864); requests "
+                 "are never truncated. Send a smaller max_tokens (at most 31293 here), or add")), 31293);
+    QCOMPARE(LlamaAgentBackend::allowedOutputFromError(QStringLiteral(
+                 "'max_tokens' is too large: 9216. This model's maximum context length is 36864 "
+                 "tokens and your request has 30000 input tokens")), 6864);
+    QCOMPARE(LlamaAgentBackend::allowedOutputFromError(QStringLiteral(
+                 "This model's maximum context length is 36864 tokens. However, you requested 40000 "
+                 "tokens (30784 in the messages, 9216 in the completion).")), 6080);
+    QCOMPARE(LlamaAgentBackend::allowedOutputFromError(QStringLiteral("native tools rejected")), 0);
+}
+
 void AgentWireTests::parsesKatCoderXmlToolCallFallback()
 {
     const QString content = QStringLiteral(
@@ -916,6 +932,7 @@ public:
     int propsRequests = 0;
     int nativeRejects = 0;
     int textRequests = 0;
+    int overflowAllowed = 0;   // > 0: rechaza sólo por exceso de salida, como Strata
     int secondTextBodySize = 0;
     bool secondTextBodyWasTruncated = false;
     QList<QByteArray> completionBodies;
@@ -947,6 +964,21 @@ protected:
                 return;
             }
             completionBodies.append(body);
+            if (overflowAllowed > 0) {
+                if (QJsonDocument::fromJson(body).object().value(QStringLiteral("max_tokens")).toInt()
+                    <= overflowAllowed) {
+                    writeSse(sock, QStringLiteral("FINAL: listo"));
+                    return;
+                }
+                ++nativeRejects;
+                const QByteArray why = "prompt (3000 tokens) + max tokens (1024) exceeds the context "
+                    "(4096); requests are never truncated. Send a smaller max_tokens (at most "
+                    + QByteArray::number(overflowAllowed) + " here)";
+                writeRaw(sock, "HTTP/1.1 400 Bad Request\r\nContent-Length: "
+                                   + QByteArray::number(why.size())
+                                   + "\r\nConnection: close\r\n\r\n" + why);
+                return;
+            }
             if (body.contains("\"tools\"")) {
                 ++nativeRejects;
                 writeRaw(sock, QByteArrayLiteral(
@@ -1013,6 +1045,37 @@ void AgentWireTests::loopbackExternalUsesConfiguredContextWithoutProps()
 
     QCOMPARE(backend.ctxLimitForTest(), 131072);
     QCOMPARE(server.propsRequests, 0);
+    backend.stop();
+}
+
+// Un 400 por prompt + max_tokens > contexto no significa "sin tools": se reintenta
+// con la salida que el server admite, conservando tools y campos opcionales.
+void AgentWireTests::contextOverflow400KeepsNativeTools()
+{
+    QTemporaryDir cwd;
+    FakeToolRejectingServer server;
+    server.overflowAllowed = 700;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 32768;
+
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Decí listo."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 10000);
+
+    QCOMPARE(server.nativeRejects, 1);
+    QCOMPARE(server.completionBodies.size(), 2);
+    const QJsonObject retry = QJsonDocument::fromJson(server.completionBodies.at(1)).object();
+    QCOMPARE(retry.value(QStringLiteral("max_tokens")).toInt(), 700);
+    QVERIFY(retry.contains(QStringLiteral("tools")));
+    QVERIFY(retry.contains(QStringLiteral("chat_template_kwargs")));
     backend.stop();
 }
 

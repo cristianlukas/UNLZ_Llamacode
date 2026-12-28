@@ -294,6 +294,9 @@ public:
     // /props (por ejemplo vLLM detrás de un perfil cloud).
     static int contextLimitFromError(const QString &errorText);
     static int outputTokenReservation(int contextLimit, int estimatedInputTokens);
+    // Salida máxima que el server todavía admite según su 400 por exceso de
+    // contexto (Strata y vLLM lo informan). 0 = el error no es de ese tipo.
+    static int allowedOutputFromError(const QString &errorText);
 
     // Sección del system prompt sobre contexto del proyecto: entender el PORQUÉ
     // antes de tocar (no romper workarounds deliberados), revisar co-cambios por
