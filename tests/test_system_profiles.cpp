@@ -53,7 +53,7 @@ class SystemProfilesTests : public QObject
 private slots:
     void bundle_charlaJarvisProfileIsVoiceReady();
     void bundle_charlaJarvisMultitaskProfileKeepsItsSlots();
-    void bundle_charlaJarvisDeepseekProfileHasVisionAndVoice();
+    void bundle_deepseek1214ProfileIsForHeavyWork();
     void manager_systemProfileVoiceEditsPersist();
     void initTestCase();
 
@@ -2306,31 +2306,34 @@ void SystemProfilesTests::manager_systemProfileVoiceEditsPersist()
 }
 
 
-// El modelo más capaz con visión que convive con Charla en 2x RTX 3090: DeepSeek
-// V4.1 Maya-XS administrado por la app (native-process, como ASTRA). Sin
-// "vision": true el agente no le mandaba las capturas de desktop_observe.
-void SystemProfilesTests::bundle_charlaJarvisDeepseekProfileHasVisionAndVoice()
+// DeepSeek V4.1 1214 Maya-XS: programación y tareas pesadas, administrado por la app
+// (native-process). No es de Charla: sin voz, agente máximo y 131K. Sin "vision": true
+// el agente no le mandaba las capturas de desktop_observe.
+void SystemProfilesTests::bundle_deepseek1214ProfileIsForHeavyWork()
 {
     ProfileManager pm;
-    const QString id = QStringLiteral("sys-charla-jarvis-deepseek-maya-xs");
+    const QString id = QStringLiteral("sys-deepseek-1214-maya-xs-heavy");
     const QVariantMap lp = pm.getLaunchProfile(id);
     QVERIFY(!lp.isEmpty());
-    QCOMPARE(lp.value("agentProfileId").toString(), QStringLiteral("agent-jarvis"));
-
-    const QVariantMap voice = pm.getLaunchVoice(id);
-    QVERIFY(voice.value("enabled").toBool());
-    QCOMPARE(voice.value("sttManagedEngine").toString(), QStringLiteral("whisper-small"));
-    QCOMPARE(voice.value("ttsMode").toString(), QStringLiteral("piper"));
+    // El perfil de Charla anterior apuntaba a los pesos 1017, ya borrados.
+    QVERIFY(pm.getLaunchProfile(QStringLiteral("sys-charla-jarvis-deepseek-maya-xs")).isEmpty());
+    QCOMPARE(lp.value("agentProfileId").toString(), QStringLiteral("agent-maximo"));
+    QCOMPARE(lp.value("reasoningEffort").toString(), QStringLiteral("xhigh"));
+    QVERIFY(!pm.getLaunchVoice(id).value("enabled").toBool());
 
     const QVariantMap backend = pm.getBackend(lp.value("backendProfileId").toString());
     QCOMPARE(backend.value("kind").toString(), QStringLiteral("cloud"));
     QCOMPARE(backend.value("cloudBaseUrl").toString(), QStringLiteral("http://127.0.0.1:18195"));
+    QCOMPARE(backend.value("cloudCtx").toInt(), 131072);
     const QVariantMap managed = backend.value("managedServer").toMap();
     QCOMPARE(managed.value("type").toString(), QStringLiteral("native-process"));
     QVERIFY(managed.value("vision").toBool());
     const QStringList args = managed.value("args").toStringList();
     QCOMPARE(args.value(args.indexOf("--host") + 1), QStringLiteral("127.0.0.1"));
     QCOMPARE(args.value(args.indexOf("--port") + 1), QStringLiteral("18195"));
+    QVERIFY(args.value(args.indexOf("--config") + 1).endsWith(
+        QStringLiteral("DeepSeek-1214/maya-ds4-pesado-131k-dspark.json")));
+    QVERIFY(!managed.value("requiredFiles").toStringList().join(QLatin1Char(' ')).contains(QStringLiteral("Q189")));
     // Corre dentro del scope de linux_eval_scope.py: con ~100 GB de RAM en uso,
     // systemd-oomd tiene que elegirlo antes que el escritorio.
     QVERIFY(args.value(0).endsWith(QStringLiteral("tools/linux_eval_scope.py")));

@@ -23,6 +23,10 @@ Se aplica como el perfil de sistema **`sys-charla-jarvis-qwen38-27b`**
 JARVIS, el bloque de voz (whisper-small + piper) y los args ya ajustados para
 voz, así que entrar a Charla no relanza el server por el tune.
 
+> **Actualización 2026-12-28:** el perfil DeepSeek de Charla ya no existe. Los pesos 1017
+> se reemplazaron por los 1214, que el usuario reserva para programación y tareas pesadas
+> (`sys-deepseek-1214-maya-xs-heavy`, sin voz). Lo que sigue queda como historial.
+
 **Más inteligente (2026-11-02):** `sys-charla-jarvis-deepseek-maya-xs`, con
 DeepSeek V4.1 Flash Maya-XS y visión nativa en las dos 3090 (Q172 84,67). Ver
 la actualización más abajo.

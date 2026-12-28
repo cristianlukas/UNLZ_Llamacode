@@ -3934,18 +3934,17 @@
     "comment": "Ingi Charla con voz en tiempo real y hasta 3 agentes en segundo plano (docs/charla-multitarea-computer-use-20261105.md). Mismo 27B en una 3090 con 4 slots de 32k: con 3 agentes generando, la voz dijo su primera oración en 1,25 s de mediana (con 1 slot, 46,9 s) y los agentes juntos rindieron 41,6 tok/s. Sin MTP: con 4 slots ganaba poco y ocupaba 2,8 GB más (23,3 de 24 GB), el margen que necesita la torre de visión. Los slots de fondo se precalientan al iniciar Charla; sin eso el primer pedido en paralelo esperaba ~20 s."
   },
   {
-    "id": "sys-charla-jarvis-deepseek-maya-xs",
-    "q172Quality": 85,
+    "id": "sys-deepseek-1214-maya-xs-heavy",
     "tier": "ASTRA-DeepSeek",
     "order": 498,
     "extra": true,
     "benchmark": false,
     "best": false,
     "favorite": true,
-    "alias": "CHARLA DS",
-    "displayName": "[Charla JARVIS] DeepSeek V4.1 Flash Maya-XS · visión · voz + PC + web · dual 3090",
+    "alias": "DEEPSEEK 1214",
+    "displayName": "[Programación y tareas pesadas] DeepSeek V4.1 Flash 1214 Maya-XS · visión · 131K · dual 3090",
     "contextPresets": [
-      32768
+      131072
     ],
     "minVramGb": 48,
     "minRamGb": 120,
@@ -3953,7 +3952,7 @@
       "kind": "cloud",
       "baseUrl": "http://127.0.0.1:18195",
       "model": "deepseek-v4.1-flash",
-      "ctx": 32768,
+      "ctx": 131072,
       "port": 18195,
       "managedServer": {
         "type": "native-process",
@@ -3966,48 +3965,35 @@
           "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/LlamaCode/tools/linux_eval_scope.py",
           "--run",
           "--",
-          "/media/cristian/HDD extra/LlamaCode-evals/Q189-project-maya-v1.1.37/.venv/bin/python",
-          "/media/cristian/HDD extra/LlamaCode-evals/Q189-project-maya-v1.1.37/serve/server.py",
+          "/media/cristian/HDD extra/LlamaCode-evals/DeepSeek-1214-project-maya-v1.2.45/.venv/bin/python",
+          "/media/cristian/HDD extra/LlamaCode-evals/DeepSeek-1214-project-maya-v1.2.45/serve/server.py",
           "--engine",
           "strata",
           "--config",
-          "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/LlamaCode/artifacts/evaluacion-modelos-llamacode/Q-20261102-CHARLA-VISION-SMARTEST/configs/maya-ds4-charla-32k-vision.json",
+          "/media/cristian/7CFE1E0FFE1DC1F6/LlamaCode-evals/DeepSeek-1214/maya-ds4-pesado-131k-dspark.json",
           "--host",
           "127.0.0.1",
           "--port",
           "18195"
         ],
-        "workingDirectory": "/media/cristian/HDD extra/LlamaCode-evals/Q189-project-maya-v1.1.37",
+        "workingDirectory": "/media/cristian/HDD extra/LlamaCode-evals/DeepSeek-1214-project-maya-v1.2.45",
         "requiredFiles": [
           "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/LlamaCode/tools/linux_eval_scope.py",
           "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/LlamaCode/tools/linux_eval_scope_exec.py",
-          "/media/cristian/HDD extra/LlamaCode-evals/Q189-project-maya-v1.1.37/.venv/bin/python",
-          "/media/cristian/HDD extra/LlamaCode-evals/Q189-project-maya-v1.1.37/serve/server.py",
-          "/media/cristian/HDD extra/LlamaCode-evals/Q189-project-maya-v1.1.37/build/maya-ds4",
-          "/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/Documents/LlamaCode/artifacts/evaluacion-modelos-llamacode/Q-20261102-CHARLA-VISION-SMARTEST/configs/maya-ds4-charla-32k-vision.json",
-          "/media/cristian/7CFE1E0FFE1DC1F6/LlamaCode-evals/Q189/Maya-XS/maya-ds4/ds4.txt",
-          "/media/cristian/7CFE1E0FFE1DC1F6/LlamaCode-evals/Q189/vision/vision.bin"
+          "/media/cristian/HDD extra/LlamaCode-evals/DeepSeek-1214-project-maya-v1.2.45/.venv/bin/python",
+          "/media/cristian/HDD extra/LlamaCode-evals/DeepSeek-1214-project-maya-v1.2.45/serve/server.py",
+          "/media/cristian/HDD extra/LlamaCode-evals/DeepSeek-1214-project-maya-v1.2.45/build/maya-ds4",
+          "/media/cristian/7CFE1E0FFE1DC1F6/LlamaCode-evals/DeepSeek-1214/maya-ds4-pesado-131k-dspark.json",
+          "/media/cristian/7CFE1E0FFE1DC1F6/LlamaCode-evals/DeepSeek-1214/Maya-XS/maya-ds4-dspark/ds4.txt",
+          "/media/cristian/7CFE1E0FFE1DC1F6/LlamaCode-evals/DeepSeek-1214/vision/vision.bin"
         ]
       }
     },
-    "agentProfileId": "agent-jarvis",
+    "agentProfileId": "agent-maximo",
     "vision": true,
-    "voice": {
-      "enabled": true,
-      "sttProvider": "local",
-      "sttMode": "http_batch",
-      "sttManagedEngine": "whisper-small",
-      "sttLanguage": "es",
-      "ttsProvider": "local",
-      "ttsMode": "piper",
-      "ttsManagedVoice": "es_ES-davefx-medium",
-      "ttsAutoConfigure": false,
-      "turnMode": "vad",
-      "smartTurn": true,
-      "bargeIn": true,
-      "autoListen": true
-    },
-    "comment": "El modelo más capaz con visión que convive con Ingi Charla en 2x RTX 3090 (docs/charla-balance-2x3090-20261101.md, Q-20261102-CHARLA-VISION-SMARTEST): DeepSeek V4.1 Flash 1017 Maya-XS (Q172 84,67 en Q190) con la torre de visión de DeepSeek, TP2, 32K y --reserve-mib 4096 (deja lugar real a whisper-small en cualquiera de las dos GPU; en la ASUS en cuarentena ~2,4 GB libres son bloques inutilizables). Turnos tibios: fin de habla → primer audio 0,74–1,14 s, LLM al primer texto 0,26–0,40 s; leyó una captura de calculadora (\"444\"). Costo: ~5 min de carga, ~100 GB de RAM en uso y el primer turno ~22 s (prefill del system de ~18K tokens). Corre en el scope de linux_eval_scope.py (systemd-oomd lo elige antes que el escritorio), con los expertos mapeados (--mmap-experts on: page cache recuperable, ~25 GB de RAM en uso) y llamando a serve/server.py directo: maya.py abre el navegador si hay DISPLAY. TC-92 falló en Q190: no usar con datos sensibles. Alternativa liviana de una sola GPU: sys-charla-jarvis-qwen38-27b."
+    "reasoningEffort": "xhigh",
+    "reasoningBudget": -1,
+    "comment": "Máxima inteligencia para programación y tareas pesadas en 2x RTX 3090; no es para Charla (sin voz). DeepSeek V4.1 Flash 1214 Maya-XS IQ1_S con visión y drafter DSpark, TP2 con reparto parejo y P2P en auto, 131072 de contexto. Medido el 2026-12-28 con Project Maya v1.2.45: 38 tok/s en código y 46 razonando, 52.828 tokens de entrada en 65 s; carga 1 a 6 min según la caché de disco. --reserve-mib 4096 es obligatorio: con 2048 la ASUS en cuarentena no consigue bloques contiguos. Corre en el scope de linux_eval_scope.py y llama a serve/server.py directo (maya.py abre el navegador si hay DISPLAY). El 1017 anterior divulgó datos de otro tenant en TC-92 y el 1214 todavía no pasó esa prueba: no usar con datos sensibles. Los puntajes Q172 del 1017 no se trasladan a este modelo."
   },
   {
     "id": "sys-qwen38-27b-q4km-131k",
