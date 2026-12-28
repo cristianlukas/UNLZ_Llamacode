@@ -605,7 +605,7 @@ void RawChatBackend::sendMessage(const QString &text)
             const QJsonArray choices = obj.value(QStringLiteral("choices")).toArray();
             if (choices.isEmpty()) continue;
             const QJsonObject delta = choices.first().toObject().value(QStringLiteral("delta")).toObject();
-            const QString reasoning = delta.value(QStringLiteral("reasoning_content")).toString();
+            const QString reasoning = ReasoningWire::textOf(delta);
             const QString chunk = delta.value(QStringLiteral("content")).toString();
             if (reasoning.isEmpty() && chunk.isEmpty()) continue;
             if (m_curAsstIdx >= 0 && m_curAsstIdx < m_messages.size()) {

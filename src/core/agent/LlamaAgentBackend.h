@@ -409,8 +409,10 @@ public:
     static int repeatedReasoningStart(const QString &text);
     static constexpr int kMaxReasoningLoopRetries = 2;
     // El modelo gastó todo max_tokens pensando y no llegó a responder.
-    static bool reasoningExhaustedOutput(const QString &finishReason, const QString &content,
-                                         const QString &reasoning);
+    static bool reasoningExhaustedOutput(const QString &finishReason, const QString &content);
+    // Inicio de la cola reciente que se conserva al compactar de urgencia: hasta
+    // tailTokens, al menos el último mensaje y sin un `tool` huérfano al principio.
+    static int recentTailStart(const QJsonArray &messages, int head, int tailTokens);
     static QString reasoningExhaustedPrompt(const QString &reasoning);
     bool recordToolOutcomeForTest(const QString &tool, bool ok, bool isWrite,
                                   const QString &result) {

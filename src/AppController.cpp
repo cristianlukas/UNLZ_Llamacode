@@ -24465,7 +24465,7 @@ void AppController::benchmarkRequest(const QString &url, const QString &prompt,
                 const QJsonObject deltaObj = obj.value("choices").toArray().first().toObject()
                     .value("delta").toObject();
                 const QString content = deltaObj.value("content").toString();
-                const QString reasoning = deltaObj.value("reasoning_content").toString();
+                const QString reasoning = ReasoningWire::textOf(deltaObj);
                 // Se acumulan POR SEPARADO. Mezclarlos en un solo buffer parecía
                 // funcionar (arreglaba el 0/20 de ThinkingCap, que manda todo por
                 // reasoning) pero rompía a DeepSeek: su razonamiento en castellano

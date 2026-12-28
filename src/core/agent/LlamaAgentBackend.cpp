@@ -205,6 +205,8 @@ QString LlamaAgentBackend::visibleAnswer(const QString &content, bool thinkingEn
     return inner.trimmed();
 }
 
+static int msgTokensOf(const QJsonObject &m);
+
 bool LlamaAgentBackend::shouldAutoContinueAfterLength(const QString &finishReason,
                                                       const QString &content,
                                                       int continuations,
@@ -218,17 +220,36 @@ bool LlamaAgentBackend::shouldAutoContinueAfterLength(const QString &finishReaso
 }
 
 bool LlamaAgentBackend::reasoningExhaustedOutput(const QString &finishReason,
-                                                 const QString &content,
-                                                 const QString &reasoning)
+                                                 const QString &content)
 {
     return finishReason.trimmed().compare(QStringLiteral("length"), Qt::CaseInsensitive) == 0
-        && content.trimmed().isEmpty() && !reasoning.trimmed().isEmpty();
+        && content.trimmed().isEmpty();
+}
+
+int LlamaAgentBackend::recentTailStart(const QJsonArray &messages, int head, int tailTokens)
+{
+    int keepFrom = messages.size();
+    int acc = 0;
+    for (int i = messages.size() - 1; i >= head; --i) {
+        acc += msgTokensOf(messages.at(i).toObject());
+        if (acc > tailTokens && keepFrom < messages.size()) break;
+        keepFrom = i;
+    }
+    while (keepFrom < messages.size()
+           && messages.at(keepFrom).toObject().value(QStringLiteral("role")).toString()
+                  == QLatin1String("tool"))
+        ++keepFrom;
+    return keepFrom;
 }
 
 QString LlamaAgentBackend::reasoningExhaustedPrompt(const QString &reasoning)
 {
     // El razonamiento no vuelve al historial: sin su final, el reintento
     // empezaría de cero y volvería a agotar el mismo presupuesto.
+    if (reasoning.trimmed().isEmpty())
+        return QStringLiteral(
+            "Usaste toda la respuesta pensando y no llegaste a actuar. La tarea sigue pendiente: "
+            "pensá menos y seguí con la próxima acción (una tool) o con la respuesta final.");
     return QStringLiteral(
         "Usaste toda la respuesta pensando y no llegaste a actuar. La tarea sigue pendiente. "
         "Así terminaba tu razonamiento:\n<<<\n%1\n>>>\nNo lo repitas: seguí desde ahí con la "
@@ -4379,13 +4400,12 @@ void LlamaAgentBackend::handleStreamData()
             m_streamFinishReason = finishReason;
         const QJsonObject delta = choice.value(QStringLiteral("delta")).toObject();
         if (m_thinkingEnabled)
-            m_streamReason += delta.value(QStringLiteral("reasoning_content")).toString();
+            m_streamReason += ReasoningWire::textOf(delta);
         else
             // Con "Pensar" apagado algunos modelos (Gemma 4) razonan igual por
             // su canal de pensamiento. No se muestra, pero se cuenta: antes la
             // UI decía "Pensando… tok 0" durante un minuto de generación.
-            m_streamHiddenReasonChars +=
-                delta.value(QStringLiteral("reasoning_content")).toString().size();
+            m_streamHiddenReasonChars += ReasoningWire::textOf(delta).size();
         m_streamContent += delta.value(QStringLiteral("content")).toString();
         if (!m_streamHiddenReasonCut
             && shouldCutHiddenReasoning(m_thinkingEnabled, m_streamHiddenReasonChars,
@@ -4750,7 +4770,7 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             runCompletion();
             return;
         }
-        if (reasoningExhaustedOutput(m_streamFinishReason, apiContent, m_streamReason)
+        if (reasoningExhaustedOutput(m_streamFinishReason, apiContent)
             && m_reasoningLengthRetries < kMaxReasoningLoopRetries) {
             ++m_reasoningLengthRetries;
             emit logAppended(QStringLiteral(
@@ -4766,6 +4786,17 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             appendApiMessage(QJsonObject{
                 {QStringLiteral("role"), QStringLiteral("user")},
                 {QStringLiteral("content"), prompt}});
+            // Con el contexto cargado, reintentar tal cual deja aún menos lugar
+            // para pensar (T52: 30804 de entrada + 6060 de salida = 36864).
+            if (m_contextPolicy.compaction && m_ctxLimit > 0
+                && m_lastPromptTokens > m_ctxLimit / 2) {
+                const int head = compactionHead();
+                const int keepFrom = recentTailStart(m_apiMessages, head, m_ctxLimit / 8);
+                if (keepFrom - head >= 2) {
+                    startCompaction(head, keepFrom);
+                    return;
+                }
+            }
             runCompletion();
             return;
         }

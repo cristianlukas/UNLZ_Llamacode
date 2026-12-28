@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include "core/agent/LlamaAgentBackend.h"
+#include "core/agent/ReasoningWire.h"
 #include "core/agent/SubAgentRunner.h"
 #include "core/agent/DecisionJudge.h"
 #include "core/automation/DesktopComputerUse.h"
@@ -103,6 +104,7 @@ private slots:
     void toolCallSignatureNormalizesEquivalentJson();
     void toolWatchdogIsTypeAware();
     void streamRepetitionDetectsLongTripleBlockOnly();
+    void reasoningTextReadsBothFieldNames();
     void reasoningRepetitionNeedsMoreEvidence();
     void reasoningLoopRetriesInsteadOfEndingTurn_data();
     void reasoningLoopRetriesInsteadOfEndingTurn();
@@ -348,18 +350,36 @@ void AgentWireTests::reasoningRepetitionNeedsMoreEvidence()
     QVERIFY(LlamaAgentBackend::repeatedReasoningStart(paragraph.repeated(3)) >= 0);
 }
 
+void AgentWireTests::reasoningTextReadsBothFieldNames()
+{
+    const QString oldName = QStringLiteral("reasoning_content"), newName = QStringLiteral("reasoning");
+    QCOMPARE(ReasoningWire::textOf(QJsonObject{{oldName, "a"}}), QStringLiteral("a"));
+    QCOMPARE(ReasoningWire::textOf(QJsonObject{{newName, "b"}}), QStringLiteral("b"));
+    QCOMPARE(ReasoningWire::textOf(QJsonObject{{oldName, "a"}, {newName, "a"}}), QStringLiteral("a"));
+    QCOMPARE(ReasoningWire::textOf(QJsonObject{{oldName, QJsonValue::Null}, {newName, "b"}}),
+             QStringLiteral("b"));
+    QVERIFY(ReasoningWire::textOf(QJsonObject{{"content", "x"}}).isEmpty());
+}
+
 void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn_data()
 {
     QTest::addColumn<int>("loops");
     QTest::addColumn<int>("requests");
     QTest::addColumn<bool>("answers");
     QTest::addColumn<bool>("exhausted");
+    QTest::addColumn<int>("toolTurns");
+    QTest::addColumn<QString>("field");
+    const QString llama = QStringLiteral("reasoning_content"), vllm = QStringLiteral("reasoning");
     const int all = 1 + LlamaAgentBackend::kMaxReasoningLoopRetries;
-    QTest::newRow("bucle: se recupera") << 1 << 2 << true << false;
-    QTest::newRow("bucle: no se recupera") << 99 << all << false << false;
+    QTest::newRow("bucle: se recupera") << 1 << 2 << true << false << 0 << llama;
+    QTest::newRow("bucle: no se recupera") << 99 << all << false << false << 0 << llama;
     // Luna en T52: 9216 tokens de razonamiento, finish=length y etapa vacía.
-    QTest::newRow("tope: se recupera") << 1 << 2 << true << true;
-    QTest::newRow("tope: no se recupera") << 99 << all << false << true;
+    QTest::newRow("tope: se recupera") << 1 << 2 << true << true << 0 << llama;
+    QTest::newRow("tope: no se recupera") << 99 << all << false << true << 0 << llama;
+    // vLLM manda `reasoning`: LlamaCode no lo leía y el reintento nunca actuaba.
+    QTest::newRow("tope: vLLM") << 1 << 2 << true << true << 0 << vllm;
+    QTest::newRow("bucle: vLLM") << 1 << 2 << true << false << 0 << vllm;
+    QTest::newRow("tope: contexto lleno") << 1 << 2 << true << true << 5 << vllm;
 }
 
 // Antes el corte cerraba el turno con respuesta vacía y se perdía la tarea.
@@ -369,9 +389,17 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
     QFETCH(int, requests);
     QFETCH(bool, answers);
     QFETCH(bool, exhausted);
+    QFETCH(int, toolTurns);
+    QFETCH(QString, field);
     QTemporaryDir cwd;
     QVERIFY(cwd.isValid());
+    for (int i = 0; i < toolTurns; ++i) {
+        QFile f(cwd.path() + QStringLiteral("/f%1.txt").arg(i));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(20000, char('a' + i)));
+    }
     QList<QByteArray> bodies;
+    int toolsServed = 0, compactions = 0;
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost, 0));
     connect(&server, &QTcpServer::newConnection, this, [&]() {
@@ -390,7 +418,18 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
             const QByteArray body = buf->mid(headerEnd + 4, length);
             buf->clear();
             if (!QJsonDocument::fromJson(body).object().value(QStringLiteral("stream")).toBool()) {
+                compactions += toolsServed > 0 && !bodies.isEmpty();
                 sock->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock->disconnectFromHost();
+                return;
+            }
+            if (toolsServed < toolTurns) {
+                const QByteArray n = QByteArray::number(toolsServed++);
+                sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c" + n
+                            + "\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":"
+                              "\"{\\\"path\\\":\\\"f" + n + ".txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                              "data: [DONE]\n\n");
                 sock->disconnectFromHost();
                 return;
             }
@@ -398,10 +437,10 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
             QJsonObject delta;
             const bool stuck = bodies.size() <= loops;
             if (stuck && exhausted)
-                delta[QStringLiteral("reasoning_content")] = QStringLiteral(
+                delta[field] = QStringLiteral(
                     "Primero leo el módulo de precios. CIERRE-DEL-RAZONAMIENTO");
             else if (stuck)
-                delta[QStringLiteral("reasoning_content")] = QStringLiteral(
+                delta[field] = QStringLiteral(
                     "Tengo que decidir entre las dos fechas; primero reviso la agenda y después "
                     "el presupuesto. ").repeated(20);
             else
@@ -412,7 +451,9 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
                               {QStringLiteral("finish_reason"),
                                stuck && exhausted ? QStringLiteral("length") : QStringLiteral("stop")}
                           }}}}).toJson(QJsonDocument::Compact)
-                        + "\n\ndata: [DONE]\n\n");
+                        + "\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":"
+                        + QByteArray(toolTurns ? "100000" : "3000")
+                        + ",\"completion_tokens\":50}}\n\ndata: [DONE]\n\n");
             sock->disconnectFromHost();
         });
     });
@@ -421,7 +462,8 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
     ctx.cwd = cwd.path();
     ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
     ctx.modelId = QStringLiteral("test-model");
-    ctx.ctxOverride = 32768;
+    ctx.ctxOverride = toolTurns ? 131072 : 65536;
+    ctx.externalEndpoint = true;  // sin /props: vale el contexto del perfil
 
     LlamaAgentBackend backend;
     backend.setEphemeralSessions(true);
@@ -435,7 +477,13 @@ void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
     QVERIFY(bodies.at(1).contains("tarea sigue pendiente"));
     QCOMPARE(bodies.at(1).contains("CIERRE-DEL-RAZONAMIENTO"), exhausted);
     QVERIFY(QJsonDocument::fromJson(bodies.at(0)).object()
-                .value(QStringLiteral("max_tokens")).toInt() > 32768 / 4);
+                .value(QStringLiteral("max_tokens")).toInt() > 65536 / 4);
+    // Con el contexto lleno compacta antes de reintentar; si no, no.
+    QCOMPARE(compactions > 0, toolTurns > 0);
+    if (toolTurns > 0) {
+        QVERIFY(bodies.at(1).size() < bodies.at(0).size());
+        QVERIFY(bodies.at(1).contains("Terminá la tarea."));
+    }
     const QString last = backend.messages().constLast().toMap()
                              .value(QStringLiteral("content")).toString();
     QCOMPARE(last.contains(QStringLiteral("Listo, terminé.")), answers);

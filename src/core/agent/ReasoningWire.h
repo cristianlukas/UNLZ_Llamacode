@@ -50,4 +50,13 @@ inline void insertBudget(QJsonObject &payload, int budget)
         payload.remove(QStringLiteral("reasoning_budget_tokens"));
 }
 
+// Razonamiento de un delta (o mensaje) de /v1/chat/completions. llama.cpp y
+// Strata usan `reasoning_content`; vLLM lo renombró a `reasoning` (también
+// OpenRouter). Si vienen los dos son el mismo texto: no sumarlos.
+inline QString textOf(const QJsonObject &delta)
+{
+    const QString text = delta.value(QStringLiteral("reasoning_content")).toString();
+    return text.isEmpty() ? delta.value(QStringLiteral("reasoning")).toString() : text;
+}
+
 } // namespace ReasoningWire
