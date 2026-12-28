@@ -4042,13 +4042,17 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
             postCompletionRequest(fitted, mode);
             return;
         }
-        if (!ok && mode == NativeFull && status == 400) {
+        // Un prompt que ya no entra no se arregla sacando campos ni tools: va directo
+        // a la compactación de emergencia de más abajo.
+        const bool promptOverflow = !ok && m_contextRecoveries < 2
+            && classifyCompletionError(status, err + QLatin1Char(' ') + body) == RetryContextOverflow;
+        if (!ok && !promptOverflow && mode == NativeFull && status == 400) {
             emit logAppended(QStringLiteral("[turn] server rechazó payload completo (400); "
                                             "reintentando modo compatible sin campos opcionales%1\n").arg(why));
             postCompletionRequest(payloadForKnownContext(payload), NativeCompat);
             return;
         }
-        if (!ok && mode == NativeCompat && status == 400
+        if (!ok && !promptOverflow && mode == NativeCompat && status == 400
             && m_toolProtocol != QLatin1String("native")) {
             emit logAppended(QStringLiteral("[turn] server rechazó OpenAI tools (400); "
                                             "reintentando protocolo textual de tools headless%1\n").arg(why));
@@ -10415,7 +10419,8 @@ LlamaAgentBackend::classifyCompletionError(int httpStatus, const QString &errorT
         QStringLiteral("context_length"), QStringLiteral("context length"),
         QStringLiteral("maximum context"), QStringLiteral("too many tokens"),
         QStringLiteral("n_ctx"), QStringLiteral("prompt is too long"),
-        QStringLiteral("exceeds the context")
+        QStringLiteral("exceeds the context"),
+        QStringLiteral("no room to answer in the context")   // Strata
     };
     if (httpStatus == 413) return RetryContextOverflow;
     for (const QString &marker : contextMarkers)

@@ -112,6 +112,7 @@ private slots:
     void outputTokenReservation_leavesContextHeadroom();
     void allowedOutputFromError_readsStrataAndVllm();
     void contextOverflow400KeepsNativeTools();
+    void promptOverflow400CompactsInsteadOfDroppingTools();
     void sessionTitle_isBriefAndPromptDerived();
     void firstPromptTitlesAndPersistsSession();
     void startupRepairsDefaultTitleFromFirstPrompt();
@@ -452,6 +453,9 @@ void AgentWireTests::completionErrorClassification_isSelective()
 {
     QCOMPARE(LlamaAgentBackend::classifyCompletionError(
                  400, QStringLiteral("prompt exceeds the context length")),
+             LlamaAgentBackend::RetryContextOverflow);
+    QCOMPARE(LlamaAgentBackend::classifyCompletionError(
+                 400, QStringLiteral("prompt (36943 tokens) leaves no room to answer in the context (36864)")),
              LlamaAgentBackend::RetryContextOverflow);
     QCOMPARE(LlamaAgentBackend::classifyCompletionError(
                  429, QStringLiteral("rate limited")),
@@ -1076,6 +1080,88 @@ void AgentWireTests::contextOverflow400KeepsNativeTools()
     QCOMPARE(retry.value(QStringLiteral("max_tokens")).toInt(), 700);
     QVERIFY(retry.contains(QStringLiteral("tools")));
     QVERIFY(retry.contains(QStringLiteral("chat_template_kwargs")));
+    backend.stop();
+}
+
+// El prompt solo ya no entra (la estimación por caracteres quedó corta): hay que
+// compactar y seguir con tools nativas, no degradar al protocolo textual.
+void AgentWireTests::promptOverflow400CompactsInsteadOfDroppingTools()
+{
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    for (int i = 0; i < 6; ++i) {
+        QFile f(cwd.path() + QStringLiteral("/f%1.txt").arg(i));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(2000, char('a' + i)));
+    }
+    int toolTurns = 0, rejected = 0, compactions = 0, withoutTools = 0;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    connect(&server, &QTcpServer::newConnection, this, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &line : buf->left(headerEnd).split('\n'))
+                if (line.trimmed().toLower().startsWith("content-length:"))
+                    length = line.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QJsonObject body = QJsonDocument::fromJson(buf->mid(headerEnd + 4, length)).object();
+            const auto send = [sock](const QByteArray &status, const QByteArray &type, const QByteArray &data) {
+                sock->write("HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: "
+                            + QByteArray::number(data.size()) + "\r\nConnection: close\r\n\r\n" + data);
+                sock->disconnectFromHost();
+            };
+            if (!body.value(QStringLiteral("stream")).toBool()) {
+                ++compactions;
+                send("200 OK", "application/json",
+                     "{\"choices\":[{\"message\":{\"content\":\"{\\\"goal\\\":\\\"leer\\\"}\"}}]}");
+                return;
+            }
+            if (!body.contains(QStringLiteral("tools"))) ++withoutTools;
+            if (toolTurns < 6) {
+                const QByteArray n = QByteArray::number(toolTurns++);
+                send("200 OK", "text/event-stream",
+                     "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c" + n
+                     + "\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":"
+                       "\"{\\\"path\\\":\\\"f" + n + ".txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                       "data: [DONE]\n\n");
+                return;
+            }
+            if (rejected == 0) {
+                ++rejected;
+                send("400 Bad Request", "text/plain",
+                     "prompt (36943 tokens) leaves no room to answer in the context (36864); "
+                     "requests are never truncated");
+                return;
+            }
+            send("200 OK", "text/event-stream",
+                 "data: {\"choices\":[{\"delta\":{\"content\":\"Listo.\"},\"finish_reason\":\"stop\"}]}\n\n"
+                 "data: [DONE]\n\n");
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 36864;
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.start(ctx);
+    QString log;
+    connect(&backend, &IAgentBackend::logAppended, this, [&](const QString &s) { log += s; });
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Leé los seis archivos y decí listo."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 15000);
+    QCOMPARE(toolTurns, 6);
+    QCOMPARE(rejected, 1);
+    QVERIFY2(log.contains(QStringLiteral("compactación de emergencia")), qPrintable(log.right(1500)));
+    QCOMPARE(withoutTools, 0);
+    QVERIFY(backend.messages().last().toMap().value("content").toString().contains(QStringLiteral("Listo.")));
     backend.stop();
 }
 
