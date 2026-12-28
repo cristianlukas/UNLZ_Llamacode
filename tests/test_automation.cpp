@@ -908,6 +908,25 @@ void AutomationTests::desktopComputerUseContractsAndReceipts()
     QCOMPARE(snapshotIdentityControls(filteredControls, fullControls), fullControls);
     QCOMPARE(snapshotIdentityControls(filteredControls, {}), filteredControls);
 
+    // agent-desktop (Linux): el prefijo de captura del controlId cambia en cada
+    // lectura; la misma ventana tiene que dar la misma huella.
+    const auto adControls = [](const QString &capture, const QString &name, const QString &value) {
+        return QVariantList{
+            QVariantMap{{QStringLiteral("controlId"), QStringLiteral("ad:@%1:e1").arg(capture)},
+                        {QStringLiteral("name"), QStringLiteral("Guardar")}},
+            QVariantMap{{QStringLiteral("controlId"), QStringLiteral("ad:@%1:e2").arg(capture)},
+                        {QStringLiteral("name"), name}, {QStringLiteral("value"), value}}};
+    };
+    const auto adId = [&](const QVariantList &controls) {
+        return snapshotId(QStringLiteral("window"), QStringLiteral("w1"), target, {target},
+                          snapshotIdentityControls(controls, {}));
+    };
+    const QString adBase = adId(adControls(QStringLiteral("s3sf8m0"), QStringLiteral("Nombre"), {}));
+    QCOMPARE(adId(adControls(QStringLiteral("s201gqs"), QStringLiteral("Nombre"), {})), adBase);
+    // Un cambio real de la ventana sigue invalidando el snapshot.
+    QVERIFY(adId(adControls(QStringLiteral("s201gqs"), QStringLiteral("Importe"), {})) != adBase);
+    QVERIFY(adId(adControls(QStringLiteral("s201gqs"), QStringLiteral("Nombre"), QStringLiteral("Ana"))) != adBase);
+
     const ActionReceipt receipt = makeReceipt(
         QStringLiteral("desktop_control_action"),
         QJsonObject{{QStringLiteral("action"), QStringLiteral("set_value")},
@@ -1640,6 +1659,20 @@ void AutomationTests::agentDesktopParsesEnvelopeWindowsAndSnapshot()
     QVERIFY(!rows.at(2).toMap().value("enabled").toBool());
     QCOMPARE(AgentDesktopCli::rowsFromSnapshot(snap, QStringLiteral("×"), 50).size(), 1);
     QCOMPARE(AgentDesktopCli::rowsFromSnapshot(snap, QString(), 2).size(), 2);
+
+    // Opción de un combo cerrado: se lista (para que el modelo sepa que existe)
+    // pero no como accionable, porque el clic falla siempre.
+    const QVariantMap combo{{QStringLiteral("tree"), QVariantMap{
+        {QStringLiteral("ref_id"), QStringLiteral("@s1:e8")},
+        {QStringLiteral("role"), QStringLiteral("menuitem")},
+        {QStringLiteral("name"), QStringLiteral("Mayorista")},
+        {QStringLiteral("available_actions"), QStringList{QStringLiteral("Click")}},
+        {QStringLiteral("states"), QStringList{QStringLiteral("offscreen")}}}}};
+    const QVariantMap option = AgentDesktopCli::rowsFromSnapshot(combo, QString(), 5).value(0).toMap();
+    QCOMPARE(option.value("name").toString(), QStringLiteral("Mayorista"));
+    QVERIFY(!option.value("invokable").toBool());
+    QVERIFY(option.value("offscreen").toBool());
+    QVERIFY(!three.contains("offscreen"));
 
     QVERIFY(AgentDesktopCli::isControlId(QStringLiteral("ad:@s1:e7")));
     QVERIFY(!AgentDesktopCli::isControlId(QStringLiteral("atspi:abc")));

@@ -81,6 +81,9 @@ QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query
             continue;
         const QStringList actions = n.value(QStringLiteral("available_actions")).toStringList();
         const QStringList states = n.value(QStringLiteral("states")).toStringList();
+        // Las opciones de un combo cerrado vienen con "Click" pero fuera de pantalla:
+        // pulsarlas falla siempre (ACTION_FAILED) y ese fallo bloquea el turno.
+        const bool offscreen = states.contains(QStringLiteral("offscreen"));
         const QVariantMap b = n.value(QStringLiteral("bounds")).toMap();
         QVariantMap row{{QStringLiteral("controlId"), QStringLiteral("ad:") + n.value(QStringLiteral("ref_id")).toString()},
                         {QStringLiteral("name"), name},
@@ -90,10 +93,12 @@ QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query
                         {QStringLiteral("width"), qRound(b.value(QStringLiteral("width")).toDouble())},
                         {QStringLiteral("height"), qRound(b.value(QStringLiteral("height")).toDouble())},
                         {QStringLiteral("enabled"), !states.contains(QStringLiteral("disabled"))},
-                        {QStringLiteral("invokable"), actions.contains(QStringLiteral("Click"))
-                                                       || actions.contains(QStringLiteral("Toggle"))},
+                        {QStringLiteral("invokable"), !offscreen
+                                                       && (actions.contains(QStringLiteral("Click"))
+                                                           || actions.contains(QStringLiteral("Toggle")))},
                         {QStringLiteral("actions"), actions},
                         {QStringLiteral("backend"), QStringLiteral("agent-desktop")}};
+        if (offscreen) row.insert(QStringLiteral("offscreen"), true);
         if (!value.isEmpty()) row.insert(QStringLiteral("value"), value);
         out << row;
     }

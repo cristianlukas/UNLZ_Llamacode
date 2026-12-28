@@ -215,7 +215,21 @@ QVariantList snapshotIdentityWindows(const QString &scopeKind,
 QVariantList snapshotIdentityControls(const QVariantList &presentedControls,
                                       const QVariantList &canonicalControls)
 {
-    return canonicalControls.isEmpty() ? presentedControls : canonicalControls;
+    // agent-desktop arma cada controlId con el id de SU captura ("ad:@<captura>:e3"),
+    // que cambia en cada lectura aunque la ventana sea la misma. Si entrara en la
+    // huella, toda acción se rechazaría por "snapshot obsoleto". Se conserva sólo el
+    // índice del control; nombre, rol, posición, estado y valor siguen contando.
+    QVariantList out = canonicalControls.isEmpty() ? presentedControls : canonicalControls;
+    for (QVariant &v : out) {
+        QVariantMap control = v.toMap();
+        const QString id = control.value(QStringLiteral("controlId")).toString();
+        if (!id.startsWith(QLatin1String("ad:@"))) continue;
+        const qsizetype sep = id.lastIndexOf(QLatin1Char(':'));
+        if (sep <= 3) continue;
+        control[QStringLiteral("controlId")] = QStringLiteral("ad:") + id.mid(sep + 1);
+        v = control;
+    }
+    return out;
 }
 
 bool snapshotMatches(const QString &expected, const QString &actual, QString *error)

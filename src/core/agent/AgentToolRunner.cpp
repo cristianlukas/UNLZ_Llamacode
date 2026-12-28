@@ -2269,6 +2269,9 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                       .arg(c.value(QStringLiteral("keyboardFocusable")).toBool() ? 1 : 0)
                       .arg(c.value(QStringLiteral("hasKeyboardFocus")).toBool() ? 1 : 0)
                 : QString();
+            const QString hidden = c.value(QStringLiteral("offscreen")).toBool()
+                ? QStringLiteral(" oculto: abrí antes la lista o el menú que lo contiene y volvé a leer")
+                : QString();
             lines << QStringLiteral("controlId=%1  [%2]%3%4%5  %6x%7@(%8,%9)  \"%10\"")
                          .arg(c.value(QStringLiteral("controlId")).toString())
                          .arg(c.value(QStringLiteral("role")).toString())
@@ -2276,7 +2279,7 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                                   ? QStringLiteral(" invoke") : QString())
                          .arg(c.value(QStringLiteral("enabled")).toBool()
                                   ? QString() : QStringLiteral(" disabled"))
-                         .arg(focusState)
+                         .arg(focusState + hidden)
                          .arg(c.value(QStringLiteral("width")).toInt())
                          .arg(c.value(QStringLiteral("height")).toInt())
                          .arg(c.value(QStringLiteral("x")).toInt())
