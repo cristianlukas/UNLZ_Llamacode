@@ -172,6 +172,7 @@ private slots:
     void editFile_whitespaceNearMissExplains();
     void parseErrorExplainsChunking();
     void grep_findsMatch();
+    void grep_searchesSingleFile();
     void glob_listsFiles();
     void reviewOverengineering_isReadOnlyAndExplainsCandidates();
     void reviewOverengineering_handlesEmptyStagedAndUntracked();
@@ -595,6 +596,21 @@ void AgentToolsTests::grep_findsMatch()
     QVariantMap g = call("grep", {{"pattern", "NEEDLE"}});
     QVERIFY(g.value("result").toString().contains("NEEDLE") ||
             g.value("result").toString().contains("code.txt"));
+}
+
+// Con un archivo en `path` respondía "sin coincidencias" aunque el texto estuviera.
+void AgentToolsTests::grep_searchesSingleFile()
+{
+    call("write_file", {{"path", "sub/uno.py"}, {"content", "import copy\nx = copy.deepcopy(y)\n"}});
+    call("write_file", {{"path", "sub/dos.py"}, {"content", "deepcopy = None\n"}});
+    const QVariantMap hit = call("grep", {{"pattern", "deepcopy"}, {"path", "sub/uno.py"}});
+    QVERIFY(hit.value("ok").toBool());
+    QCOMPARE(hit.value("result").toString(), QStringLiteral("sub/uno.py:2: x = copy.deepcopy(y)"));
+    const QVariantMap none = call("grep", {{"pattern", "inexistente"}, {"path", "sub/uno.py"}});
+    QVERIFY(none.value("result").toString().contains("sin coincidencias"));
+    const QVariantMap missing = call("grep", {{"pattern", "deepcopy"}, {"path", "sub/tres.py"}});
+    QVERIFY(!missing.value("ok").toBool());
+    QVERIFY(missing.value("result").toString().contains("no existe la ruta"));
 }
 
 void AgentToolsTests::glob_listsFiles()

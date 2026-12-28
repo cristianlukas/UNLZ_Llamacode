@@ -307,9 +307,15 @@ static bool isIgnoredDir(const QString &name)
 }
 
 // Recorre rootAbs recursivamente saltando dirs ignorados; junta rutas absolutas
-// de archivos hasta maxFiles.
+// de archivos hasta maxFiles. Si rootAbs es un archivo, es el único resultado:
+// tratarlo como carpeta hacía que grep dijera "sin coincidencias" siempre.
 static void collectFiles(const QString &rootAbs, QStringList &out, int maxFiles)
 {
+    const QFileInfo root(rootAbs);
+    if (root.isFile()) {
+        out << root.absoluteFilePath();
+        return;
+    }
     QStringList stack{rootAbs};
     while (!stack.isEmpty() && out.size() < maxFiles) {
         QDir d(stack.takeLast());
@@ -3949,6 +3955,8 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         const QRegularExpression re(pattern, QRegularExpression::CaseInsensitiveOption);
         if (!re.isValid())
             return QStringLiteral("[regex inválida: %1]").arg(re.errorString());
+        if (!QFileInfo::exists(rootAbs))
+            return QStringLiteral("[no existe la ruta: %1]").arg(sub);
         QStringList files;
         collectFiles(rootAbs, files, 8000);
         QStringList hits;
