@@ -103,6 +103,9 @@ private slots:
     void toolCallSignatureNormalizesEquivalentJson();
     void toolWatchdogIsTypeAware();
     void streamRepetitionDetectsLongTripleBlockOnly();
+    void reasoningRepetitionNeedsMoreEvidence();
+    void reasoningLoopRetriesInsteadOfEndingTurn_data();
+    void reasoningLoopRetriesInsteadOfEndingTurn();
     void textToolPayloadCapsGenerationAndStopsAtToolCall();
     void textToolPayloadPreservesPromptCacheFlag();
     void adaptiveSubagentLimit_respectsProfileContextAndVram();
@@ -324,6 +327,103 @@ void AgentWireTests::streamRepetitionDetectsLongTripleBlockOnly()
     QCOMPARE(LlamaAgentBackend::repeatedSuffixStart(prefix + block + block), -1);
     QCOMPARE(LlamaAgentBackend::repeatedSuffixStart(
                  QStringLiteral("sí sí sí"), 3, 80), -1);
+}
+
+// Tres líneas iguales al pensar código no son un bucle: ese corte (252-378
+// caracteres) coincidió con los cuatro 0/35 de portfolio_replan_v3_2.
+void AgentWireTests::reasoningRepetitionNeedsMoreEvidence()
+{
+    const QString line = QStringLiteral(
+        "    total = redondear(precio * cantidad * (1 - descuento))  # revisar el medio centavo\n");
+    QVERIFY(line.size() >= 80 && line.size() < 130);
+    QVERIFY(LlamaAgentBackend::repeatedSuffixStart(line.repeated(3)) >= 0);
+    QCOMPARE(LlamaAgentBackend::repeatedReasoningStart(line.repeated(3)), -1);
+    QVERIFY(LlamaAgentBackend::repeatedReasoningStart(QStringLiteral("Veamos. ") + line.repeated(16)) >= 0);
+    // Un bloque muy corto repetido sin fin también se detecta (por sus múltiplos).
+    QVERIFY(LlamaAgentBackend::repeatedReasoningStart(QStringLiteral("Espera, reviso. ").repeated(120)) >= 0);
+    QString paragraph;
+    for (int i = 0; i < 40; ++i) paragraph += QStringLiteral("opción %1; ").arg(i);
+    QVERIFY(paragraph.size() >= 400);
+    QCOMPARE(LlamaAgentBackend::repeatedReasoningStart(paragraph.repeated(2)), -1);
+    QVERIFY(LlamaAgentBackend::repeatedReasoningStart(paragraph.repeated(3)) >= 0);
+}
+
+void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn_data()
+{
+    QTest::addColumn<int>("loops");
+    QTest::addColumn<int>("requests");
+    QTest::addColumn<bool>("answers");
+    QTest::newRow("se recupera") << 1 << 2 << true;
+    QTest::newRow("no se recupera") << 99 << 1 + LlamaAgentBackend::kMaxReasoningLoopRetries << false;
+}
+
+// Antes el corte cerraba el turno con respuesta vacía y se perdía la tarea.
+void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn()
+{
+    QFETCH(int, loops);
+    QFETCH(int, requests);
+    QFETCH(bool, answers);
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    QList<QByteArray> bodies;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    connect(&server, &QTcpServer::newConnection, this, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &h : buf->left(headerEnd).split('\n'))
+                if (h.trimmed().toLower().startsWith("content-length:"))
+                    length = h.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QByteArray body = buf->mid(headerEnd + 4, length);
+            buf->clear();
+            if (!QJsonDocument::fromJson(body).object().value(QStringLiteral("stream")).toBool()) {
+                sock->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock->disconnectFromHost();
+                return;
+            }
+            bodies.append(body);
+            QJsonObject delta;
+            if (bodies.size() <= loops)
+                delta[QStringLiteral("reasoning_content")] = QStringLiteral(
+                    "Tengo que decidir entre las dos fechas; primero reviso la agenda y después "
+                    "el presupuesto. ").repeated(20);
+            else
+                delta[QStringLiteral("content")] = QStringLiteral("Listo, terminé.");
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: "
+                        + QJsonDocument(QJsonObject{{QStringLiteral("choices"), QJsonArray{QJsonObject{
+                              {QStringLiteral("delta"), delta}}}}}).toJson(QJsonDocument::Compact)
+                        + "\n\ndata: [DONE]\n\n");
+            sock->disconnectFromHost();
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 32768;
+
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.setThinkingEnabled(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Terminá la tarea."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 10000);
+
+    QCOMPARE(bodies.size(), requests);
+    QVERIFY(bodies.at(1).contains("La tarea sigue pendiente"));
+    const QString last = backend.messages().constLast().toMap()
+                             .value(QStringLiteral("content")).toString();
+    QCOMPARE(last.contains(QStringLiteral("Listo, terminé.")), answers);
+    backend.stop();
 }
 
 void AgentWireTests::toolCallSignatureNormalizesEquivalentJson()

@@ -3054,6 +3054,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_lengthContinues = 0;
     m_textToolContinuationPrefix.clear();
     m_hiddenReasonRetries = 0;
+    m_reasoningLoopRetries = 0;
     pushCheckpoint();   // snapshot ANTES de agregar el nuevo turno (para rollback)
 
     // Contenido a mostrar en la UI: texto + chips de adjuntos.
@@ -4121,6 +4122,7 @@ void LlamaAgentBackend::resetStreamState()
     m_streamReason.clear();
     m_streamFinishReason.clear();
     m_streamRepetitionDetected = false;
+    m_streamReasoningLoopCut = false;
     m_streamToolCallCut = false;
     m_streamHiddenReasonChars = 0;
     m_streamHiddenReasonCut = false;
@@ -4403,18 +4405,24 @@ void LlamaAgentBackend::handleStreamData()
         if (!m_streamRepetitionDetected) {
             QString *candidate = !m_streamContent.isEmpty() ? &m_streamContent
                                                              : &m_streamReason;
-            const int repeatedAt = repeatedSuffixStart(*candidate);
+            const bool inReasoning = m_streamContent.isEmpty();
+            const int repeatedAt = inReasoning ? repeatedReasoningStart(*candidate)
+                                               : repeatedSuffixStart(*candidate);
             if (repeatedAt >= 0) {
                 const int repeatedLen = candidate->size() - repeatedAt;
                 candidate->truncate(repeatedAt + repeatedLen / 3);
                 *candidate += QStringLiteral(
                     "\n\n[generación detenida: el modelo repitió el mismo bloque tres veces]");
                 m_streamRepetitionDetected = true;
+                m_streamReasoningLoopCut = inReasoning && m_streamToolCalls.isEmpty();
                 emit logAppended(QStringLiteral(
                     "[anti-loop] repetición textual detectada durante el stream; abortando generación\n"));
                 AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("failure"),
                                       QJsonObject{{QStringLiteral("reason"),
                                                    QStringLiteral("stream_repetition")},
+                                                  {QStringLiteral("channel"),
+                                                   inReasoning ? QStringLiteral("reasoning")
+                                                               : QStringLiteral("content")},
                                                   {QStringLiteral("repeatedChars"), repeatedLen}});
                 if (m_reply) m_reply->abort();
             }
@@ -4530,6 +4538,29 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
         runCompletion();
         return;
     }
+    if (m_streamReasoningLoopCut && m_reasoningLoopRetries < kMaxReasoningLoopRetries) {
+        // Se trabó pensando, antes de responder: cerrar el turno acá lo daba por
+        // terminado con respuesta vacía y se perdía la tarea entera.
+        m_streamReasoningLoopCut = false;
+        ++m_reasoningLoopRetries;
+        emit logAppended(QStringLiteral(
+            "[anti-loop] el razonamiento se trabó; reintento %1 de %2\n")
+            .arg(m_reasoningLoopRetries).arg(kMaxReasoningLoopRetries));
+        if (m_curAsstIdx >= 0 && m_curAsstIdx < m_messages.size()) {
+            QVariantMap m = m_messages[m_curAsstIdx].toMap();
+            m[QStringLiteral("content")] = m_streamBase;
+            m_messages[m_curAsstIdx] = m;
+            emit messagesChanged();
+        }
+        appendApiMessage(QJsonObject{
+            {QStringLiteral("role"), QStringLiteral("user")},
+            {QStringLiteral("content"), QStringLiteral(
+                "Tu razonamiento empezó a repetir el mismo párrafo y se cortó. La tarea sigue "
+                "pendiente: no vuelvas a analizarla desde cero; elegí la mejor opción que ya "
+                "tengas y seguí con la próxima acción (una tool) o con la respuesta final.")}});
+        runCompletion();
+        return;
+    }
     if (!ok && !m_streamRepetitionDetected && !m_streamToolCallCut) {
         finishTurn(QStringLiteral("[error: %1]").arg(err), false,
                    QStringLiteral("failed"));
@@ -4540,6 +4571,7 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
         // ReAct: una tool exitosa no debe consumir los reintentos de la siguiente.
         m_transportRetries = 0;
         m_contextRecoveries = 0;
+        m_reasoningLoopRetries = 0;
     }
 
     // Quitar el indicador "⏳ preparando…" de tool en streaming: dejar el bubble
@@ -6593,6 +6625,16 @@ int LlamaAgentBackend::repeatedSuffixStart(const QString &text, int repeats,
             }
         }
         if (same) return start;
+    }
+    return -1;
+}
+
+int LlamaAgentBackend::repeatedReasoningStart(const QString &text)
+{
+    // Bloques largos bastan con tres copias; los cortos necesitan muchas más.
+    for (const auto &[repeats, minBlock] : {std::pair{3, 400}, {6, 200}, {15, 80}}) {
+        const int at = repeatedSuffixStart(text, repeats, minBlock);
+        if (at >= 0) return at;
     }
     return -1;
 }

@@ -403,6 +403,10 @@ public:
                                    int quickTimeoutSec = 15, int webTimeoutSec = 180);
     static int repeatedSuffixStart(const QString &text, int repeats = 3,
                                    int minBlockChars = 80);
+    // Igual, pero para el razonamiento: exige >= 1200 caracteres repetidos. Al
+    // pensar código es normal releer tres veces la misma línea.
+    static int repeatedReasoningStart(const QString &text);
+    static constexpr int kMaxReasoningLoopRetries = 2;
     bool recordToolOutcomeForTest(const QString &tool, bool ok, bool isWrite,
                                   const QString &result) {
         return recordToolOutcome(tool, ok, isWrite, result);
@@ -983,6 +987,8 @@ private:
     QString    m_streamReason;      // delta.reasoning_content acumulado
     QString    m_streamFinishReason; // choices[0].finish_reason del chunk final
     bool m_streamRepetitionDetected = false; // loop textual cortado durante generación
+    bool m_streamReasoningLoopCut = false;   // el loop fue en el razonamiento, sin respuesta
+    int  m_reasoningLoopRetries = 0;         // reintentos seguidos por eso
     bool m_streamToolCallCut = false;
     int  m_streamHiddenReasonChars = 0;      // reasoning_content con Pensar apagado
     bool m_streamHiddenReasonCut = false;    // cortado por razonamiento oculto
