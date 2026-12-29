@@ -39,6 +39,10 @@ void AgentProgressGovernor::reset(const QString &objective)
     m_contentFirstPath.clear();
     m_lastWriteContentHash.clear();
     m_failedSignatures.clear();
+    m_shellSignatures.clear();
+    m_shellFamily.clear();
+    m_lastShellCommand.clear();
+    m_commandVariants = 0;
     m_expectedArtifacts.clear();
     m_completedArtifacts.clear();
     const QString lower = objective.toLower();
@@ -70,6 +74,16 @@ static QString normalizedTarget(QString path)
         name.replace(disposableExt, QStringLiteral(".*"));
     const QString dir = fi.path() == QLatin1String(".") ? QString() : fi.path() + QLatin1Char('/');
     return dir + name;
+}
+
+// Espacios y repeticiones largas de un mismo signo no cambian la intención.
+static QString collapseRuns(const QString &text)
+{
+    static const QRegularExpression run(QStringLiteral(R"(([^\w\s])\1{3,})"),
+                                        QRegularExpression::UseUnicodePropertiesOption);
+    QString out = text.simplified();
+    out.replace(run, QStringLiteral("\\1\\1\\1"));
+    return out;
 }
 
 QString AgentProgressGovernor::semanticKey(const QString &tool, const QString &arguments)
@@ -158,7 +172,29 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         }
     }
 
-    d.progress = newEvidence && !duplicateElsewhere
+    // Medido en benchmarks reales: 349 `sed` que agregaban un '>' por vuelta y 70
+    // lecturas que corrían el rango una línea. Repetir el comando exacto no cuenta
+    // como variante: es la forma normal de esperar a que algo termine.
+    bool commandVariant = false;
+    if (ok && !isWrite && tool == QLatin1String("run_shell")) {
+        const QString command = parsedArgs.value(QStringLiteral("command")).toString();
+        const QString collapsed = collapseRuns(command);
+        QString family = collapsed;
+        static const QRegularExpression digits(QStringLiteral(R"(\d+)"));
+        family.replace(digits, QStringLiteral("#"));
+        if (family != m_shellFamily)
+            m_commandVariants = 1;
+        else if (command != m_lastShellCommand)
+            ++m_commandVariants;
+        const QString signature = collapsed + QChar(0) + collapseRuns(result.left(4096));
+        commandVariant = m_shellSignatures.contains(signature)
+            || (command != m_lastShellCommand && m_commandVariants > kMaxCommandVariants);
+        m_shellSignatures.insert(signature);
+        m_shellFamily = family;
+        m_lastShellCommand = command;
+    }
+
+    d.progress = newEvidence && !duplicateElsewhere && !commandVariant
         && (!isWrite || newSemanticWrite || writeContentChanged);
 
     if (d.progress) {
@@ -167,6 +203,10 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         if (isWrite) {
             m_exactWriteSuccess.insert(exactWriteTarget);
             m_lostRereads.clear();
+            // Hubo un cambio real: volver a medir o a probar es trabajo nuevo.
+            m_shellSignatures.clear();
+            m_shellFamily.clear();
+            m_commandVariants = 0;
         }
         m_stagnant = 0;
         m_credits = qMin(m_policy.maxCredits, m_credits + 2);
@@ -200,7 +240,8 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         ++m_stagnant;
         --m_credits;
         if (!ok) m_failedSignatures.insert(evidence);
-        d.reason = ok ? QStringLiteral("acción equivalente sin evidencia nueva")
+        d.reason = commandVariant ? QStringLiteral("variante del mismo comando")
+                 : ok ? QStringLiteral("acción equivalente sin evidencia nueva")
                       : QStringLiteral("acción fallida");
     }
 

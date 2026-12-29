@@ -72,6 +72,13 @@ private:
     // Firmas (clave semántica + resultado) de acciones que ya fallaron: repetirlas
     // es el bucle clasico (list_dir ".." una y otra vez) y cuesta doble.
     QSet<QString> m_failedSignatures;
+    // Comandos de consola que sólo cambian un número o alargan un separador: cada
+    // salida es distinta, así que la evidencia nueva sola no los frena.
+    static constexpr int kMaxCommandVariants = 8;
+    QSet<QString> m_shellSignatures;
+    QString m_shellFamily;
+    QString m_lastShellCommand;
+    int m_commandVariants = 0;
     bool m_multiLanguageRequested = false;
     QSet<QString> m_expectedArtifacts;
     QSet<QString> m_completedArtifacts;

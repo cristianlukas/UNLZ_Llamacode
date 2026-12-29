@@ -1,4 +1,6 @@
 #include <QtTest>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "core/agent/AgentProgressGovernor.h"
 
 class AgentProgressTests : public QObject
@@ -19,6 +21,8 @@ private slots:
     void rereadsInOneResponseCountOnce();
     void rereadAfterContextLossIsNeutral();
     void differentEditsWithSameNoticeAreProgress();
+    void commandVariantsReplanThenStop();
+    void legitimateCommandSeriesKeepsGoing();
 };
 
 void AgentProgressTests::semanticVariantsCollapse()
@@ -252,6 +256,68 @@ void AgentProgressTests::differentEditsWithSameNoticeAreProgress()
     QCOMPARE(edit("a", "b", "4").stagnant, 1);
     QCOMPARE(edit("c", "d", "5").stagnant, 2);
     QCOMPARE(edit("e", "f", "6").action, AgentProgressGovernor::Replan);
+}
+
+static QString shellArgs(const QString &command)
+{
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"command", command}})
+                                 .toJson(QJsonDocument::Compact));
+}
+
+// Dos bucles reales de T52 (29/12/2026): cada comando y cada salida eran distintos.
+void AgentProgressTests::commandVariantsReplanThenStop()
+{
+    using G = AgentProgressGovernor;
+    auto stopsAt = [](auto step) {
+        G g;
+        bool replanned = false;
+        for (int i = 1; i <= 349; ++i) {
+            g.beginBatch();
+            const G::Action a = step(g, i).action;
+            if (a == G::Replan) replanned = true;
+            if (a == G::Stop) return replanned ? i : -i;
+        }
+        return 0;
+    };
+    const int separator = stopsAt([](G &g, int i) {
+        const QString mark(20 + i, QLatin1Char('>'));
+        return g.record("run_shell",
+                        shellArgs(QStringLiteral("cd corpus && sed -n '42,53p' depo/repositorio.py | sed -e 's/^/%1/'").arg(mark)),
+                        true, QStringLiteral("exit=0\n%1    def guardar(self, pedido):\n").arg(mark), false);
+    });
+    QVERIFY2(separator > 0 && separator < 15, qPrintable(QString::number(separator)));
+    const int range = stopsAt([](G &g, int i) {
+        return g.record("run_shell",
+                        shellArgs(QStringLiteral("python3 -c \"for i in range(%1, 151): print(i, lines[i])\"").arg(400 - i)),
+                        true, QStringLiteral("exit=0\n%1 'linea'\n").arg(400 - i), false);
+    });
+    QVERIFY2(range > 0 && range < 20, qPrintable(QString::number(range)));
+}
+
+void AgentProgressTests::legitimateCommandSeriesKeepsGoing()
+{
+    using G = AgentProgressGovernor;
+    G files, edits, wait, pages;
+    for (int i = 0; i < 30; ++i) {
+        // Treinta archivos distintos.
+        const QString name = QString(QChar('a' + i % 26)) + QChar('a' + i / 26);
+        QCOMPARE(files.record("run_shell", shellArgs("cat src/" + name + ".py"), true,
+                              "exit=0\nclass " + name, false).action, G::Continue);
+        // Editar y volver a correr las mismas pruebas.
+        QCOMPARE(edits.record("edit_file",
+                              QStringLiteral(R"({"path":"a.py","old_string":"v%1","new_string":"w%1"})").arg(i),
+                              true, "[editado 1 reemplazo(s) en a.py]", true).action, G::Continue);
+        QCOMPARE(edits.record("run_shell", shellArgs("python3 -m unittest"), true,
+                              QStringLiteral("exit=0\nRan 12 tests in 0.%1s").arg(i), false).action, G::Continue);
+        // Esperar un proceso largo con el mismo comando.
+        QCOMPARE(wait.record("run_shell", shellArgs("sleep 30; tail -1 build.log"), true,
+                             QStringLiteral("exit=0\n[%1/900] Building").arg(i * 30), false).action, G::Continue);
+    }
+    // Leer un archivo largo de a páginas.
+    for (int i = 0; i < 8; ++i)
+        QVERIFY(pages.record("run_shell",
+                             shellArgs(QStringLiteral("sed -n '%1,%2p' largo.cpp").arg(i * 200 + 1).arg(i * 200 + 200)),
+                             true, QStringLiteral("exit=0\ntramo %1").arg(i), false).progress);
 }
 
 QTEST_MAIN(AgentProgressTests)
