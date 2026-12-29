@@ -748,6 +748,11 @@ public:
     // Produce a distinct, reproducible seed for each benchmark pass. The base
     // can be overridden by LLAMACODE_AGENT_BENCHMARK_SEED_BASE for campaigns.
     static int agentBenchmarkSeedForPass(int baseSeed, int passNo);
+    // The launch policy wins over the global Thinking toggle. A nonnegative
+    // budget is authoritative (0 = off); otherwise an explicit effort enables
+    // reasoning and an unset policy falls back to the global toggle.
+    static bool launchReasoningEnabled(bool globalEnabled, int reasoningBudget,
+                                       const QString &reasoningEffort);
     static bool benchmarkTransportAfterEvaluationForTest(int evaluatedTaskCount,
                                                           int declaredTaskCount,
                                                           bool transportFailure);
@@ -1725,6 +1730,11 @@ public:
     static bool benchmarkHardTimeoutRemainsArmedForRepair(bool repairScheduled);
     static bool benchmarkRepairToolMayMutateForTest(const QString &toolName);
     static QString benchmarkRepairAcceptanceGuidanceForTest(const QVariantList &acceptanceRows);
+    static bool benchmarkRepairImprovesBestForTest(const QVariantList &bestRows,
+                                                    const QVariantList &candidateRows);
+    static QVariantMap benchmarkWorkspaceSnapshotForTest(const QString &workspace);
+    static bool benchmarkWorkspaceRestoreForTest(const QString &workspace,
+                                                 const QVariantMap &snapshot);
     static bool benchmarkRepairInspectionLoopForTest(bool agentBusy,
                                                        bool workspaceChanged,
                                                        bool mutationToolSeen,

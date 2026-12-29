@@ -103,12 +103,26 @@ sendMessage
   desconocidos se omiten. El warmup usa los mismos kwargs que el turno real.
 - El `reasoning_content` del stream se acumula aparte y se muestra envuelto en
   `<think>…</think>` en el bubble.
+- La reserva `max_tokens` de los turnos normales conserva el límite de un cuarto
+  del contexto. Con thinking activo y esfuerzo `xhigh`/`max`, puede usar hasta
+  32.768 tokens de salida, limitado por el contexto que queda tras estimar entrada
+  y herramientas. El budget interno deja al menos 256 y hasta 4.096 tokens para
+  la respuesta o una tool. En endpoints externos de loopback, también se envía
+  `thinking_token_budget`, que vLLM usa para cerrar el bloque de pensamiento;
+  `reasoning_budget_tokens` sigue cubriendo llama.cpp y Strata. Los retries que
+  aprenden el contexto del servidor recalculan ambos límites.
 - **Al historial de API NO va el `<think>`**: `stripThinkForContext()` lo quita antes de
   guardar el mensaje assistant en `m_apiMessages` (si no, el modelo se "ceba" razonando y
   rompe el tool-calling).
 - Toggle: `setThinkingEnabled(bool)` (default off). `AppController` lo lee de
   `agent/thinkingEnabled` y lo trata como fuente de verdad: los perfiles de agente
   no fuerzan thinking si el checkbox está apagado.
+
+En los benchmarks de agente, una reparación sólo reemplaza el mejor artefacto si
+mantiene todos los criterios PASS previos, conserva el mismo conjunto de criterios
+y suma al menos un PASS. Si no, se restaura el workspace que obtuvo el mejor
+puntaje. El recibo registra el puntaje de cada reparación en `repairAttemptScores`;
+si no se puede guardar una copia segura de hasta 128 MiB, no se inicia la reparación.
 
 ---
 

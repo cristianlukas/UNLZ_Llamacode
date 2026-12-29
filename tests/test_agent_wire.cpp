@@ -129,7 +129,11 @@ private slots:
     void outputTokenReservation_leavesContextHeadroom();
     void allowedOutputFromError_readsStrataAndVllm();
     void contextOverflow400KeepsNativeTools();
+    void contextOverflow400ShrinksExtendedReasoning();
     void promptOverflow400CompactsInsteadOfDroppingTools();
+    void outputTokenReservation_expandsOnlyForExtendedReasoning();
+    void reasoningBudget_reservesRoomForExtendedAnswer();
+    void reasoningBudget_usesVllmThinkingTokenBudgetOnlyWhenSupported();
     void sessionTitle_isBriefAndPromptDerived();
     void firstPromptTitlesAndPersistsSession();
     void startupRepairsDefaultTitleFromFirstPrompt();
@@ -1174,6 +1178,41 @@ void AgentWireTests::allowedOutputFromError_readsStrataAndVllm()
     QCOMPARE(LlamaAgentBackend::allowedOutputFromError(QStringLiteral("native tools rejected")), 0);
 }
 
+void AgentWireTests::outputTokenReservation_expandsOnlyForExtendedReasoning()
+{
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 0, true, true), 32768);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 24000, true, true), 12608);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 36000, true, true), 608);
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 0, false), 9216);
+    // Sin pensar, el esfuerzo configurado no agranda la salida.
+    QCOMPARE(LlamaAgentBackend::outputTokenReservation(36864, 0, false, true), 9216);
+}
+
+void AgentWireTests::reasoningBudget_reservesRoomForExtendedAnswer()
+{
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, true, 32768), 28672);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, true, 8192), 6144);
+    QCOMPARE(ReasoningWire::budgetForOutput(4096, true, true, 32768), 4096);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, true, 1536), 1152);
+    QCOMPARE(ReasoningWire::budgetForOutput(4096, true, true, 1536), 1152);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, true, false, 32768), -1);
+    QCOMPARE(ReasoningWire::budgetForOutput(-1, false, true, 32768), 0);
+}
+
+void AgentWireTests::reasoningBudget_usesVllmThinkingTokenBudgetOnlyWhenSupported()
+{
+    QJsonObject payload;
+    ReasoningWire::insertBudget(payload, 28672, true, 32768);
+    QCOMPARE(payload.value(QStringLiteral("reasoning_budget_tokens")).toInt(), 28672);
+    QCOMPARE(payload.value(QStringLiteral("thinking_token_budget")).toInt(), 28672);
+
+    ReasoningWire::insertBudget(payload, 28672, false, 32768);
+    QVERIFY(!payload.contains(QStringLiteral("thinking_token_budget")));
+
+    ReasoningWire::insertBudget(payload, 768, true, 1024);
+    QVERIFY(!payload.contains(QStringLiteral("thinking_token_budget")));
+}
+
 void AgentWireTests::parsesKatCoderXmlToolCallFallback()
 {
     const QString content = QStringLiteral(
@@ -1514,6 +1553,43 @@ void AgentWireTests::contextOverflow400KeepsNativeTools()
     QCOMPARE(retry.value(QStringLiteral("max_tokens")).toInt(), 700);
     QVERIFY(retry.contains(QStringLiteral("tools")));
     QVERIFY(retry.contains(QStringLiteral("chat_template_kwargs")));
+    backend.stop();
+}
+
+// Con razonamiento máximo, al achicar la salida se achica también el tope de
+// pensamiento (los dos nombres: llama.cpp/Strata y vLLM) y queda lugar para responder.
+void AgentWireTests::contextOverflow400ShrinksExtendedReasoning()
+{
+    QTemporaryDir cwd;
+    FakeToolRejectingServer server;
+    server.overflowAllowed = 8000;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 65536;
+    ctx.externalEndpoint = true;
+
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.setReasoningPolicy(QStringLiteral("max"), -1);
+    backend.setThinkingEnabled(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Decí listo."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 10000);
+
+    QCOMPARE(server.completionBodies.size(), 2);
+    const QJsonObject first = QJsonDocument::fromJson(server.completionBodies.at(0)).object();
+    QCOMPARE(first.value(QStringLiteral("max_tokens")).toInt(), 32768);
+    QCOMPARE(first.value(QStringLiteral("thinking_token_budget")).toInt(), 28672);
+    const QJsonObject retry = QJsonDocument::fromJson(server.completionBodies.at(1)).object();
+    QCOMPARE(retry.value(QStringLiteral("max_tokens")).toInt(), 8000);
+    QCOMPARE(retry.value(QStringLiteral("reasoning_budget_tokens")).toInt(), 6000);
+    QCOMPARE(retry.value(QStringLiteral("thinking_token_budget")).toInt(), 6000);
+    QVERIFY(retry.contains(QStringLiteral("tools")));
     backend.stop();
 }
 
@@ -3797,6 +3873,17 @@ void AgentWireTests::textToolPayloadCapsGenerationAndStopsAtToolCall()
                                    .first().toObject().value(QStringLiteral("content")).toString();
     QVERIFY(sysContent.contains(QStringLiteral("<think>")));
     QVERIFY(sysContent.contains(QStringLiteral("Nunca respondas vacío")));
+
+    QJsonObject extendedReasoning = nativePayload;
+    extendedReasoning.insert(QStringLiteral("reasoning_budget"), -1);
+    extendedReasoning.insert(QStringLiteral("thinking_token_budget"), 28672);
+    extendedReasoning.insert(QStringLiteral("chat_template_kwargs"),
+        QJsonObject{{QStringLiteral("enable_thinking"), true},
+                    {QStringLiteral("reasoning_effort"), QStringLiteral("max")}});
+    const QJsonObject protectedTextTool = be.buildTextToolPayloadForTest(extendedReasoning);
+    QCOMPARE(protectedTextTool.value(QStringLiteral("max_tokens")).toInt(), 1536);
+    QCOMPARE(protectedTextTool.value(QStringLiteral("reasoning_budget_tokens")).toInt(), 1152);
+    QCOMPARE(protectedTextTool.value(QStringLiteral("thinking_token_budget")).toInt(), 1152);
 }
 
 void AgentWireTests::textToolPayloadPreservesPromptCacheFlag()

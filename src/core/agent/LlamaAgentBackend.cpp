@@ -30,6 +30,7 @@
 
 #include <QCryptographicHash>
 #include <QCoreApplication>
+#include <QHostAddress>
 
 #include <QDateTime>
 #include <QThread>
@@ -75,6 +76,15 @@ static int estimateTokens(const QString &text)
     const int n = text.trimmed().size();
     if (n <= 0) return 0;
     return (n + 3) / 4;
+}
+
+static bool isLoopbackEndpointUrl(const QString &url)
+{
+    const QString host = QUrl(url).host().trimmed().toLower();
+    if (host == QLatin1String("localhost") || host.endsWith(QLatin1String(".localhost")))
+        return true;
+    QHostAddress address;
+    return address.setAddress(host) && address.isLoopback();
 }
 
 // Finaliza las métricas de una burbuja de asistente (tiempo/tokens/tps).
@@ -3908,8 +3918,11 @@ void LlamaAgentBackend::runCompletion()
     // el off-by-one observado con vLLM al quedar el historial justo bajo n_ctx.
     const int estimatedInput = estimateApiTokens()
         + (usingTextTools() ? 0 : toolSchemaTokensOf(buildToolSchemas()));
+    const bool extendedReasoning = m_thinkingEnabled
+        && (m_reasoningEffort == QLatin1String("xhigh")
+            || m_reasoningEffort == QLatin1String("max"));
     const int outReserve = outputTokenReservation(m_ctxLimit, estimatedInput,
-                                                  m_thinkingEnabled);
+                                                  m_thinkingEnabled, extendedReasoning);
 
     const bool requireDesktopObservation =
         m_externalVerificationGate.requiresDesktopObservationTool();
@@ -3958,7 +3971,12 @@ void LlamaAgentBackend::runCompletion()
     if (m_temperature >= 0.0) payload.insert(QStringLiteral("temperature"), m_temperature);
     if (m_seed >= 0) payload.insert(QStringLiteral("seed"), m_seed);
     // Razonamiento controlado por el toggle global de la app, no por el perfil.
-    ReasoningWire::insertBudget(payload, m_thinkingEnabled ? m_reasoningBudget : 0);
+    ReasoningWire::insertBudget(
+        payload, ReasoningWire::budgetForOutput(m_reasoningBudget, m_thinkingEnabled,
+                                                extendedReasoning, outReserve),
+        extendedReasoning && m_ctx.externalEndpoint
+            && isLoopbackEndpointUrl(m_ctx.serverBaseUrl),
+        outReserve);
     payload.insert(QStringLiteral("chat_template_kwargs"),
                    thinkingTemplateKwargs(m_thinkingEnabled, m_thinkingLeakGuard,
                                           m_reasoningEffort));
@@ -4066,11 +4084,27 @@ QJsonObject LlamaAgentBackend::buildTextToolPayload(const QJsonObject &nativePay
     // El payload se arma de cero: sin copiar esto, en modo texto el server nunca
     // recibía "Pensar" apagado (enable_thinking/reasoning_budget) y un template que
     // razona por defecto (Qwen3) razonaba igual.
-    for (const QString &key : {QStringLiteral("reasoning_budget"),
-                               QStringLiteral("reasoning_budget_tokens"),
-                               QStringLiteral("chat_template_kwargs")}) {
-        if (nativePayload.contains(key)) payload.insert(key, nativePayload.value(key));
+    if (nativePayload.contains(QStringLiteral("reasoning_budget"))
+        || nativePayload.contains(QStringLiteral("reasoning_budget_tokens"))) {
+        const QJsonObject kwargs = nativePayload.value(
+            QStringLiteral("chat_template_kwargs")).toObject();
+        const bool thinkingEnabled = kwargs.value(QStringLiteral("enable_thinking")).toBool();
+        const QString effort = ReasoningWire::normalizeEffort(
+            kwargs.value(QStringLiteral("reasoning_effort")).toString());
+        const bool extendedReasoning = thinkingEnabled
+            && (effort == QLatin1String("xhigh") || effort == QLatin1String("max"));
+        const int configuredBudget = nativePayload.contains(
+                QStringLiteral("reasoning_budget_tokens"))
+            ? nativePayload.value(QStringLiteral("reasoning_budget_tokens")).toInt(-1)
+            : nativePayload.value(QStringLiteral("reasoning_budget")).toInt(-1);
+        ReasoningWire::insertBudget(
+            payload, ReasoningWire::budgetForOutput(configuredBudget, thinkingEnabled,
+                                                    extendedReasoning, maxTok),
+            nativePayload.contains(QStringLiteral("thinking_token_budget")), maxTok);
     }
+    if (nativePayload.contains(QStringLiteral("chat_template_kwargs")))
+        payload.insert(QStringLiteral("chat_template_kwargs"),
+                       nativePayload.value(QStringLiteral("chat_template_kwargs")));
     return payload;
 }
 
@@ -4134,9 +4168,23 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
                                  .arg(m_ctxLimit));
         }
         auto payloadForKnownContext = [this](QJsonObject adjusted) {
-            if (m_ctxLimit > 0)
-                adjusted[QStringLiteral("max_tokens")] =
-                    qMax(256, qMin(32768, m_ctxLimit / 4));
+            if (m_ctxLimit > 0) {
+                const int estimatedInput = estimateApiTokens()
+                    + (usingTextTools() ? 0 : toolSchemaTokensOf(buildToolSchemas()));
+                const bool extendedReasoning = m_thinkingEnabled
+                    && (m_reasoningEffort == QLatin1String("xhigh")
+                        || m_reasoningEffort == QLatin1String("max"));
+                const int maxTokens = outputTokenReservation(m_ctxLimit, estimatedInput,
+                                                             m_thinkingEnabled, extendedReasoning);
+                adjusted[QStringLiteral("max_tokens")] = maxTokens;
+                ReasoningWire::insertBudget(
+                    adjusted, ReasoningWire::budgetForOutput(
+                                  m_reasoningBudget, m_thinkingEnabled,
+                                  extendedReasoning, maxTokens),
+                    extendedReasoning && m_ctx.externalEndpoint
+                        && isLoopbackEndpointUrl(m_ctx.serverBaseUrl),
+                    maxTokens);
+            }
             return adjusted;
         };
         // El pedido es válido pero prompt + max_tokens no entra (la estimación de
@@ -4152,10 +4200,13 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
             QJsonObject fitted = payload;
             fitted[QStringLiteral("max_tokens")] = allowedOutput;
             const QString budgetKey = QStringLiteral("reasoning_budget_tokens");
-            if (fitted.value(budgetKey).toInt() >= allowedOutput) {
-                fitted[budgetKey] = allowedOutput * 3 / 4;
-                fitted[QStringLiteral("reasoning_budget")] = allowedOutput * 3 / 4;
-            }
+            // La salida se achicó: el razonamiento también, dejando lugar para responder.
+            const int budget = fitted.value(budgetKey).toInt();
+            const int fittedBudget = ReasoningWire::budgetForOutput(budget, true, true, allowedOutput);
+            if (budget > fittedBudget)
+                ReasoningWire::insertBudget(
+                    fitted, fittedBudget,
+                    fitted.contains(QStringLiteral("thinking_token_budget")), allowedOutput);
             postCompletionRequest(fitted, mode);
             return;
         }
@@ -10736,7 +10787,7 @@ int LlamaAgentBackend::allowedOutputFromError(const QString &errorText)
 }
 
 int LlamaAgentBackend::outputTokenReservation(int contextLimit, int estimatedInputTokens,
-                                              bool thinking)
+                                              bool thinking, bool extendedReasoning)
 {
     if (contextLimit <= 0) return 32768;
     // Dejar margen para el token de cierre y para pequeñas diferencias entre la
@@ -10744,6 +10795,9 @@ int LlamaAgentBackend::outputTokenReservation(int contextLimit, int estimatedInp
     // casi lleno, conservar un mínimo pequeño permite que el server devuelva
     // una respuesta corta en vez de rechazar el request por un off-by-one.
     const int available = qMax(256, contextLimit - qMax(0, estimatedInputTokens) - 256);
+    // xhigh/max: todo lo que entre; budgetForOutput guarda lugar para la respuesta.
+    if (thinking && extendedReasoning)
+        return qMin(32768, available);
     int reserve = qMin(contextLimit / 4, available);
     // El razonamiento sale de este mismo tope: con un cuarto del contexto, Luna
     // gastaba los 9216 tokens pensando y no llegaba a actuar. Si hay lugar libre,

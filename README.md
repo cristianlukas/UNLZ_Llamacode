@@ -1007,8 +1007,14 @@ persistencia para que probar Next no altere el historial existente.
   el modelo: `--reasoning on/off` en builds actuales, `--reasoning-budget` como
   fallback, o `--chat-template-kwargs {"enable_thinking":...}` en templates Qwen
   antiguos. Cambiarlo con el servidor ya iniciado requiere reiniciar el servidor
-  para que el modelo deje de generar tokens de razonamiento. Los perfiles de
-  agente, incluido **Máximo**, no activan `Pensar` si el checkbox está apagado.
+  para que el modelo deje de generar tokens de razonamiento. Un perfil de agente,
+  incluido **Máximo**, no activa `Pensar` por sí solo. En cambio, un perfil de
+  lanzamiento con política explícita prevalece sobre el toggle global: un
+  `reasoningBudget` no negativo decide (0 = apagado, positivo = encendido); con
+  presupuesto `-1`, un `reasoningEffort` válido enciende el razonamiento. Si el
+  lanzamiento no declara política, se usa el toggle global. Los recibos de
+  benchmark de agente guardan el valor efectivo tras aplicar los límites del
+  perfil de agente.
 - **Vista terminal**: log raw para debug
 - **Sesiones opencode**: historial persistido en opencode DB, agrupado por directorio/proyecto
 - **Sesiones concurrentes**: crear o abrir otra sesión no cancela una respuesta
@@ -2304,6 +2310,12 @@ propio (`solution_<task-id>.py`). El grader evalúa ese archivo exacto: así una
 respuesta no puede sobrescribir `solution.py` de tareas anteriores ni recibir
 crédito por el archivo de otra tarea. El sondeo de aceptación sólo vuelve a
 evaluar cuando cambian los artefactos del usuario y excluye `.llamacode/`.
+Con esfuerzo `xhigh`/`max`, `max_tokens` puede crecer hasta 32.768 según el
+contexto restante. Para vLLM local se envía `thinking_token_budget` para cerrar el
+bloque de pensamiento y reservar salida para la respuesta o la próxima tool. Una
+reparación sólo sustituye el mejor artefacto si conserva
+todos sus criterios aprobados y mejora el puntaje; si no, se restaura la versión
+anterior y el recibo conserva los puntajes de los intentos.
 Además, el contador previo a herramientas reconoce snapshots acumulativos de
 streaming y aplica watchdogs para que una cancelación incompleta no deje una
 corrida headless bloqueada.
