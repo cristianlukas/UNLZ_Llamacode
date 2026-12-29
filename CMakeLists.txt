@@ -1272,4 +1272,11 @@ if (BUILD_TESTS)
     else()
         message(STATUS "Python3 no encontrado: se omite test_studia_ingest")
     endif()
+
+    # Estos tests crean un AppController y comparten la carpeta de datos de test
+    # (perfiles, ingi/proactive.sqlite). test_appcontroller borra esa base al
+    # empezar: en paralelo con otro que la tiene abierta fallaba 10 de 31 veces.
+    set_tests_properties(test_appcontroller test_control_api test_gateway
+                         test_hardware_diagnostics test_system_profiles
+                         PROPERTIES RESOURCE_LOCK llamacode_app_data)
 endif()
