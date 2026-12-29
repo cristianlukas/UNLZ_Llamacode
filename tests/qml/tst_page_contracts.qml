@@ -56,6 +56,238 @@ QtObject {
         const chat = read("ChatPage.qml.txt")
         check(agent.length > 5000 && chat.length > 5000, "se leyeron AgentPage y ChatPage")
 
+        const systemSettings = read("SettingsSystemSection.qml.txt")
+        check(systemSettings.indexOf("id: proactiveNotificationMaxPer24h") > 0
+              && systemSettings.indexOf("id: proactiveNotificationCooldown") > 0
+              && systemSettings.indexOf('text: "máx/24 h"') > 0
+              && systemSettings.indexOf('text: "min"') > 0
+              && systemSettings.indexOf("App.proactiveNotificationMaxPer24h = parsed") > 0
+              && systemSettings.indexOf("App.proactiveNotificationCooldownMinutes = parsed") > 0
+              && systemSettings.indexOf("id: proactiveQuietHoursStart") > 0
+              && systemSettings.indexOf("id: proactiveQuietHoursEnd") > 0
+              && systemSettings.indexOf("App.proactiveQuietHoursEnabled = checked") > 0
+              && systemSettings.indexOf("App.proactiveAnalysisQuietHoursEnabled = checked") > 0
+              && systemSettings.indexOf("App.backgroundBriefingQuietHoursEnabled = checked") > 0
+              && systemSettings.indexOf("id: backgroundVoiceQuietStart") > 0
+              && systemSettings.indexOf("id: backgroundVoiceQuietEnd") > 0
+              && systemSettings.indexOf("App.backgroundVoiceQuietHoursEnabled = checked") > 0
+              && systemSettings.indexOf("App.backgroundVoiceQuietHoursStart = text") > 0
+              && systemSettings.indexOf("App.backgroundVoiceQuietHoursEnd = text") > 0
+              && systemSettings.indexOf("App.proactiveAnalysisNotificationsEnabled = checked") > 0
+              && systemSettings.indexOf("App.backgroundBriefingNotificationsEnabled = checked") > 0,
+              "Avisos proactivos: cuota, pausa horaria y categorías ajustables en Configuración")
+
+        const chatSettings = read("SettingsChatSection.qml.txt")
+        check(chatSettings.indexOf("Distribución de inferencia local · INGI-Charla") > 0
+              && chatSettings.indexOf("App.modelRoles.roles") > 0
+              && chatSettings.indexOf("App.modelRoles.setRole(modelData.id") > 0
+              && chatSettings.indexOf("proactive_analysis: \"INGI · análisis proactivo\"") > 0
+              && chatSettings.indexOf('value: "cpu"') > 0
+              && chatSettings.indexOf('value: "gpu0"') > 0
+              && chatSettings.indexOf('value: "gpu1"') > 0
+              && chatSettings.indexOf('value: "split"') > 0,
+              "INGI: Configuración distribuye los roles locales entre CPU, GPU 0, GPU 1 o split")
+        check(chatSettings.indexOf("Nombre exacto del modelo local") > 0
+              && chatSettings.indexOf("placeholderText: \"http://127.0.0.1:8080/v1\"") > 0
+              && chatSettings.indexOf("App.modelRoles.setRole(modelData.id, { model: text })") > 0
+              && chatSettings.indexOf("App.modelRoles.setRole(modelData.id, { endpoint: text })") > 0,
+              "INGI: cada rol permite editar modelo y endpoint local persistentes")
+        check(chatSettings.indexOf("App.serverStats") > 0
+              && chatSettings.indexOf("gpu.freeMb") > 0
+              && chatSettings.indexOf("Sin telemetría NVIDIA reciente") > 0
+              && chatSettings.indexOf("telemetría NVIDIA reciente") > 0
+              && chatSettings.indexOf("minFreeVramMb") > 0
+              && chatSettings.indexOf("maxGpuUtilPct") > 0
+              && chatSettings.indexOf("maxGpuTempC") > 0
+              && chatSettings.indexOf("VRAM libre mínima por GPU") > 0
+              && chatSettings.indexOf("Auto reserva CPU de forma conservadora") > 0
+              && chatSettings.indexOf("servidores ni cambia la configuración CUDA") > 0,
+              "INGI: afinidad GPU aplica margen de VRAM y mantiene routing explícito")
+
+        check(agent.indexOf("id: responsibilityDailySchedule") > 0
+              && agent.indexOf("id: responsibilityCronSchedule") > 0,
+              "INGI: alta admite horarios daily y cron simultáneos")
+        check(agent.indexOf("id: responsibilityResponseLanguage") > 0
+              && agent.indexOf("id: responsibilityResponseDetail") > 0
+              && agent.indexOf("id: responsibilityIncludeNextSteps") > 0
+              && agent.indexOf("responsePreferences: {") > 0
+              && agent.indexOf("no conceden permisos ni habilitan herramientas") > 0,
+              "INGI: alta fija idioma, detalle y próximos pasos sin conceder acceso")
+        check(agent.indexOf("id: responsibilityResponseLanguageEditor") > 0
+              && agent.indexOf("id: responsibilityResponseDetailEditor") > 0
+              && agent.indexOf("id: responsibilityIncludeNextStepsEditor") > 0
+              && agent.indexOf("setResponsibilityResponsePreferences") > 0
+              && agent.indexOf("Number(responsibilityCard.modelData.version)") > 0,
+              "INGI: preferencias editables usan control optimista por versión")
+        check(agent.indexOf("function parseResponsibilityContextGraphLines(raw)") > 0
+              && agent.indexOf("function formatResponsibilityContextGraph(graph)") > 0
+              && agent.indexOf("id: responsibilityContextGraphDialog") > 0
+              && agent.indexOf("setResponsibilityContextGraph") > 0
+              && agent.indexOf("root.responsibilityContextGraphVersion") > 0
+              && agent.indexOf("contextGraph: parsedContextGraph.graph") > 0
+              && agent.indexOf("contexto del usuario, no evidencia") > 0,
+              "INGI: el grafo contextual se edita por versión y se marca como contexto no probatorio")
+        check(agent.indexOf('triggerId: "daily-review"') > 0
+              && agent.indexOf('var cronId = "cron-review-" + cronIndex') > 0
+              && agent.indexOf("resourceId: cronId") > 0
+              && agent.indexOf("triggerId: cronId") > 0,
+              "INGI: cada recurrencia tiene su grant de origen exacto")
+        check(agent.indexOf("responsibilityTimeZone.text.trim()") > 0
+              && agent.indexOf("responsibilityCronScheduleModel.get(cronIndex).expression") > 0
+              && agent.indexOf("responsibilityCronScheduleModel.count < 8") > 0,
+              "INGI: el formulario envía zona IANA y hasta ocho expresiones cron")
+        check(agent.indexOf("id: responsibilityDailyCatchUp") > 0
+              && agent.indexOf("id: responsibilityCronCatchUp") > 0
+              && agent.indexOf("maxCatchUpMinutes: [1, 5, 15, 60, 360, 1440]") > 0,
+              "INGI: las ventanas de recuperación diaria y cron se eligen por separado")
+        check(agent.indexOf('model: ["Sin vencimiento", "1 día", "7 días", "30 días"]') > 0
+              && agent.indexOf("sources[sourceIndex].expiresAtUtc = grantExpiresAtUtc") > 0,
+              "INGI: las autorizaciones ofrecen expiración UTC optativa")
+        check(agent.indexOf('text: "Catálogo de fuentes autorizadas"') > 0
+              && agent.indexOf("sourceGrantCatalog()") > 0
+              && agent.indexOf("modelData.accountId") > 0
+              && agent.indexOf("modelData.resourceId") > 0
+              && agent.indexOf("App.proactiveCoordinator.revokeSourceGrant(") > 0,
+              "INGI: el catálogo local lista alcance exacto y revoca grants individuales")
+        check(agent.indexOf("id: responsibilityComputePlacement") > 0
+              && agent.indexOf('model: ["Automática", "CPU", "GPU 0", "GPU 1", "GPU 0 + GPU 1"]') > 0
+              && agent.indexOf("computePolicy: { preferred:") > 0,
+              "INGI: la responsabilidad persiste su preferencia CPU/GPU")
+        check(agent.indexOf("no cambia perfiles ni mueve el modelo entre GPU") > 0,
+              "INGI: la preferencia de cálculo no cambia el servidor activo")
+        check(agent.indexOf("id: responsibilityWallBudget") > 0
+              && agent.indexOf("wallSeconds: [60, 300, 900, 3600]") > 0
+              && agent.indexOf("tokens: [512, 1024, 2048, 4096]") > 0
+              && agent.indexOf('model: ["512 tokens", "1.024 tokens", "2.048 tokens", "4.096 tokens"]') > 0
+              && agent.indexOf("tools: 0") > 0,
+              "INGI: la alta define límites de tiempo y tokens finitos; el análisis mantiene tools deshabilitadas")
+        check(agent.indexOf("App.cancelProactiveAnalysis(String(modelData.id ?? \"\"))") > 0
+              && agent.indexOf("Se cancelará la inferencia y quedará para revisión manual.") > 0,
+              "INGI: Actividad permite detener sólo la inferencia en curso y conservarla para revisión")
+        check(agent.indexOf("id: responsibilityStorageBudget") > 0
+              && agent.indexOf("storageMb: [0, 1, 10, 50]") > 0,
+              "INGI: la alta permite fijar un límite para el ledger de evidencia")
+        check(agent.indexOf("id: responsibilityMemoryTokenBudget") > 0
+              && agent.indexOf("memoryTokens: [0, 128, 256, 512, 1024]") > 0
+              && agent.indexOf("Memoria previa aislada por responsabilidad") > 0
+              && agent.indexOf("nunca como evidencia del evento actual") > 0,
+              "INGI: la recuperación episódica está desactivada por defecto, aislada y limitada por tokens")
+        check(agent.indexOf("id: responsibilityRetention") > 0
+              && agent.indexOf("retentionDays: [30, 90, 365]") > 0,
+              "INGI: la responsabilidad fija retención explícita para los detalles del ledger")
+        check(agent.indexOf("id: responsibilityEventMaxAge") > 0
+              && agent.indexOf("maxEventAgeDays: [1, 7, 30, 90]") > 0
+              && agent.indexOf("eventos anteriores se guardan como descartados") > 0,
+              "INGI: la responsabilidad configura la edad máxima y explica el descarte de eventos viejos")
+        check(agent.indexOf("modelData.dateEvidenceState") > 0
+              && agent.indexOf("modelData.explicitDateUtc") > 0
+              && agent.indexOf("modelData.dateProvenance") > 0
+              && agent.indexOf("Fecha explícita de origen") > 0,
+              "INGI: la tarjeta etiqueta sólo fechas explícitas con su procedencia")
+        check(agent.indexOf("model: App.proactiveActivity") > 0
+              && agent.indexOf("modelData.evidenceSummary") > 0
+              && agent.indexOf("modelData.priorityScore") > 0
+              && agent.indexOf("modelData.priorityExplanation") > 0
+              && agent.indexOf("modelData.response") > 0
+              && agent.indexOf("modelData.scopeSummary") > 0
+              && agent.indexOf("modelData.provenanceSummary") > 0
+              && agent.indexOf("Procedencia registrada:") > 0
+              && agent.indexOf("modelData.contentTrustSummary") > 0
+              && agent.indexOf("Advertencia de contenido externo:") > 0
+              && agent.indexOf("modelData.computeRouteSummary") > 0
+              && agent.indexOf("modelData.riskSummary") > 0
+              && agent.indexOf("modelData.actionSummary") > 0,
+              "INGI: actividad muestra accion, alcance, riesgo, ranking, evidencia y resultado durable")
+        check(agent.indexOf("modelData.sourceHealthState") > 0
+              && agent.indexOf("freshnessThresholdMs") > 0
+              && agent.indexOf("Fuente desactualizada") > 0
+              && agent.indexOf("autorización vencida") > 0,
+              "INGI: Actividad y las fuentes autorizadas muestran frescura, errores y grants vencidos")
+        check(agent.indexOf("modelData.suggestedSlots") > 0
+              && agent.indexOf("Opciones tentativas (sin aplicar)") > 0,
+              "INGI: las alternativas de calendario son visibles y nunca se aplican automáticamente")
+        check(agent.indexOf("id: responsibilityGithubReleases") > 0
+              && agent.indexOf("id: responsibilityGithubRepositories") > 0
+              && agent.indexOf("owner/repo") > 0
+              && agent.indexOf("cada 6 horas") > 0
+              && agent.indexOf("no descarga ni ejecuta código") > 0
+              && agent.indexOf('sourceId: "github-release:" + repository') > 0,
+              "INGI: watchlist técnica requiere repositorios públicos explícitos y sólo lectura")
+        check(agent.indexOf("id: responsibilityLocalFiles") > 0
+              && agent.indexOf("responsibilityLocalFolderDialog.open()") > 0
+              && agent.indexOf("localFileGrantForPath") > 0
+              && agent.indexOf("No lee ni envía el contenido") > 0
+              && agent.indexOf("línea base sin avisos retrospectivos") > 0,
+              "INGI: la vigilancia local requiere elegir carpeta y sólo compara metadatos con baseline")
+        check(agent.indexOf('text: "Abrir fuente"') > 0
+              && agent.indexOf('sourceUrl.indexOf("https://") === 0') > 0
+              && agent.indexOf("Qt.openUrlExternally(sourceUrl)") > 0,
+              "INGI: la tarjeta abre sólo evidencia HTTPS ya saneada")
+        check(agent.indexOf("modelData.feedbackRating") > 0
+              && agent.indexOf("recordJobFeedback") > 0
+              && agent.indexOf("not_helpful") > 0,
+              "INGI: el usuario puede registrar si el análisis le resultó útil")
+        check(agent.indexOf("saveProactiveEvidenceToPersonalMemory") > 0
+              && agent.indexOf("Guardar evidencia en memoria personal") > 0
+              && agent.indexOf("enabled: App.proactiveCoordinator.globallyEnabled") > 0
+              && agent.indexOf("!App.privacyModeEnabled") > 0
+              && agent.indexOf("sólo se guarda evidencia original") > 0,
+              "INGI: el guardado personal requiere clic y copia sólo evidencia con retención de responsabilidad")
+        check(agent.indexOf("deferPendingJob") > 0 && agent.indexOf("cancelPendingJob") > 0,
+              "INGI: las tarjetas permiten posponer o cancelar sólo trabajo pendiente")
+        check(agent.indexOf('Accessible.name: "Activar o pausar el seguimiento proactivo global"') > 0
+              && agent.indexOf('Accessible.name: "Actividad proactiva reciente"') > 0
+              && agent.indexOf('Accessible.name: "Análisis proactivo: "') > 0
+              && agent.indexOf('Accessible.description: "Alcance: "') > 0
+              && agent.indexOf('Accessible.name: "Posponer una hora el análisis proactivo de "') > 0
+              && agent.indexOf('Accessible.name: "Cancelar el análisis proactivo pendiente de "') > 0,
+              "INGI: actividad, alcance y acciones de las tarjetas tienen nombres accesibles sin IDs de cuenta/recurso")
+        const proactiveActivityStart = agent.indexOf("id: proactiveActivityList")
+        const responsibilityListStart = agent.indexOf("id: responsibilityList", proactiveActivityStart)
+        const proactiveActivity = proactiveActivityStart >= 0 && responsibilityListStart > proactiveActivityStart
+            ? agent.substring(proactiveActivityStart, responsibilityListStart) : ""
+        check(proactiveActivity.length > 0
+              && proactiveActivity.indexOf("Accessible.name: \"Análisis proactivo: \"") > 0
+              && proactiveActivity.indexOf("Accessible.description: \"Alcance: \"") > 0
+              && proactiveActivity.indexOf("modelData.accountId") < 0
+              && proactiveActivity.indexOf("modelData.resourceId") < 0,
+              "INGI: el árbol accesible de actividad no incorpora IDs de cuenta/recurso")
+        check(agent.indexOf('Accessible.name: "Modo de autonomía de "') > 0
+              && agent.indexOf('Accessible.name: "Guardar preferencias de respuesta de "') > 0
+              && agent.indexOf('Accessible.name: (modelData.state === "paused" ? "Reanudar " : "Pausar ")') > 0
+              && agent.indexOf('Accessible.name: "Revocar la responsabilidad "') > 0
+              && agent.indexOf('Accessible.name: "Actualizar el avance de "') > 0,
+              "INGI: los controles de responsabilidad anuncian su propósito y alcance")
+        check(agent.indexOf("id: responsibilityPlanDialog") > 0
+              && agent.indexOf("setResponsibilityPlanStages") > 0
+              && agent.indexOf("id: responsibilityPlanDraftModel") > 0
+              && agent.indexOf('text: "Editar plan por etapas"') > 0
+              && agent.indexOf('model: ["Pendiente", "En curso", "Completa", "Bloqueada"]') > 0
+              && agent.indexOf("preconditionEvidence") > 0
+              && agent.indexOf("verificationEvidence") > 0
+              && agent.indexOf("checkpointNote") > 0
+              && agent.indexOf("checkpointAtUtc") > 0
+              && agent.indexOf("Checkpoint para retomar el trabajo") > 0
+              && agent.indexOf("Qué se comprobará para darla por completa") > 0
+              && agent.indexOf("responsibilityPlanVersion") > 0,
+              "INGI: el plan por etapas conserva precondiciones, verificación y checkpoint recuperable")
+        check(agent.indexOf("En cuarentena") > 0
+              && agent.indexOf("no se reintentará solo") > 0
+              && agent.indexOf("retryQuarantinedJob") > 0
+              && agent.indexOf("Reintentar análisis de lectura") > 0,
+              "INGI: la cuarentena requiere acción manual y revalida el grant antes del análisis")
+        check(agent.indexOf("setResponsibilityDeliveryChannels") > 0
+              && agent.indexOf("Permitir avisos en Actividad para esta responsabilidad") > 0
+              && agent.indexOf("Permitir push Bark para esta responsabilidad") > 0
+              && agent.indexOf("Permitir voz proactiva para esta responsabilidad") > 0,
+              "INGI: las responsabilidades exponen permisos independientes por canal")
+        check(agent.indexOf("modelData.evidenceReference") > 0
+              && agent.indexOf("Abrir fuente de evidencia") > 0,
+              "INGI: la tarjeta vincula las referencias de evidencia con la fuente autorizada")
+        check(agent.indexOf("proactive_evidence_citations_unverified:") > 0
+              && agent.indexOf("Citas no verificadas; el resultado queda en Actividad") > 0,
+              "INGI: la tarjeta avisa cuando la validación de citas falla y se suprimen los canales")
+
         checkHeader(agent, "Agente", "// Flow, no RowLayout", "headerFlow")
         checkHeader(chat, "Chat", "objectName: \"chatHeader\"", "chatHeaderFlow")
 

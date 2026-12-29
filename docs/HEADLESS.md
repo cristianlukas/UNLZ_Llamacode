@@ -3,6 +3,40 @@
 LlamaCode puede ejecutarse sin QML con `--agent-daemon` (alias `--headless`).
 La API local se documenta en [`control-api.md`](control-api.md).
 
+## Agente en segundo plano
+
+Configuración → Sistema → **Agente en segundo plano** registra el ejecutable para
+iniciar sesión como `--agent-daemon`. La opción es optativa: mantiene el proceso
+sin cargar QML, usa la bandeja cuando está disponible, escribe un heartbeat y un
+lock bajo `AppLocalData`, inicia el perfil seleccionado y habilita los
+recordatorios locales con la ventana cerrada. El perfil puede usar un modelo
+local o un endpoint remoto según la selección del usuario. El apagado por
+inactividad del servidor no se aplica mientras esta opción está activa, para que
+la cola persistente pueda procesarse. Desactivarla elimina el registro de inicio;
+la aplicación abierta sigue su ciclo normal hasta que se cierre.
+
+Si no hay un perfil disponible, el proceso de fondo conserva la cola de entrada
+y los recordatorios, registra el motivo y no inventa una configuración. El
+estado del daemon se consulta con `agentDaemonStatus()` o en
+`AppLocalData/agent-daemon.heartbeat`.
+
+En Configuración → Sistema se puede habilitar por separado **Resumen diario
+proactivo** y elegir una hora local (`HH:mm`). Requiere **Agente en segundo
+plano**; si el equipo inicia después de esa hora, el resumen se encola al
+iniciar sesión. El ID incluye la fecha local para evitar duplicados tras un
+reinicio. El turno usa modo Plan/read-only, guarda su respuesta en Actividad y
+la bandeja muestra un aviso sin incluir el contenido. Si Google Workspace está
+conectado, el prompt solicita `google_daily_digest`; permisos o fuentes ausentes
+se informan sin inventar resultados. Incluye hasta ocho hechos relevantes de la
+memoria personal local y se suspende mientras Modo privacidad esté activo. El
+perfil seleccionado puede ser remoto, por lo que la privacidad de ese perfil
+sigue aplicando.
+
+Se puede activar **Leer el resumen en voz alta** por separado. Usa la voz TTS
+configurada para el perfil activo, no abre ni monitoriza el micrófono y no habla
+encima de una sesión Charla activa. Requiere una salida de audio y un TTS
+configurado; si falta alguno, la respuesta sigue disponible en Actividad.
+
 ## Smoke test de perfiles de personalidad y estilo
 
 El test completamente offline es:

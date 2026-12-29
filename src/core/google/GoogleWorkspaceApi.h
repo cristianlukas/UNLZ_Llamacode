@@ -27,8 +27,18 @@ public:
     ApiResult searchGmail(const QString &accessToken, const QStringList &grantedScopes,
                           const QString &query, const QString &pageToken = QString(),
                           int maxResults = 20) const;
+    ApiResult gmailProfile(const QString &accessToken,
+                           const QStringList &grantedScopes) const;
+    ApiResult listGmailHistory(const QString &accessToken,
+                               const QStringList &grantedScopes,
+                               const QString &startHistoryId,
+                               const QString &pageToken = QString(),
+                               int maxResults = 100) const;
     ApiResult readGmailMessage(const QString &accessToken, const QStringList &grantedScopes,
                                const QString &messageId) const;
+    ApiResult readGmailMessageMetadata(const QString &accessToken,
+                                      const QStringList &grantedScopes,
+                                      const QString &messageId) const;
     ApiResult createGmailDraft(const QString &accessToken, const QStringList &grantedScopes,
                                const QStringList &recipients, const QStringList &ccRecipients,
                                const QString &subject, const QString &body) const;

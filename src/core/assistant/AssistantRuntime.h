@@ -3,8 +3,10 @@
 #include <QHostAddress>
 #include <QHash>
 #include <QObject>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+#include <functional>
 
 class QTcpServer;
 class QTcpSocket;
@@ -19,8 +21,11 @@ class AssistantRuntime : public QObject
     Q_PROPERTY(bool listening READ listening NOTIFY listeningChanged)
     Q_PROPERTY(quint16 port READ port NOTIFY listeningChanged)
     Q_PROPERTY(QVariantList pendingMessages READ pendingMessages NOTIFY messagesChanged)
+    Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
 public:
+    using ProactiveEventHandler = std::function<QVariantMap(const QVariantMap &)>;
+
     explicit AssistantRuntime(QObject *parent = nullptr);
     ~AssistantRuntime() override;
 
@@ -32,13 +37,49 @@ public:
     QHostAddress address() const;
 
     bool authenticate(const QString &token) const;
+    // Optional authenticated webhook bridge. The coordinator remains the
+    // authority for global/privacy gates and exact source grants.
+    void setProactiveEventHandler(ProactiveEventHandler handler)
+    {
+        m_proactiveEventHandler = handler;
+    }
+    bool messageStoreReady() const { return m_messageStoreReady; }
     QVariantMap receiveMessage(const QVariantMap &request, const QString &token);
+    // Trusted in-process schedules use stable IDs for exactly-once enqueueing;
+    // this method is never exposed through the HTTP endpoint.
+    bool enqueueLocalMessage(const QString &id, const QString &text,
+                             const QString &source, QString *error = nullptr);
+    bool enqueueLocalMessage(const QString &id, const QString &text,
+                             const QString &source, const QVariantMap &metadata,
+                             QString *error = nullptr);
+    // Persist an execution claim before handing the request to an agent. On
+    // restart, arbitrary work becomes uncertain; only the coordinator's
+    // verified, tool-free proactive analysis can request an internal replay.
+    bool startMessage(const QString &id, QString *error = nullptr);
+    bool markMessageUncertain(const QString &id, const QString &detail);
     bool completeMessage(const QString &id, const QString &response, bool ok,
-                         const QString &detail = QString());
+                         const QString &detail = QString(),
+                         const QVariantMap &proactiveDeliveryChannels = QVariantMap{});
+    bool notificationSuppressed(const QString &messageId) const;
     bool cancelMessage(const QString &id, const QString &detail = QString());
+    Q_INVOKABLE bool cancelQueuedMessage(const QString &id);
+    // Redacts old proactivity/briefing text while preserving state and IDs.
+    int redactExpiredMessages(qint64 nowMs = 0);
+    // Reintentar fallos/estados inciertos exige una confirmación explícita del
+    // usuario porque la ejecución anterior pudo haber producido efectos.
+    Q_INVOKABLE bool requeueMessage(const QString &id, bool userConfirmed);
+    // Internal retry path for a coordinator-verified, tool-free proactive
+    // analysis. It only resets queued/uncertain messages with no saved result.
+    bool requeueProactiveMessageForSafeReplay(const QString &id,
+                                               const QString &jobId,
+                                               const QString &responsibilityId,
+                                               const QString &text,
+                                               const QVariantMap &metadata,
+                                               QString *error = nullptr);
     bool addNotification(const QVariantMap &event, bool *alreadyPresent = nullptr);
     Q_INVOKABLE void clearNotifications();
     QVariantList pendingMessages() const { return m_pending; }
+    QVariantList messages() const;
     QVariantList notifications() const { return m_notifications; }
 
 signals:
@@ -58,7 +99,13 @@ private:
     static QString bearerToken(const QString &header);
     static QString newMessageId();
     static QString newEventId();
+    static QString messageStorePath();
     static QString notificationStorePath();
+    bool reserveProactiveNotificationSlot(qint64 nowMs, const QString &source,
+                                          QString *suppressionReason = nullptr);
+    void loadMessages();
+    bool persistMessages() const;
+    void rebuildPendingMessages();
     void loadNotifications();
     bool persistNotifications() const;
 
@@ -67,6 +114,9 @@ private:
     quint16 m_port = 0;
     QHostAddress m_address;
     QVariantList m_pending;
-    QVariantList m_notifications;
     QHash<QString, QVariantMap> m_messages;
+    QVariantList m_notifications;
+    bool m_messageStoreReady = true;
+    QTimer *m_retentionTimer = nullptr;
+    ProactiveEventHandler m_proactiveEventHandler;
 };

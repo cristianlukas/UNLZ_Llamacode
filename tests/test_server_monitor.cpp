@@ -150,6 +150,40 @@ private slots:
         QCOMPARE(ServerMonitor::gpuIndexForDevice("CPU_Mapped"), -1);
     }
 
+    void resolvesProactiveComputePlacementFromVisibleGpuMap()
+    {
+        const QVariantList inventory{
+            QVariantMap{{"index", 0}, {"uuid", "GPU-uuid-0"}},
+            QVariantMap{{"index", 1}, {"uuid", "GPU-uuid-1"}}};
+        const QStringList fullOffload{"--n-gpu-layers", "-1"};
+        const QVariantMap gpu0{{"CUDA0", QVariantMap{{"model", 8000.0}}}};
+        const QVariantMap gpu01{{"CUDA0", QVariantMap{{"model", 8000.0}}},
+                                {"CUDA1", QVariantMap{{"model", 7000.0}}}};
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(gpu0, fullOffload, {}, inventory),
+                 QStringLiteral("gpu0"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(gpu0, fullOffload, QStringLiteral("1"), inventory),
+                 QStringLiteral("gpu1"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(gpu0, fullOffload,
+                                                             QStringLiteral("GPU-uuid-0"), inventory),
+                 QStringLiteral("gpu0"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(gpu01, fullOffload,
+                                                             QStringLiteral("1,0"), inventory),
+                 QStringLiteral("split"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement({}, {"--n-gpu-layers", "0"}, {}, inventory),
+                 QStringLiteral("cpu"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement({}, {"-ngl=0"}, {}, inventory),
+                 QStringLiteral("cpu"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(
+                     {{"CPU_Mapped", QVariantMap{{"model", 16000.0}}}},
+                     {"--n-gpu-layers", "0"}, {}, inventory), QStringLiteral("cpu"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(gpu0, fullOffload, {}, {}),
+                 QStringLiteral("unknown"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(gpu0, fullOffload, QStringLiteral("1,"), inventory),
+                 QStringLiteral("unknown"));
+        QCOMPARE(ServerMonitor::proactiveComputePlacement(gpu0, {"--n-gpu-layers", "0"}, {}, inventory),
+                 QStringLiteral("unknown"));
+    }
+
     void parsesNvidiaSmiWithTelemetryAndNa()
     {
         const QString csv =

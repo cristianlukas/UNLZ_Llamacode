@@ -53,6 +53,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QUuid>
+#include <cmath>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QJsonObject>
@@ -2076,17 +2077,19 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
             const QString dueAt = args.value(QStringLiteral("due_at")).toString();
             const QString title = args.value(QStringLiteral("title")).toString();
             const QString note = args.value(QStringLiteral("note")).toString();
+            const QString sourceLabel = args.value(QStringLiteral("source_label")).toString();
             const QByteArray canonical = ToolExecutionSafety::canonicalJson(QJsonObject{
                 {QStringLiteral("correlationId"), m_correlationId},
                 {QStringLiteral("due_at"), dueAt},
                 {QStringLiteral("title"), title.trimmed()},
-                {QStringLiteral("note"), note.trimmed()}});
+                {QStringLiteral("note"), note.trimmed()},
+                {QStringLiteral("source_label"), sourceLabel.trimmed()}});
             const QString idempotencyKey = QString::fromLatin1(QCryptographicHash::hash(
                 canonical, QCryptographicHash::Sha256).toHex());
             QString error;
             bool duplicate = false;
             const QString id = LocalReminderStore::create(
-                dueAt, title, note, idempotencyKey, &duplicate, &error);
+                dueAt, title, note, idempotencyKey, &duplicate, &error, sourceLabel);
             if (id.isEmpty()) return QStringLiteral("[local_reminder_create: %1]").arg(error);
             if (ok) *ok = true;
             return QStringLiteral("Recordatorio local %1 %2.")
@@ -2096,20 +2099,36 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
             QString error;
             const QVariantList reminders = LocalReminderStore::all(&error);
             if (!error.isEmpty()) return QStringLiteral("[local_reminder_list: %1]").arg(error);
-            QString output = QStringLiteral("Recordatorios locales:");
+            QString output = QStringLiteral("Compromisos locales:");
             int shown = 0;
-            for (const QVariant &value : reminders) {
-                const QVariantMap reminder = value.toMap();
-                if (reminder.value(QStringLiteral("status")).toString() != QLatin1String("pending"))
-                    continue;
+            auto appendReminder = [&output, &shown](const QVariantMap &reminder) {
                 output += QStringLiteral("\n- %1 | %2 | %3 | id:%4")
                     .arg(reminder.value(QStringLiteral("dueAt")).toString(),
                          reminder.value(QStringLiteral("title")).toString(),
                          reminder.value(QStringLiteral("note")).toString(),
                          reminder.value(QStringLiteral("id")).toString());
-                if (++shown >= 50) break;
+                output += QStringLiteral(" | origen declarado: %1 (%2) | compromiso: %3 | entrega: %4")
+                    .arg(reminder.value(QStringLiteral("sourceLabel")).toString(),
+                         reminder.value(QStringLiteral("sourceLabelStatus")).toString(),
+                         reminder.value(QStringLiteral("commitmentState")).toString(),
+                         reminder.value(QStringLiteral("status")).toString());
+                ++shown;
+            };
+            // Priorizar compromisos activos; después incluir los últimos cerrados.
+            for (const QVariant &value : reminders) {
+                const QVariantMap reminder = value.toMap();
+                if (reminder.value(QStringLiteral("commitmentState")).toString()
+                    != QLatin1String("active")) continue;
+                appendReminder(reminder);
+                if (shown >= 50) break;
             }
-            if (shown == 0) output += QStringLiteral("\n(sin pendientes)");
+            for (qsizetype i = reminders.size() - 1; i >= 0 && shown < 50; --i) {
+                const QVariantMap reminder = reminders.at(i).toMap();
+                if (reminder.value(QStringLiteral("commitmentState")).toString()
+                    == QLatin1String("active")) continue;
+                appendReminder(reminder);
+            }
+            if (shown == 0) output += QStringLiteral("\n(sin compromisos locales)");
             if (ok) *ok = true;
             return output;
         }
@@ -2120,6 +2139,24 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                 return QStringLiteral("[local_reminder_cancel: %1]").arg(error);
             if (ok) *ok = true;
             return QStringLiteral("Recordatorio local cancelado.");
+        }
+        if (name == QLatin1String("local_reminder_complete")) {
+            QString error;
+            if (!LocalReminderStore::complete(
+                    args.value(QStringLiteral("reminder_id")).toString(),
+                    args.value(QStringLiteral("completion_note")).toString(), &error))
+                return QStringLiteral("[local_reminder_complete: %1]").arg(error);
+            if (ok) *ok = true;
+            return QStringLiteral("Compromiso local marcado como completado.");
+        }
+        if (name == QLatin1String("local_reminder_dismiss")) {
+            QString error;
+            if (!LocalReminderStore::dismiss(
+                    args.value(QStringLiteral("reminder_id")).toString(),
+                    args.value(QStringLiteral("reason")).toString(), &error))
+                return QStringLiteral("[local_reminder_dismiss: %1]").arg(error);
+            if (ok) *ok = true;
+            return QStringLiteral("Compromiso local descartado.");
         }
         return QStringLiteral("[tool local reminder desconocida: %1]").arg(name);
     }
@@ -4259,8 +4296,8 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
     if (name == QLatin1String("memory")) {
         // Memoria PERSISTENTE por capas. Hechos atómicos con metadata en
         // .llamacode/memory.jsonl (scope/type/confidence + recall por relevancia).
-        // Mantiene el viejo memory.md (append-only) para back-compat: 'recall' sin
-        // query devuelve ambos.
+        // Mantiene memory.md como espejo legacy de proyecto: 'recall' sin
+        // query devuelve ambos. No guarda scopes personal/session.
         const QString action = args.value(QStringLiteral("action")).toString().trimmed().toLower();
         const QString scope = args.value(QStringLiteral("scope")).toString();
         if (action == QLatin1String("save") || action == QLatin1String("forget")
@@ -4277,26 +4314,52 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
             const double surprise = args.value(QStringLiteral("surprise")).toDouble();
             const QString verification = args.value(QStringLiteral("verification")).toString();
             const QString supersedes = args.value(QStringLiteral("supersedes")).toString();
-            const QString res = MemoryStore::save(cwd, content, scope, type, conf, source,
-                                                  importance, surprise, verification, supersedes);
-            // Espejo en memory.md para inspección humana / compatibilidad.
-            const QString mdPath = LlamaAgentBackend::memoryFilePath(cwd);
-            QDir().mkpath(QFileInfo(mdPath).absolutePath());
-            QFile md(mdPath);
-            if (md.open(QIODevice::Append | QIODevice::Text)) {
-                md.write((QStringLiteral("- (%1) %2\n")
-                              .arg(QDateTime::currentDateTime().toString(Qt::ISODate), content)).toUtf8());
-                md.close();
+            int retentionDays = 0;
+            if (args.contains(QStringLiteral("retention_days"))) {
+                const QJsonValue retention = args.value(QStringLiteral("retention_days"));
+                if (!retention.isDouble())
+                    return QStringLiteral("[memory save: retention_days debe ser un entero entre 1 y 3650]");
+                const double rawRetention = retention.toDouble();
+                if (!std::isfinite(rawRetention)
+                    || rawRetention < 1 || rawRetention > 3650
+                    || std::floor(rawRetention) != rawRetention)
+                    return QStringLiteral("[memory save: retention_days debe ser un entero entre 1 y 3650]");
+                retentionDays = static_cast<int>(rawRetention);
             }
-            if (ok) *ok = true;
+            bool legacyMirrorFailed = false;
+            const QString res = MemoryStore::save(cwd, content, scope, type, conf, source,
+                                                  importance, surprise, verification, supersedes,
+                                                  retentionDays, true, &legacyMirrorFailed);
+            // Espejo legacy de proyecto para inspección humana / compatibilidad.
+            const bool saved = res.startsWith(QStringLiteral("[memoria guardada"));
+            if (saved && legacyMirrorFailed) {
+                AgentEventLog::append(cwd, m_sessionId, QStringLiteral("memory_legacy_append_failed"),
+                    {{QStringLiteral("scope"), scope.trimmed().toLower()}});
+            }
+            if (ok) *ok = saved;
             return res;
         }
         if (action == QLatin1String("forget")) {
             // Olvido: marca stale (default) o borra hechos que matchean query/scope.
             const QString query = args.value(QStringLiteral("query")).toString();
-            const QString mode = args.value(QStringLiteral("mode")).toString();
-            const QString res = MemoryStore::forget(cwd, query, scope, mode);
-            if (ok) *ok = true;
+            const QString requestedMode = args.value(QStringLiteral("mode")).toString();
+            const QString mode = requestedMode.trimmed().isEmpty()
+                ? QStringLiteral("stale") : requestedMode.trimmed().toLower();
+            int structuredChanged = 0;
+            int legacyLinesChanged = 0;
+            const QString res = MemoryStore::forget(cwd, query, scope, mode,
+                                                    &structuredChanged, &legacyLinesChanged);
+            const bool forgotten = res.startsWith(QStringLiteral("[olvidados "));
+            const bool noMatch = res.startsWith(QStringLiteral("[forget: nada coincide]"));
+            AgentEventLog::append(cwd, m_sessionId, QStringLiteral("memory_forget"),
+                {{QStringLiteral("scope"), scope.trimmed().toLower()},
+                 {QStringLiteral("mode"), mode.trimmed().toLower()},
+                 {QStringLiteral("result"), forgotten ? QStringLiteral("completed")
+                                   : noMatch ? QStringLiteral("no_match")
+                                             : QStringLiteral("failed")},
+                 {QStringLiteral("structuredCount"), structuredChanged},
+                 {QStringLiteral("legacyLineCount"), legacyLinesChanged}});
+            if (ok) *ok = forgotten;
             return res;
         }
         if (action == QLatin1String("prune")) {
@@ -4311,16 +4374,36 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         // recall (default): hechos estructurados (rankeados por query/scope si hay).
         const QString query = args.value(QStringLiteral("query")).toString();
         int k = args.value(QStringLiteral("k")).toInt();
-        const QString facts = MemoryStore::recall(cwd, query, scope, k);
+        int tokenBudget = 700;
+        if (args.contains(QStringLiteral("token_budget"))) {
+            const QJsonValue rawBudget = args.value(QStringLiteral("token_budget"));
+            const double requestedBudget = rawBudget.toDouble(-1.0);
+            if (!rawBudget.isDouble() || !std::isfinite(requestedBudget)
+                || std::floor(requestedBudget) != requestedBudget
+                || requestedBudget < 32 || requestedBudget > 4096)
+                return QStringLiteral(
+                    "[memory recall: token_budget debe ser un entero entre 32 y 4096]");
+            tokenBudget = static_cast<int>(requestedBudget);
+        }
+        const QString facts = MemoryStore::recall(cwd, query, scope, k, tokenBudget);
         if (ok) *ok = true;
         // Sin query ni scope: anexar el memory.md crudo para no perder lo viejo.
         if (query.trimmed().isEmpty() && scope.trimmed().isEmpty()) {
             QFile f(LlamaAgentBackend::memoryFilePath(cwd));
             if (f.open(QIODevice::ReadOnly)) {
                 const QByteArray raw = f.read(256 * 1024);
-                if (!raw.isEmpty())
-                    return facts + QStringLiteral("\n\n── memory.md (legacy) ──\n")
-                           + QString::fromUtf8(raw);
+                const QByteArray separator = QStringLiteral(
+                    "\n\n── memory.md (legacy) ──\n").toUtf8();
+                int remainingBytes = tokenBudget * 2 - facts.toUtf8().size()
+                    - separator.size();
+                if (!raw.isEmpty() && remainingBytes > 0) {
+                    QByteArray legacyBytes = raw.left(remainingBytes);
+                    QString legacy = QString::fromUtf8(legacyBytes);
+                    while (legacy.toUtf8().size() > remainingBytes && !legacy.isEmpty())
+                        legacy.chop(1);
+                    if (!legacy.isEmpty())
+                        return facts + QString::fromUtf8(separator) + legacy;
+                }
             }
         }
         return facts;

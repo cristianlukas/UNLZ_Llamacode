@@ -76,7 +76,79 @@ bool lockStore(QLockFile *lock, QString *error)
 
 QVariantMap rowMap(const QJsonValue &value)
 {
-    return value.toObject().toVariantMap();
+    QJsonObject row = value.toObject();
+    if (!row.contains(QStringLiteral("sourceLabel")))
+        row.insert(QStringLiteral("sourceLabel"), QStringLiteral("Origen no especificado"));
+    if (!row.contains(QStringLiteral("sourceLabelStatus")))
+        row.insert(QStringLiteral("sourceLabelStatus"), QStringLiteral("not_recorded"));
+    if (!row.contains(QStringLiteral("commitmentState")))
+        row.insert(QStringLiteral("commitmentState"), QStringLiteral("active"));
+    return row.toVariantMap();
+}
+
+bool transitionCommitment(const QString &id, const QString &targetState,
+                          const QString &note, QString *error, bool pendingOnly)
+{
+    if (id.trimmed().isEmpty()) {
+        if (error) *error = QStringLiteral("Falta el ID del compromiso local.");
+        return false;
+    }
+    static const QRegularExpression unsafeText(QStringLiteral("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]"));
+    if (note.size() > 1000 || unsafeText.match(note).hasMatch()) {
+        if (error) *error = QStringLiteral("La nota de cierre no es válida (máximo 1000 caracteres).");
+        return false;
+    }
+
+    QMutexLocker<QMutex> locker(&g_storeMutex);
+    const QString path = storePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!lockStore(&lock, error)) return false;
+    QJsonArray rows;
+    if (!readRows(path, &rows, error)) return false;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        QJsonObject row = rows.at(i).toObject();
+        if (row.value(QStringLiteral("id")).toString() != id) continue;
+        const QString currentState = row.value(QStringLiteral("commitmentState")).toString(
+            QStringLiteral("active"));
+        if (currentState == targetState) {
+            if (pendingOnly) {
+                if (error) *error = QStringLiteral("Sólo se pueden cancelar recordatorios pendientes.");
+                return false;
+            }
+            return true;
+        }
+        if (currentState != QLatin1String("active")) {
+            if (error) *error = QStringLiteral("El compromiso ya tiene un estado terminal.");
+            return false;
+        }
+        const QString deliveryStatus = row.value(QStringLiteral("status")).toString();
+        if (pendingOnly && deliveryStatus != QLatin1String("pending")) {
+            if (error) *error = QStringLiteral("Sólo se pueden cancelar recordatorios pendientes.");
+            return false;
+        }
+
+        const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        row.insert(QStringLiteral("commitmentState"), targetState);
+        if (targetState == QLatin1String("completed")) {
+            row.insert(QStringLiteral("completedAt"), now);
+            if (!note.trimmed().isEmpty())
+                row.insert(QStringLiteral("completionNote"), note.trimmed());
+        } else {
+            row.insert(QStringLiteral("dismissedAt"), now);
+            if (!note.trimmed().isEmpty())
+                row.insert(QStringLiteral("dismissalReason"), note.trimmed());
+        }
+        if (deliveryStatus == QLatin1String("pending")
+            || deliveryStatus == QLatin1String("dispatching")) {
+            row.insert(QStringLiteral("status"), QStringLiteral("cancelled"));
+            row.insert(QStringLiteral("cancelledAt"), now);
+        }
+        rows.replace(i, row);
+        return writeRows(path, rows, error);
+    }
+    if (error) *error = QStringLiteral("No encontré ese compromiso local.");
+    return false;
 }
 
 } // namespace
@@ -108,7 +180,8 @@ bool LocalReminderStore::parseDueAt(const QString &value, QDateTime *result,
 
 QString LocalReminderStore::create(const QString &dueAt, const QString &title,
                                    const QString &note, const QString &idempotencyKey,
-                                   bool *duplicate, QString *error)
+                                   bool *duplicate, QString *error,
+                                   const QString &sourceLabel)
 {
     if (duplicate) *duplicate = false;
     QDateTime dueDateTime;
@@ -116,10 +189,16 @@ QString LocalReminderStore::create(const QString &dueAt, const QString &title,
     static const QRegularExpression unsafeText(QStringLiteral("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]"));
     static const QRegularExpression validIdempotencyKey(QStringLiteral("^[0-9a-f]{64}$"));
     const QString cleanTitle = title.trimmed();
+    const QString cleanSourceLabel = sourceLabel.trimmed().isEmpty()
+        ? QStringLiteral("Origen no especificado") : sourceLabel.trimmed();
+    const QString sourceLabelStatus = sourceLabel.trimmed().isEmpty()
+        ? QStringLiteral("unspecified")
+        : QStringLiteral("declared_not_independently_verified");
     if (cleanTitle.isEmpty() || cleanTitle.size() > 160 || unsafeText.match(cleanTitle).hasMatch()
         || note.size() > 1000 || unsafeText.match(note).hasMatch()
+        || cleanSourceLabel.size() > 120 || unsafeText.match(cleanSourceLabel).hasMatch()
         || !validIdempotencyKey.match(idempotencyKey).hasMatch()) {
-        if (error) *error = QStringLiteral("El título, la nota o la clave de deduplicación del recordatorio no son válidos.");
+        if (error) *error = QStringLiteral("El título, la nota, la procedencia o la clave de deduplicación del compromiso no son válidos.");
         return {};
     }
 
@@ -135,7 +214,9 @@ QString LocalReminderStore::create(const QString &dueAt, const QString &title,
         if (row.value(QStringLiteral("idempotencyKey")).toString() != idempotencyKey) continue;
         if (row.value(QStringLiteral("dueAtMs")).toDouble() != dueDateTime.toMSecsSinceEpoch()
             || row.value(QStringLiteral("title")).toString() != cleanTitle
-            || row.value(QStringLiteral("note")).toString() != note.trimmed()) {
+            || row.value(QStringLiteral("note")).toString() != note.trimmed()
+            || row.value(QStringLiteral("sourceLabel")).toString(
+                   QStringLiteral("Origen no especificado")) != cleanSourceLabel) {
             if (error) *error = QStringLiteral("La clave de deduplicación ya se usó para otro recordatorio.");
             return {};
         }
@@ -152,9 +233,12 @@ QString LocalReminderStore::create(const QString &dueAt, const QString &title,
         {QStringLiteral("id"), id},
         {QStringLiteral("title"), cleanTitle},
         {QStringLiteral("note"), note.trimmed()},
+        {QStringLiteral("sourceLabel"), cleanSourceLabel},
+        {QStringLiteral("sourceLabelStatus"), sourceLabelStatus},
         {QStringLiteral("dueAt"), dueDateTime.toString(Qt::ISODateWithMs)},
         {QStringLiteral("dueAtMs"), static_cast<double>(dueDateTime.toMSecsSinceEpoch())},
         {QStringLiteral("status"), QStringLiteral("pending")},
+        {QStringLiteral("commitmentState"), QStringLiteral("active")},
         {QStringLiteral("idempotencyKey"), idempotencyKey},
         {QStringLiteral("createdAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}});
     if (!writeRows(path, rows, error)) return {};
@@ -178,36 +262,18 @@ QVariantList LocalReminderStore::all(QString *error)
 
 bool LocalReminderStore::cancel(const QString &id, QString *error)
 {
-    if (id.trimmed().isEmpty()) {
-        if (error) *error = QStringLiteral("Falta el ID del recordatorio.");
-        return false;
-    }
-    QMutexLocker<QMutex> locker(&g_storeMutex);
-    const QString path = storePath();
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QLockFile lock(path + QStringLiteral(".lock"));
-    if (!lockStore(&lock, error)) return false;
-    QJsonArray rows;
-    if (!readRows(path, &rows, error)) return false;
-    bool found = false;
-    for (qsizetype i = 0; i < rows.size(); ++i) {
-        QJsonObject row = rows.at(i).toObject();
-        if (row.value(QStringLiteral("id")).toString() != id) continue;
-        found = true;
-        if (row.value(QStringLiteral("status")).toString() != QLatin1String("pending")) {
-            if (error) *error = QStringLiteral("Sólo se pueden cancelar recordatorios pendientes.");
-            return false;
-        }
-        row.insert(QStringLiteral("status"), QStringLiteral("cancelled"));
-        row.insert(QStringLiteral("cancelledAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
-        rows.replace(i, row);
-        break;
-    }
-    if (!found) {
-        if (error) *error = QStringLiteral("No encontré ese recordatorio.");
-        return false;
-    }
-    return writeRows(path, rows, error);
+    return transitionCommitment(id, QStringLiteral("dismissed"), QString(), error, true);
+}
+
+bool LocalReminderStore::complete(const QString &id, const QString &completionNote,
+                                  QString *error)
+{
+    return transitionCommitment(id, QStringLiteral("completed"), completionNote, error, false);
+}
+
+bool LocalReminderStore::dismiss(const QString &id, const QString &reason, QString *error)
+{
+    return transitionCommitment(id, QStringLiteral("dismissed"), reason, error, false);
 }
 
 QVariantList LocalReminderStore::takeDue(const QDateTime &nowUtc, QString *error)
@@ -225,7 +291,10 @@ QVariantList LocalReminderStore::takeDue(const QDateTime &nowUtc, QString *error
     for (qsizetype i = 0; i < rows.size(); ++i) {
         QJsonObject row = rows.at(i).toObject();
         const QString status = row.value(QStringLiteral("status")).toString();
+        const QString commitmentState = row.value(QStringLiteral("commitmentState")).toString(
+            QStringLiteral("active"));
         if ((status != QLatin1String("pending") && status != QLatin1String("dispatching"))
+            || commitmentState != QLatin1String("active")
             || row.value(QStringLiteral("dueAtMs")).toDouble() > nowMs)
             continue;
         if (status == QLatin1String("pending")) {
@@ -234,7 +303,7 @@ QVariantList LocalReminderStore::takeDue(const QDateTime &nowUtc, QString *error
             rows.replace(i, row);
             changed = true;
         }
-        due.append(row.toVariantMap());
+        due.append(rowMap(QJsonValue(row)));
     }
     if (changed && !writeRows(path, rows, error)) return {};
     return due;
@@ -254,6 +323,9 @@ bool LocalReminderStore::markDelivered(const QString &id, QString *error)
         if (row.value(QStringLiteral("id")).toString() != id) continue;
         const QString status = row.value(QStringLiteral("status")).toString();
         if (status == QLatin1String("delivered")) return true;
+        if (status == QLatin1String("cancelled")
+            && row.value(QStringLiteral("commitmentState")).toString() != QLatin1String("active"))
+            return true;
         if (status != QLatin1String("dispatching")) {
             if (error) *error = QStringLiteral("El recordatorio no está pendiente de entrega.");
             return false;

@@ -6,20 +6,29 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QSaveFile>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QUuid>
+#include <algorithm>
 #include <utility>
 
 namespace {
 constexpr int kMaxBodyBytes = 256 * 1024;
+constexpr int kMaxProactiveWebhookBytes = 16 * 1024;
 constexpr int kMaxPending = 128;
 constexpr int kMaxNotifications = 256;
+constexpr int kMaxStoredMessages = 128;
+constexpr int kDefaultProactiveRetentionDays = 90;
+constexpr qint64 kDayMs = 24LL * 60 * 60 * 1000;
+const QString kRedactedMessageText = QStringLiteral("[Contenido redactado por retención]");
 
 QString clipped(const QString &value, int max)
 {
@@ -43,7 +52,19 @@ bool constantTimeEqual(const QString &left, const QString &right)
 
 AssistantRuntime::AssistantRuntime(QObject *parent) : QObject(parent)
 {
+    loadMessages();
     loadNotifications();
+    if (!m_messageStoreReady || redactExpiredMessages() < 0) return;
+    m_retentionTimer = new QTimer(this);
+    m_retentionTimer->setInterval(6 * 60 * 60 * 1000);
+    connect(m_retentionTimer, &QTimer::timeout, this, [this]() {
+        if (redactExpiredMessages() < 0) {
+            m_messageStoreReady = false;
+            m_retentionTimer->stop();
+            emit messagesChanged();
+        }
+    });
+    m_retentionTimer->start();
 }
 
 AssistantRuntime::~AssistantRuntime()
@@ -117,6 +138,9 @@ QVariantMap AssistantRuntime::receiveMessage(const QVariantMap &request,
     if (!authenticate(token))
         return {{QStringLiteral("ok"), false},
                 {QStringLiteral("error"), QStringLiteral("unauthorized")}};
+    if (!m_messageStoreReady)
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), QStringLiteral("storage_unavailable")}};
     const QString text = clipped(request.value(QStringLiteral("text")).toString(), 65536);
     if (text.isEmpty())
         return {{QStringLiteral("ok"), false},
@@ -135,6 +159,26 @@ QVariantMap AssistantRuntime::receiveMessage(const QVariantMap &request,
         return {{QStringLiteral("ok"), false},
                 {QStringLiteral("error"), QStringLiteral("queue_full")}};
 
+    QString prunedId;
+    QVariantMap prunedMessage;
+    if (m_messages.size() >= kMaxStoredMessages) {
+        const QVariantList ordered = messages();
+        for (const QVariant &value : ordered) {
+            const QVariantMap candidate = value.toMap();
+            const QString status = candidate.value(QStringLiteral("status")).toString();
+            if (status != QLatin1String("completed") && status != QLatin1String("failed")
+                && status != QLatin1String("cancelled"))
+                continue;
+            prunedId = candidate.value(QStringLiteral("id")).toString();
+            prunedMessage = candidate;
+            m_messages.remove(prunedId);
+            break;
+        }
+        if (m_messages.size() >= kMaxStoredMessages)
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"), QStringLiteral("queue_full")}};
+    }
+
     QVariantMap message{
         {QStringLiteral("id"), id},
         {QStringLiteral("channel"), clipped(request.value(QStringLiteral("channel"))
@@ -147,6 +191,10 @@ QVariantMap AssistantRuntime::receiveMessage(const QVariantMap &request,
         {QStringLiteral("status"), QStringLiteral("queued")},
         {QStringLiteral("receivedAt"),
          static_cast<double>(QDateTime::currentMSecsSinceEpoch())}};
+    qint64 sequence = 1;
+    for (const QVariantMap &stored : m_messages)
+        sequence = qMax(sequence, stored.value(QStringLiteral("sequence")).toLongLong() + 1);
+    message[QStringLiteral("sequence")] = sequence;
     if (message.value(QStringLiteral("channel")).toString().isEmpty())
         message[QStringLiteral("channel")] = QStringLiteral("local");
     if (message.value(QStringLiteral("sender")).toString().isEmpty())
@@ -154,6 +202,15 @@ QVariantMap AssistantRuntime::receiveMessage(const QVariantMap &request,
 
     m_messages.insert(id, message);
     m_pending.append(message);
+    if (!persistMessages()) {
+        m_messages.remove(id);
+        if (!prunedId.isEmpty()) m_messages.insert(prunedId, prunedMessage);
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), QStringLiteral("storage_unavailable")}};
+    }
     emit messagesChanged();
     emit messageReceived(message);
 
@@ -162,14 +219,275 @@ QVariantMap AssistantRuntime::receiveMessage(const QVariantMap &request,
     return result;
 }
 
-bool AssistantRuntime::completeMessage(const QString &id, const QString &response,
-                                       bool ok, const QString &detail)
+bool AssistantRuntime::enqueueLocalMessage(const QString &rawId, const QString &rawText,
+                                            const QString &rawSource, QString *error)
 {
+    return enqueueLocalMessage(rawId, rawText, rawSource, QVariantMap{}, error);
+}
+
+bool AssistantRuntime::enqueueLocalMessage(const QString &rawId, const QString &rawText,
+                                            const QString &rawSource,
+                                            const QVariantMap &metadata, QString *error)
+{
+    const QString id = clipped(rawId, 128);
+    const QString text = clipped(rawText, 65536);
+    const QString source = clipped(rawSource, 64);
+    if (!m_messageStoreReady) {
+        if (error) *error = QStringLiteral("storage_unavailable");
+        return false;
+    }
+    if (id.isEmpty() || text.isEmpty() || source.isEmpty()) {
+        if (error) *error = QStringLiteral("id_text_and_source_required");
+        return false;
+    }
+    static const QSet<QString> proactiveKeys{
+        QStringLiteral("proactiveJobId"), QStringLiteral("proactiveResponsibilityId"),
+        QStringLiteral("proactiveWallBudgetMs"), QStringLiteral("proactiveTokenBudget"),
+        QStringLiteral("proactiveInputTokenEstimate"),
+        QStringLiteral("proactiveTotalTokenBudget"),
+        QStringLiteral("proactiveRetentionDays"), QStringLiteral("proactiveDeliveryChannels"),
+        QStringLiteral("proactiveModelRole"), QStringLiteral("proactiveComputePlacement")};
+    if (!metadata.isEmpty()) {
+        if (source != QLatin1String("proactive-analysis") || metadata.size() < 2
+            || metadata.size() > proactiveKeys.size()
+            || !metadata.contains(QStringLiteral("proactiveJobId"))
+            || !metadata.contains(QStringLiteral("proactiveResponsibilityId"))) {
+            if (error) *error = QStringLiteral("metadata_not_allowed_for_source");
+            return false;
+        }
+        for (auto it = metadata.cbegin(); it != metadata.cend(); ++it) {
+            if (!proactiveKeys.contains(it.key())) {
+                if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                return false;
+            }
+            if (it.key() == QLatin1String("proactiveJobId")
+                || it.key() == QLatin1String("proactiveResponsibilityId")) {
+                const QString value = it.value().toString().trimmed();
+                if (value.isEmpty() || value.size() > 256) {
+                    if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                    return false;
+                }
+                continue;
+            }
+            if (it.key() == QLatin1String("proactiveDeliveryChannels")) {
+                if (it.value().metaType().id() != QMetaType::QVariantMap) {
+                    if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                    return false;
+                }
+                const QVariantMap channels = it.value().toMap();
+                static const QSet<QString> allowedChannels{
+                    QStringLiteral("inApp"), QStringLiteral("push"), QStringLiteral("voice")};
+                if (channels.size() != allowedChannels.size()) {
+                    if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                    return false;
+                }
+                for (auto channel = channels.cbegin(); channel != channels.cend(); ++channel) {
+                    if (!allowedChannels.contains(channel.key())
+                        || channel.value().metaType().id() != QMetaType::Bool) {
+                        if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                        return false;
+                    }
+                }
+                continue;
+            }
+            if (it.key() == QLatin1String("proactiveModelRole")) {
+                static const QSet<QString> allowedRoles{
+                    QStringLiteral("proactive_analysis"), QStringLiteral("primary_agent"),
+                    QStringLiteral("llama_agent_backend")};
+                if (it.value().metaType().id() != QMetaType::QString
+                    || !allowedRoles.contains(it.value().toString())) {
+                    if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                    return false;
+                }
+                continue;
+            }
+            if (it.key() == QLatin1String("proactiveComputePlacement")) {
+                static const QSet<QString> allowedPlacements{
+                    QStringLiteral("cpu"), QStringLiteral("gpu0"), QStringLiteral("gpu1"),
+                    QStringLiteral("split"), QStringLiteral("unknown")};
+                if (it.value().metaType().id() != QMetaType::QString
+                    || !allowedPlacements.contains(it.value().toString())) {
+                    if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                    return false;
+                }
+                continue;
+            }
+            bool validNumber = false;
+            const int number = it.value().toInt(&validNumber);
+            const bool validRange = it.key() == QLatin1String("proactiveWallBudgetMs")
+                ? number >= 1000 && number <= 24 * 60 * 60 * 1000
+                : it.key() == QLatin1String("proactiveTokenBudget")
+                    ? number >= 0 && number <= 1000000
+                    : it.key() == QLatin1String("proactiveInputTokenEstimate")
+                        ? number >= 0 && number <= 1000000
+                        : it.key() == QLatin1String("proactiveTotalTokenBudget")
+                            ? number >= 1024 && number <= 1000000
+                    : number >= 1 && number <= 3650;
+            if (!validNumber || !validRange) {
+                if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                return false;
+            }
+        }
+    }
+    // A stable ID makes a crash between queue persistence and scheduler state
+    // persistence safe: the next scheduler pass sees this row and does not
+    // create a second run.
+    if (m_messages.contains(id)) {
+        if (error) error->clear();
+        return true;
+    }
+    if (m_pending.size() >= kMaxPending) {
+        if (error) *error = QStringLiteral("queue_full");
+        return false;
+    }
+
+    QString prunedId;
+    QVariantMap prunedMessage;
+    if (m_messages.size() >= kMaxStoredMessages) {
+        for (const QVariant &value : messages()) {
+            const QVariantMap candidate = value.toMap();
+            const QString status = candidate.value(QStringLiteral("status")).toString();
+            if (status != QLatin1String("completed") && status != QLatin1String("failed")
+                && status != QLatin1String("cancelled"))
+                continue;
+            prunedId = candidate.value(QStringLiteral("id")).toString();
+            prunedMessage = candidate;
+            m_messages.remove(prunedId);
+            break;
+        }
+        if (m_messages.size() >= kMaxStoredMessages) {
+            if (error) *error = QStringLiteral("queue_full");
+            return false;
+        }
+    }
+
+    qint64 sequence = 1;
+    for (const QVariantMap &stored : m_messages)
+        sequence = qMax(sequence, stored.value(QStringLiteral("sequence")).toLongLong() + 1);
+    QVariantMap message{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("channel"), QStringLiteral("local")},
+        {QStringLiteral("sender"), QStringLiteral("INGI-Charla")},
+        {QStringLiteral("source"), source},
+        {QStringLiteral("text"), text},
+        {QStringLiteral("status"), QStringLiteral("queued")},
+        {QStringLiteral("receivedAt"),
+         static_cast<double>(QDateTime::currentMSecsSinceEpoch())},
+        {QStringLiteral("sequence"), sequence}};
+    for (auto it = metadata.cbegin(); it != metadata.cend(); ++it)
+        message.insert(it.key(), it.value());
+    m_messages.insert(id, message);
+    m_pending.append(message);
+    if (!persistMessages()) {
+        m_messages.remove(id);
+        if (!prunedId.isEmpty()) m_messages.insert(prunedId, prunedMessage);
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        if (error) *error = QStringLiteral("storage_unavailable");
+        return false;
+    }
+    emit messagesChanged();
+    emit messageReceived(message);
+    if (error) error->clear();
+    return true;
+}
+
+bool AssistantRuntime::startMessage(const QString &id, QString *error)
+{
+    if (!m_messageStoreReady) {
+        if (error) *error = QStringLiteral("storage_unavailable");
+        return false;
+    }
+    auto it = m_messages.find(id);
+    if (it == m_messages.end() || it->value(QStringLiteral("status")).toString()
+                                      != QLatin1String("queued")) {
+        if (error) *error = QStringLiteral("message_not_queued");
+        return false;
+    }
+
+    const QVariantMap previous = it.value();
+    it->insert(QStringLiteral("status"), QStringLiteral("running"));
+    it->insert(QStringLiteral("startedAt"),
+               static_cast<double>(QDateTime::currentMSecsSinceEpoch()));
+    rebuildPendingMessages();
+    if (!persistMessages()) {
+        m_messages.insert(id, previous);
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        if (error) *error = QStringLiteral("storage_unavailable");
+        return false;
+    }
+    emit messagesChanged();
+    if (error) error->clear();
+    return true;
+}
+
+bool AssistantRuntime::markMessageUncertain(const QString &id, const QString &detail)
+{
+    if (!m_messageStoreReady) return false;
+    const QVariantMap previous = m_messages.value(id);
+    if (previous.isEmpty()
+        || previous.value(QStringLiteral("status")).toString() != QLatin1String("running"))
+        return false;
+    QVariantMap message = previous;
+    message[QStringLiteral("status")] = QStringLiteral("uncertain");
+    message[QStringLiteral("detail")] = clipped(detail, 4096);
+    message[QStringLiteral("uncertainAt")] =
+        static_cast<double>(QDateTime::currentMSecsSinceEpoch());
+    m_messages.insert(id, message);
+    rebuildPendingMessages();
+    if (!persistMessages()) {
+        m_messages.insert(id, previous);
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        return false;
+    }
+    emit messagesChanged();
+    emit responseReady(message);
+    addNotification({{QStringLiteral("eventId"), QStringLiteral("assistant-uncertain-%1").arg(id)},
+                     {QStringLiteral("type"), QStringLiteral("assistant.message_uncertain")},
+                     {QStringLiteral("messageId"), id},
+                     {QStringLiteral("severity"), QStringLiteral("warning")},
+                     {QStringLiteral("text"), message.value(QStringLiteral("detail"))}});
+    return true;
+}
+
+bool AssistantRuntime::completeMessage(const QString &id, const QString &response,
+                                       bool ok, const QString &detail,
+                                       const QVariantMap &proactiveDeliveryChannels)
+{
+    if (!m_messageStoreReady) return false;
     if (!m_messages.contains(id)) return false;
-    QVariantMap message = m_messages.value(id);
+    const QVariantMap previous = m_messages.value(id);
+    if (!proactiveDeliveryChannels.isEmpty()) {
+        static const QSet<QString> allowedChannels{
+            QStringLiteral("inApp"), QStringLiteral("push"), QStringLiteral("voice")};
+        if (previous.value(QStringLiteral("source")).toString()
+            != QLatin1String("proactive-analysis")
+            || proactiveDeliveryChannels.size() != allowedChannels.size())
+            return false;
+        for (auto it = proactiveDeliveryChannels.cbegin();
+             it != proactiveDeliveryChannels.cend(); ++it) {
+            if (!allowedChannels.contains(it.key())
+                || it.value().metaType().id() != QMetaType::Bool)
+                return false;
+        }
+    }
+    QVariantMap message = previous;
+    const QString previousStatus = message.value(QStringLiteral("status")).toString();
+    if (previousStatus == QLatin1String("completed")
+        || previousStatus == QLatin1String("failed")
+        || previousStatus == QLatin1String("cancelled")
+        || previousStatus == QLatin1String("uncertain"))
+        return false;
     message[QStringLiteral("status")] = ok ? QStringLiteral("completed")
                                             : QStringLiteral("failed");
     message[QStringLiteral("response")] = clipped(response, 256 * 1024);
+    if (!proactiveDeliveryChannels.isEmpty())
+        message.insert(QStringLiteral("proactiveDeliveryChannels"), proactiveDeliveryChannels);
     if (!detail.trimmed().isEmpty()) message[QStringLiteral("detail")] = clipped(detail, 4096);
     message[QStringLiteral("completedAt")] =
         static_cast<double>(QDateTime::currentMSecsSinceEpoch());
@@ -177,13 +495,155 @@ bool AssistantRuntime::completeMessage(const QString &id, const QString &respons
     for (int i = m_pending.size() - 1; i >= 0; --i)
         if (m_pending.at(i).toMap().value(QStringLiteral("id")).toString() == id)
             m_pending.removeAt(i);
+    if (!persistMessages()) {
+        m_messages.insert(id, previous);
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        return false;
+    }
+    const QString source = message.value(QStringLiteral("source")).toString();
+    const bool proactiveSource = source == QLatin1String("proactive-analysis")
+        || source == QLatin1String("background-briefing");
+    QString suppressionReason;
+    const QVariantMap channels = message.value(QStringLiteral("proactiveDeliveryChannels")).toMap();
+    const bool hasChannelPolicy = proactiveSource
+        && message.contains(QStringLiteral("proactiveDeliveryChannels"));
+    const bool inAppEnabled = !hasChannelPolicy
+        || channels.value(QStringLiteral("inApp"), true).toBool();
+    const bool anyChannelEnabled = !hasChannelPolicy || inAppEnabled
+        || channels.value(QStringLiteral("push")).toBool()
+        || channels.value(QStringLiteral("voice")).toBool();
+    const bool publishNotification = !proactiveSource
+        || (anyChannelEnabled
+            && reserveProactiveNotificationSlot(QDateTime::currentMSecsSinceEpoch(),
+                                                source, &suppressionReason));
+    if (proactiveSource && !anyChannelEnabled)
+        suppressionReason = QStringLiteral("delivery_channels_unavailable");
+    if (proactiveSource && !publishNotification) {
+        message.insert(QStringLiteral("notificationSuppressed"), true);
+        message.insert(QStringLiteral("notificationSuppressedReason"),
+                       suppressionReason.isEmpty() ? QStringLiteral("proactive_frequency_limit")
+                                                   : suppressionReason);
+        m_messages.insert(id, message);
+        if (!persistMessages()) m_messageStoreReady = false;
+    }
     emit messagesChanged();
     emit responseReady(message);
-    addNotification({{QStringLiteral("type"), QStringLiteral("assistant.reply")},
-                     {QStringLiteral("messageId"), id},
-                     {QStringLiteral("severity"), ok ? QStringLiteral("info")
-                                                       : QStringLiteral("error")},
-                     {QStringLiteral("text"), clipped(response, 4096)}});
+    if (publishNotification && inAppEnabled) {
+        addNotification({{QStringLiteral("type"), QStringLiteral("assistant.reply")},
+                         {QStringLiteral("messageId"), id},
+                         {QStringLiteral("source"), source},
+                         {QStringLiteral("severity"), ok ? QStringLiteral("info")
+                                                           : QStringLiteral("error")},
+                         {QStringLiteral("text"), clipped(response, 4096)}});
+    }
+    return true;
+}
+
+bool AssistantRuntime::notificationSuppressed(const QString &messageId) const
+{
+    return m_messages.value(messageId)
+        .value(QStringLiteral("notificationSuppressed")).toBool();
+}
+
+bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
+                                                        const QString &source,
+                                                        QString *suppressionReason)
+{
+    constexpr qint64 dayMs = 24LL * 60 * 60 * 1000;
+    const QString historyKey = QStringLiteral("agent/proactiveNotificationTimes");
+    const QString suppressedKey = QStringLiteral("agent/proactiveNotificationSuppressedCount");
+    QSettings settings;
+    auto recordSuppressed = [&settings, &suppressedKey]() {
+        const int current = qMax(0, settings.value(suppressedKey, 0).toInt());
+        settings.setValue(suppressedKey, current + 1);
+        settings.sync();
+    };
+    auto suppress = [&recordSuppressed, suppressionReason](const QString &reason) {
+        if (suppressionReason) *suppressionReason = reason;
+        recordSuppressed();
+        return false;
+    };
+
+    const QString categoryPreferenceKey = source == QLatin1String("proactive-analysis")
+        ? QStringLiteral("agent/proactiveAnalysisNotificationsEnabled")
+        : source == QLatin1String("background-briefing")
+            ? QStringLiteral("agent/backgroundBriefingNotificationsEnabled")
+            : QString();
+    if (!categoryPreferenceKey.isEmpty()
+        && !settings.value(categoryPreferenceKey, true).toBool())
+        return suppress(QStringLiteral("proactive_category_muted"));
+
+    const QDateTime localNow = QDateTime::fromMSecsSinceEpoch(nowMs).toLocalTime();
+    const QTime localTime = localNow.time();
+    const int currentMinute = localTime.hour() * 60 + localTime.minute();
+    const auto isInQuietHours = [currentMinute](int startMinute, int endMinute) {
+        return startMinute != endMinute
+            && (startMinute < endMinute
+                ? currentMinute >= startMinute && currentMinute < endMinute
+                : currentMinute >= startMinute || currentMinute < endMinute);
+    };
+    const QString quietHoursPrefix = source == QLatin1String("proactive-analysis")
+        ? QStringLiteral("agent/proactiveAnalysisQuietHours")
+        : source == QLatin1String("background-briefing")
+            ? QStringLiteral("agent/backgroundBriefingQuietHours")
+            : QString();
+    if (!quietHoursPrefix.isEmpty()
+        && settings.value(quietHoursPrefix + QStringLiteral("Enabled"), false).toBool()) {
+        const int startMinute = qBound(0,
+            settings.value(quietHoursPrefix + QStringLiteral("StartMinute"), 22 * 60).toInt(),
+            24 * 60 - 1);
+        const int endMinute = qBound(0,
+            settings.value(quietHoursPrefix + QStringLiteral("EndMinute"), 8 * 60).toInt(),
+            24 * 60 - 1);
+        if (isInQuietHours(startMinute, endMinute))
+            return suppress(QStringLiteral("proactive_category_quiet_hours"));
+    }
+    if (settings.value(QStringLiteral("agent/proactiveQuietHoursEnabled"), false).toBool()) {
+        const int startMinute = qBound(0,
+            settings.value(QStringLiteral("agent/proactiveQuietHoursStartMinute"), 22 * 60).toInt(),
+            24 * 60 - 1);
+        const int endMinute = qBound(0,
+            settings.value(QStringLiteral("agent/proactiveQuietHoursEndMinute"), 8 * 60).toInt(),
+            24 * 60 - 1);
+        if (isInQuietHours(startMinute, endMinute))
+            return suppress(QStringLiteral("proactive_quiet_hours"));
+    }
+
+    const QVariant stored = settings.value(historyKey, QVariantList{});
+    if (stored.metaType().id() != QMetaType::QVariantList) {
+        return suppress(QStringLiteral("proactive_frequency_state_invalid"));
+    }
+    QVariantList recentValues;
+    qint64 latest = 0;
+    for (const QVariant &value : stored.toList()) {
+        bool valid = false;
+        const qint64 timestamp = value.toLongLong(&valid);
+        if (!valid) return suppress(QStringLiteral("proactive_frequency_state_invalid"));
+        if (timestamp < nowMs - dayMs) continue;
+        recentValues.append(timestamp);
+        latest = qMax(latest, timestamp);
+    }
+
+    const int dailyLimit = qBound(0,
+        settings.value(QStringLiteral("agent/proactiveNotificationMaxPer24h"), 6).toInt(), 100);
+    const int cooldownMinutes = qBound(0,
+        settings.value(QStringLiteral("agent/proactiveNotificationCooldownMinutes"), 15).toInt(),
+        24 * 60);
+    const bool cooldownActive = latest > 0
+        && nowMs - latest < static_cast<qint64>(cooldownMinutes) * 60 * 1000;
+    if (dailyLimit == 0 || recentValues.size() >= dailyLimit || cooldownActive) {
+        return suppress(QStringLiteral("proactive_frequency_limit"));
+    }
+
+    recentValues.append(nowMs);
+    while (recentValues.size() > 128) recentValues.removeFirst();
+    settings.setValue(historyKey, recentValues);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        return suppress(QStringLiteral("proactive_frequency_state_unavailable"));
+    }
     return true;
 }
 
@@ -191,6 +651,175 @@ bool AssistantRuntime::cancelMessage(const QString &id, const QString &detail)
 {
     return completeMessage(id, QString(), false,
                            detail.isEmpty() ? QStringLiteral("cancelled") : detail);
+}
+
+bool AssistantRuntime::cancelQueuedMessage(const QString &id)
+{
+    if (!m_messageStoreReady) return false;
+    const QVariantMap previous = m_messages.value(id);
+    if (previous.value(QStringLiteral("status")).toString() != QLatin1String("queued"))
+        return false;
+    QVariantMap message = previous;
+    message[QStringLiteral("status")] = QStringLiteral("cancelled");
+    message[QStringLiteral("detail")] = QStringLiteral("Cancelado por el usuario.");
+    message[QStringLiteral("cancelledAt")] =
+        static_cast<double>(QDateTime::currentMSecsSinceEpoch());
+    m_messages.insert(id, message);
+    rebuildPendingMessages();
+    if (!persistMessages()) {
+        m_messages.insert(id, previous);
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        return false;
+    }
+    emit messagesChanged();
+    return true;
+}
+
+int AssistantRuntime::redactExpiredMessages(qint64 nowMs)
+{
+    if (!m_messageStoreReady) return -1;
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    const QHash<QString, QVariantMap> previousMessages = m_messages;
+    const QVariantList previousNotifications = m_notifications;
+    QSet<QString> redactedIds;
+    int changedMessages = 0;
+    for (auto it = m_messages.begin(); it != m_messages.end(); ++it) {
+        const QVariantMap previous = it.value();
+        const QString source = previous.value(QStringLiteral("source")).toString();
+        if (source != QLatin1String("proactive-analysis")
+            && source != QLatin1String("background-briefing"))
+            continue;
+        const QString status = previous.value(QStringLiteral("status")).toString();
+        if (status == QLatin1String("running")) continue;
+        const int retentionDays = qBound(1,
+            previous.value(QStringLiteral("proactiveRetentionDays"),
+                           kDefaultProactiveRetentionDays).toInt(), 3650);
+        const qint64 receivedAt = previous.value(QStringLiteral("receivedAt")).toLongLong();
+        if (receivedAt <= 0 || now - receivedAt < retentionDays * kDayMs) continue;
+
+        QVariantMap redacted = previous;
+        redacted.insert(QStringLiteral("text"), kRedactedMessageText);
+        redacted.insert(QStringLiteral("response"), QString());
+        redacted.insert(QStringLiteral("detail"), QStringLiteral("expired_by_retention"));
+        if (status == QLatin1String("queued")) {
+            redacted.insert(QStringLiteral("status"), QStringLiteral("cancelled"));
+            redacted.insert(QStringLiteral("cancelledAt"), static_cast<double>(now));
+        }
+        if (redacted == previous) continue;
+        it.value() = redacted;
+        redactedIds.insert(it.key());
+        ++changedMessages;
+    }
+
+    QVariantList redactedNotifications = m_notifications;
+    int changedNotifications = 0;
+    for (QVariant &value : redactedNotifications) {
+        QVariantMap notification = value.toMap();
+        const QString messageId = notification.value(QStringLiteral("messageId")).toString();
+        if (!redactedIds.contains(messageId)) continue;
+        const QString oldText = notification.value(QStringLiteral("text")).toString();
+        if (oldText.isEmpty()
+            || oldText == QLatin1String("Contenido eliminado por retención.")) continue;
+        notification.insert(QStringLiteral("text"), QStringLiteral("Contenido eliminado por retención."));
+        notification.remove(QStringLiteral("detail"));
+        value = notification;
+        ++changedNotifications;
+    }
+    const int changedRows = changedMessages + changedNotifications;
+    if (changedRows == 0) return 0;
+
+    rebuildPendingMessages();
+    m_notifications = redactedNotifications;
+    if ((changedNotifications > 0 && !persistNotifications()) || !persistMessages()) {
+        m_messages = previousMessages;
+        m_notifications = previousNotifications;
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        if (changedNotifications > 0) emit notificationsChanged();
+        return -1;
+    }
+    emit messagesChanged();
+    if (changedNotifications > 0) emit notificationsChanged();
+    return changedRows;
+}
+
+bool AssistantRuntime::requeueMessage(const QString &id, bool userConfirmed)
+{
+    if (!m_messageStoreReady || !userConfirmed || m_pending.size() >= kMaxPending)
+        return false;
+    const QVariantMap previous = m_messages.value(id);
+    const QString status = previous.value(QStringLiteral("status")).toString();
+    if (previous.isEmpty() || (status != QLatin1String("failed")
+                               && status != QLatin1String("uncertain")))
+        return false;
+    QVariantMap message = previous;
+    message[QStringLiteral("status")] = QStringLiteral("queued");
+    message[QStringLiteral("retryCount")] = previous.value(QStringLiteral("retryCount")).toInt() + 1;
+    message[QStringLiteral("retryQueuedAt")] =
+        static_cast<double>(QDateTime::currentMSecsSinceEpoch());
+    for (const QString &key : {QStringLiteral("response"), QStringLiteral("detail"),
+                               QStringLiteral("startedAt"), QStringLiteral("completedAt"),
+                               QStringLiteral("uncertainAt"), QStringLiteral("recoveredAt"),
+                               QStringLiteral("cancelledAt")})
+        message.remove(key);
+    m_messages.insert(id, message);
+    rebuildPendingMessages();
+    if (!persistMessages()) {
+        m_messages.insert(id, previous);
+        rebuildPendingMessages();
+        m_messageStoreReady = false;
+        emit messagesChanged();
+        return false;
+    }
+    emit messagesChanged();
+    emit messageReceived(message);
+    return true;
+}
+
+bool AssistantRuntime::requeueProactiveMessageForSafeReplay(
+    const QString &id, const QString &jobId, const QString &responsibilityId,
+    const QString &text, const QVariantMap &metadata, QString *error)
+{
+    if (!m_messageStoreReady || id.trimmed().isEmpty() || jobId.trimmed().isEmpty()
+        || responsibilityId.trimmed().isEmpty() || text.trimmed().isEmpty()
+        || id.trimmed() != QStringLiteral("proactive-%1").arg(jobId.trimmed())
+        || metadata.value(QStringLiteral("proactiveJobId")).toString() != jobId.trimmed()
+        || metadata.value(QStringLiteral("proactiveResponsibilityId")).toString()
+            != responsibilityId.trimmed()) {
+        if (error) *error = QStringLiteral("safe_replay_invalid");
+        return false;
+    }
+    const QVariantMap previous = m_messages.value(id);
+    const QString status = previous.value(QStringLiteral("status")).toString();
+    const QVariant savedResponse = previous.value(QStringLiteral("response"));
+    const bool noSavedResult = !previous.contains(QStringLiteral("response"))
+        || (savedResponse.metaType().id() == QMetaType::QString
+            && savedResponse.toString().isEmpty());
+    if (previous.isEmpty()
+        || previous.value(QStringLiteral("source")).toString()
+            != QLatin1String("proactive-analysis")
+        || previous.value(QStringLiteral("proactiveJobId")).toString() != jobId
+        || previous.value(QStringLiteral("proactiveResponsibilityId")).toString()
+            != responsibilityId
+        || (status != QLatin1String("queued") && status != QLatin1String("uncertain"))
+        || !noSavedResult) {
+        if (error) *error = QStringLiteral("safe_replay_message_state_rejected");
+        return false;
+    }
+
+    m_messages.remove(id);
+    rebuildPendingMessages();
+    if (enqueueLocalMessage(id, text, QStringLiteral("proactive-analysis"), metadata, error))
+        return true;
+
+    m_messages.insert(id, previous);
+    rebuildPendingMessages();
+    if (m_messageStoreReady) persistMessages();
+    emit messagesChanged();
+    return false;
 }
 
 bool AssistantRuntime::addNotification(const QVariantMap &event, bool *alreadyPresent)
@@ -235,6 +864,127 @@ QString AssistantRuntime::notificationStorePath()
     if (root.isEmpty()) root = QDir::homePath() + QStringLiteral("/.llamacode");
     QDir().mkpath(root);
     return QDir(root).filePath(QStringLiteral("assistant-events.json"));
+}
+
+QString AssistantRuntime::messageStorePath()
+{
+    QString root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (root.isEmpty()) root = QDir::homePath() + QStringLiteral("/.llamacode");
+    QDir().mkpath(root);
+    return QDir(root).filePath(QStringLiteral("assistant-messages.json"));
+}
+
+QVariantList AssistantRuntime::messages() const
+{
+    QVariantList result;
+    result.reserve(m_messages.size());
+    for (const QVariantMap &message : m_messages)
+        result.append(message);
+    std::sort(result.begin(), result.end(), [](const QVariant &left, const QVariant &right) {
+        const QVariantMap a = left.toMap();
+        const QVariantMap b = right.toMap();
+        const qint64 aSequence = a.value(QStringLiteral("sequence")).toLongLong();
+        const qint64 bSequence = b.value(QStringLiteral("sequence")).toLongLong();
+        if (aSequence != bSequence) return aSequence < bSequence;
+        if (a.value(QStringLiteral("receivedAt")).toDouble()
+            != b.value(QStringLiteral("receivedAt")).toDouble())
+            return a.value(QStringLiteral("receivedAt")).toDouble()
+                < b.value(QStringLiteral("receivedAt")).toDouble();
+        return a.value(QStringLiteral("id")).toString() < b.value(QStringLiteral("id")).toString();
+    });
+    return result;
+}
+
+void AssistantRuntime::rebuildPendingMessages()
+{
+    m_pending.clear();
+    for (const QVariant &value : messages()) {
+        const QVariantMap message = value.toMap();
+        if (message.value(QStringLiteral("status")).toString() == QLatin1String("queued"))
+            m_pending.append(message);
+    }
+}
+
+void AssistantRuntime::loadMessages()
+{
+    const QString path = messageStorePath();
+    if (!QFile::exists(path)) return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 64 * 1024 * 1024) {
+        m_messageStoreReady = false;
+        return;
+    }
+    QJsonParseError parseError{};
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        m_messageStoreReady = false;
+        return;
+    }
+    const QJsonObject root = document.object();
+    if (root.value(QStringLiteral("version")).toInt() != 1
+        || !root.value(QStringLiteral("messages")).isArray()
+        || root.value(QStringLiteral("messages")).toArray().size() > kMaxStoredMessages) {
+        m_messageStoreReady = false;
+        return;
+    }
+
+    bool recovered = false;
+    qint64 nextSequence = 1;
+    QHash<QString, QVariantMap> loaded;
+    int pendingCount = 0;
+    const QSet<QString> validStatuses{
+        QStringLiteral("queued"), QStringLiteral("running"), QStringLiteral("completed"),
+        QStringLiteral("failed"), QStringLiteral("cancelled"), QStringLiteral("uncertain")};
+    for (const QJsonValue &value : root.value(QStringLiteral("messages")).toArray()) {
+        if (!value.isObject()) {
+            m_messageStoreReady = false;
+            return;
+        }
+        QVariantMap message = value.toObject().toVariantMap();
+        const QString id = message.value(QStringLiteral("id")).toString().trimmed();
+        const QString status = message.value(QStringLiteral("status")).toString();
+        if (id.isEmpty() || message.value(QStringLiteral("text")).toString().isEmpty()
+            || !validStatuses.contains(status) || loaded.contains(id)) {
+            m_messageStoreReady = false;
+            return;
+        }
+        if (status == QLatin1String("queued") && ++pendingCount > kMaxPending) {
+            m_messageStoreReady = false;
+            return;
+        }
+        qint64 sequence = message.value(QStringLiteral("sequence")).toLongLong();
+        if (sequence <= 0) {
+            sequence = nextSequence;
+            message[QStringLiteral("sequence")] = sequence;
+            recovered = true;
+        }
+        nextSequence = qMax(nextSequence, sequence + 1);
+        if (status == QLatin1String("running")) {
+            message[QStringLiteral("status")] = QStringLiteral("uncertain");
+            message[QStringLiteral("detail")] =
+                QStringLiteral("LlamaCode se cerró durante la ejecución. Revisá el resultado antes de repetirla.");
+            message[QStringLiteral("recoveredAt")] =
+                static_cast<double>(QDateTime::currentMSecsSinceEpoch());
+            recovered = true;
+        }
+        loaded.insert(id, message);
+    }
+    m_messages = loaded;
+    rebuildPendingMessages();
+    if (recovered && !persistMessages()) m_messageStoreReady = false;
+}
+
+bool AssistantRuntime::persistMessages() const
+{
+    QJsonArray array;
+    for (const QVariant &value : messages())
+        array.append(QJsonObject::fromVariantMap(value.toMap()));
+    QSaveFile file(messageStorePath());
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    const QJsonObject root{{QStringLiteral("version"), 1},
+                           {QStringLiteral("messages"), array}};
+    const QByteArray encoded = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    return file.write(encoded) == encoded.size() && file.commit();
 }
 
 void AssistantRuntime::loadNotifications()
@@ -324,7 +1074,9 @@ void AssistantRuntime::writeJson(QTcpSocket *socket, int code, const QVariantMap
     const QByteArray json = QJsonDocument::fromVariant(value).toJson(QJsonDocument::Compact);
     const QByteArray reason = code == 200 ? "OK" : code == 202 ? "Accepted"
         : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
-        : code == 404 ? "Not Found" : code == 413 ? "Payload Too Large" : "Error";
+        : code == 403 ? "Forbidden"
+        : code == 404 ? "Not Found" : code == 413 ? "Payload Too Large"
+        : code == 503 ? "Service Unavailable" : "Error";
     QByteArray response = "HTTP/1.1 " + QByteArray::number(code) + " " + reason + "\r\n";
     response += "Content-Type: application/json\r\n";
     response += "Cache-Control: no-store\r\n";
@@ -346,12 +1098,18 @@ void AssistantRuntime::handle(QTcpSocket *socket, const QByteArray &method,
     if (method == "GET" && p == QLatin1String("/health")) {
         writeJson(socket, 200, {{QStringLiteral("ok"), true},
                                 {QStringLiteral("assistant"), true},
-                                {QStringLiteral("listening"), listening()}});
+                                {QStringLiteral("listening"), listening()},
+                                {QStringLiteral("message_store_ready"), m_messageStoreReady}});
         return;
     }
     if (method == "GET" && p == QLatin1String("/v1/assistant/messages")) {
+        const QUrlQuery query{QUrl(path)};
+        const bool includeHistory = query.queryItemValue(QStringLiteral("include_history"))
+            == QLatin1String("1");
         writeJson(socket, 200, {{QStringLiteral("ok"), true},
-                                {QStringLiteral("messages"), pendingMessages()}});
+                                {QStringLiteral("storage_available"), m_messageStoreReady},
+                                {QStringLiteral("messages"),
+                                 includeHistory ? messages() : pendingMessages()}});
         return;
     }
     if (method == "GET" && p == QLatin1String("/v1/assistant/events")) {
@@ -374,6 +1132,91 @@ void AssistantRuntime::handle(QTcpSocket *socket, const QByteArray &method,
                                          QStringLiteral("eventId")).toString()}});
         return;
     }
+    if (method == "POST" && p == QLatin1String("/v1/proactive/events")) {
+        if (body.size() > kMaxProactiveWebhookBytes) {
+            writeError(socket, 413, QStringLiteral("webhook body too large"));
+            return;
+        }
+        if (!m_proactiveEventHandler) {
+            writeError(socket, 503, QStringLiteral("proactive webhook unavailable"));
+            return;
+        }
+        QJsonParseError parseError{};
+        const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+            writeError(socket, 400, QStringLiteral("invalid json"));
+            return;
+        }
+        const QJsonObject object = document.object();
+        static const QSet<QString> allowedFields{
+            QStringLiteral("responsibilityId"), QStringLiteral("sourceId"),
+            QStringLiteral("accountId"), QStringLiteral("resourceId"),
+            QStringLiteral("dedupeKey"), QStringLiteral("sourceVersion"),
+            QStringLiteral("occurredAtUtc"), QStringLiteral("kind"),
+            QStringLiteral("actionClass"), QStringLiteral("evidence")};
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            if (!allowedFields.contains(it.key())) {
+                writeError(socket, 400, QStringLiteral("unsupported webhook field"));
+                return;
+            }
+        }
+        static const QStringList requiredStrings{
+            QStringLiteral("responsibilityId"), QStringLiteral("sourceId"),
+            QStringLiteral("accountId"), QStringLiteral("resourceId"),
+            QStringLiteral("dedupeKey"), QStringLiteral("kind"),
+            QStringLiteral("actionClass")};
+        for (const QString &field : requiredStrings) {
+            if (!object.value(field).isString()) {
+                writeError(socket, 400, QStringLiteral("invalid webhook field"));
+                return;
+            }
+        }
+        if (!object.value(QStringLiteral("evidence")).isObject()
+            || (object.contains(QStringLiteral("sourceVersion"))
+                && !object.value(QStringLiteral("sourceVersion")).isString())
+            || (object.contains(QStringLiteral("occurredAtUtc"))
+                && !object.value(QStringLiteral("occurredAtUtc")).isString())) {
+            writeError(socket, 400, QStringLiteral("invalid webhook evidence"));
+            return;
+        }
+        const QString actionClass = object.value(QStringLiteral("actionClass")).toString();
+        if (actionClass != QLatin1String("read_only")
+            && actionClass != QLatin1String("local_analysis")) {
+            writeError(socket, 400, QStringLiteral("webhook action must be read-only"));
+            return;
+        }
+
+        const QVariantMap result = m_proactiveEventHandler(object.toVariantMap());
+        if (!result.value(QStringLiteral("ok")).toBool()) {
+            const QString error = result.value(QStringLiteral("error")).toString();
+            static const QSet<QString> safeErrors{
+                QStringLiteral("event_invalid"), QStringLiteral("evidence_too_large"),
+                QStringLiteral("invalid_event_time"), QStringLiteral("source_not_authorized"),
+                QStringLiteral("responsibility_off"), QStringLiteral("responsibility_paused"),
+                QStringLiteral("responsibility_expired"), QStringLiteral("global_agent_disabled"),
+                QStringLiteral("privacy_mode"),
+                QStringLiteral("responsibility_storage_budget_exceeded")};
+            if (!safeErrors.contains(error)) {
+                writeError(socket, 503, QStringLiteral("proactive storage unavailable"));
+                return;
+            }
+            const int status = error == QLatin1String("global_agent_disabled")
+                    || error == QLatin1String("privacy_mode")
+                ? 403 : 400;
+            writeJson(socket, status, {{QStringLiteral("ok"), false},
+                                       {QStringLiteral("error"), error}});
+            return;
+        }
+        QVariantMap response{{QStringLiteral("ok"), true}};
+        for (const QString &field : {QStringLiteral("eventId"), QStringLiteral("decision"),
+                                     QStringLiteral("reason"), QStringLiteral("jobState")}) {
+            if (result.contains(field)) response.insert(field, result.value(field));
+        }
+        const bool duplicate = result.value(QStringLiteral("duplicate")).toBool();
+        if (duplicate) response.insert(QStringLiteral("duplicate"), true);
+        writeJson(socket, duplicate ? 200 : 202, response);
+        return;
+    }
     if (method == "POST" && p == QLatin1String("/v1/assistant/messages")) {
         QJsonParseError error{};
         const QJsonDocument document = QJsonDocument::fromJson(body, &error);
@@ -384,8 +1227,9 @@ void AssistantRuntime::handle(QTcpSocket *socket, const QByteArray &method,
         const QVariantMap result = receiveMessage(document.object().toVariantMap(),
                                                    authHeader);
         if (!result.value(QStringLiteral("ok")).toBool()) {
-            writeJson(socket, result.value(QStringLiteral("error")).toString()
-                                  == QLatin1String("queue_full") ? 413 : 400, result);
+            const QString error = result.value(QStringLiteral("error")).toString();
+            writeJson(socket, error == QLatin1String("queue_full") ? 413
+                         : error == QLatin1String("storage_unavailable") ? 503 : 400, result);
             return;
         }
         writeJson(socket, result.value(QStringLiteral("duplicate")).toBool() ? 200 : 202, result);

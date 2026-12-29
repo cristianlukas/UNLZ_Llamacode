@@ -14,10 +14,60 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QUrl>
+#include "core/AuxiliaryInferenceWorker.h"
+#include "core/AuxiliaryJobScheduler.h"
+#include "core/ModelRoleRegistry.h"
 #include "core/agent/LlamaAgentBackend.h"
+#include "core/agent/MemoryStore.h"
 #include "core/agent/SubAgentRunner.h"
 #include "core/agent/DecisionJudge.h"
 #include "core/automation/DesktopComputerUse.h"
+
+class MemoryConsolidationServer final : public QTcpServer
+{
+public:
+    QByteArray responseBody;
+    QByteArray requestBody;
+    int requestCount = 0;
+
+    MemoryConsolidationServer()
+    {
+        connect(this, &QTcpServer::newConnection, this, [this]() {
+            while (hasPendingConnections()) {
+                QTcpSocket *socket = nextPendingConnection();
+                socket->setProperty("memoryRequestBuffer", QByteArray{});
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket]() {
+                    QByteArray buffer = socket->property("memoryRequestBuffer").toByteArray();
+                    buffer.append(socket->readAll());
+                    socket->setProperty("memoryRequestBuffer", buffer);
+                    const qsizetype headerEnd = buffer.indexOf("\r\n\r\n");
+                    if (headerEnd < 0 || socket->property("memoryResponded").toBool()) return;
+                    int contentLength = 0;
+                    const QList<QByteArray> headers = buffer.left(headerEnd).split('\n');
+                    for (QByteArray line : headers) {
+                        line = line.trimmed();
+                        const qsizetype colon = line.indexOf(':');
+                        if (colon > 0 && line.left(colon).trimmed().compare(
+                                "content-length", Qt::CaseInsensitive) == 0) {
+                            contentLength = line.mid(colon + 1).trimmed().toInt();
+                            break;
+                        }
+                    }
+                    if (buffer.size() < headerEnd + 4 + contentLength) return;
+                    socket->setProperty("memoryResponded", true);
+                    requestBody = buffer.mid(headerEnd + 4, contentLength);
+                    ++requestCount;
+                    const QByteArray head = QByteArrayLiteral(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ")
+                        + QByteArray::number(responseBody.size())
+                        + QByteArrayLiteral("\r\nConnection: close\r\n\r\n");
+                    socket->write(head + responseBody);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+    }
+};
 
 class AgentWireTests : public QObject
 {
@@ -27,6 +77,7 @@ private slots:
     void initTestCase();
     void googleWorkspaceReadToolsAreCataloged();
     void localReminderToolsAreCataloged();
+    void memoryRetentionIsOptInInToolSchema();
     void computerUse_asksBeforeDesktopTurnThenRunsInBackground();
     void computerUse_superAgentAndPlainChatDoNotAsk();
     void computerUse_cancelDropsTheRequest();
@@ -47,6 +98,7 @@ private slots:
     void fallsBackToTextToolsWhenServerRejectsNativeTools();
     void loopbackExternalUsesConfiguredContextWithoutProps();
     void forceTextToolsSkipsNativeToolAttempt();
+    void disabledToolCallIsRejectedAtExecution();
     void thirdIdenticalToolCallReplansWithoutExecuting();
     void stoppingDuringCompletionReleasesTurn();
     void differentProjectsRunTurnsConcurrently();
@@ -110,12 +162,14 @@ private slots:
     void completionErrorClassification_isSelective();
     void contextLimitFromError_readsVllmMessage();
     void outputTokenReservation_leavesContextHeadroom();
+    void outputTokenBudgetCapsReservation();
     void allowedOutputFromError_readsStrataAndVllm();
     void contextOverflow400KeepsNativeTools();
     void promptOverflow400CompactsInsteadOfDroppingTools();
     void sessionTitle_isBriefAndPromptDerived();
     void firstPromptTitlesAndPersistsSession();
     void startupRepairsDefaultTitleFromFirstPrompt();
+    void memoryConsolidationQueuesCpuRoleOnSessionLeaveAndHonorsPrivacy();
 };
 
 void AgentWireTests::initTestCase()
@@ -227,7 +281,9 @@ void AgentWireTests::localReminderToolsAreCataloged()
                                .value(QStringLiteral("name")).toString());
     for (const QString &name : {QStringLiteral("local_reminder_create"),
                                 QStringLiteral("local_reminder_list"),
-                                QStringLiteral("local_reminder_cancel")})
+                                QStringLiteral("local_reminder_cancel"),
+                                QStringLiteral("local_reminder_complete"),
+                                QStringLiteral("local_reminder_dismiss")})
         QVERIFY2(schemaNames.contains(name), qPrintable(name));
     for (const QJsonValue &value : LlamaAgentBackend::toolSchemas()) {
         const QJsonObject fn = value.toObject().value(QStringLiteral("function")).toObject();
@@ -239,7 +295,32 @@ void AgentWireTests::localReminderToolsAreCataloged()
                      .value(QStringLiteral("type")).toString(), QStringLiteral("string"));
         QVERIFY(parameters.value(QStringLiteral("required")).toArray()
                     .contains(QStringLiteral("due_at")));
+        QVERIFY(properties.contains(QStringLiteral("source_label")));
+        QVERIFY(properties.value(QStringLiteral("source_label")).toObject()
+                    .value(QStringLiteral("description")).toString()
+                    .contains(QStringLiteral("sin verificación independiente")));
     }
+}
+
+void AgentWireTests::memoryRetentionIsOptInInToolSchema()
+{
+    bool found = false;
+    for (const QJsonValue &value : LlamaAgentBackend::toolSchemas()) {
+        const QJsonObject function = value.toObject().value(QStringLiteral("function")).toObject();
+        if (function.value(QStringLiteral("name")).toString() != QLatin1String("memory")) continue;
+        const QJsonObject parameters = function.value(QStringLiteral("parameters")).toObject();
+        const QJsonObject properties = parameters.value(QStringLiteral("properties")).toObject();
+        const QJsonObject retention = properties.value(QStringLiteral("retention_days")).toObject();
+        QCOMPARE(retention.value(QStringLiteral("type")).toString(), QStringLiteral("integer"));
+        QCOMPARE(retention.value(QStringLiteral("minimum")).toInt(), 1);
+        QCOMPARE(retention.value(QStringLiteral("maximum")).toInt(), 3650);
+        QVERIFY(!parameters.value(QStringLiteral("required")).toArray()
+                     .contains(QStringLiteral("retention_days")));
+        QVERIFY(function.value(QStringLiteral("description")).toString()
+                    .contains(QStringLiteral("Si se omite, la memoria no vence")));
+        found = true;
+    }
+    QVERIFY(found);
 }
 
 void AgentWireTests::stablePhasePrefix_keepsSystemPromptInvariant()
@@ -385,6 +466,111 @@ void AgentWireTests::firstPromptTitlesAndPersistsSession()
     QCOMPARE(sessions.first().toObject().value(QStringLiteral("title")).toString(),
              QStringLiteral("Revisá documentación marítima"));
     QDir(store).removeRecursively();
+}
+
+void AgentWireTests::memoryConsolidationQueuesCpuRoleOnSessionLeaveAndHonorsPrivacy()
+{
+    QTemporaryDir appData;
+    QTemporaryDir project;
+    QVERIFY(appData.isValid());
+    QVERIFY(project.isValid());
+    const QByteArray oldAppData = qgetenv("LLAMACODE_AGENT_DATA_DIR");
+    struct EnvRestore {
+        QByteArray oldValue;
+        ~EnvRestore() {
+            if (oldValue.isNull()) qunsetenv("LLAMACODE_AGENT_DATA_DIR");
+            else qputenv("LLAMACODE_AGENT_DATA_DIR", oldValue);
+        }
+    } restore{oldAppData};
+    qputenv("LLAMACODE_AGENT_DATA_DIR", appData.path().toUtf8());
+
+    const QString quote = QStringLiteral(
+        "La convención del proyecto es guardar los acuerdos en español.");
+    QJsonArray candidates{QJsonObject{
+        {QStringLiteral("content"), quote},
+        {QStringLiteral("scope"), QStringLiteral("project")},
+        {QStringLiteral("type"), QStringLiteral("preference")},
+        {QStringLiteral("confidence"), 0.9},
+        {QStringLiteral("userQuote"), quote}}};
+    MemoryConsolidationServer model;
+    model.responseBody = QJsonDocument(QJsonObject{
+        {QStringLiteral("choices"), QJsonArray{QJsonObject{
+            {QStringLiteral("message"), QJsonObject{
+                {QStringLiteral("content"), QString::fromUtf8(
+                    QJsonDocument(candidates).toJson(QJsonDocument::Compact))}}}}}}})
+                                 .toJson(QJsonDocument::Compact);
+    QVERIFY(model.listen(QHostAddress(QStringLiteral("127.0.0.1"))));
+
+    ModelRoleRegistry roles;
+    QVERIFY(roles.setRole(QStringLiteral("memory_consolidation"), {
+        {QStringLiteral("model"), QStringLiteral("memory-local")},
+        {QStringLiteral("endpoint"), QStringLiteral("http://%1:%2/v1")
+                                         .arg(model.serverAddress().toString())
+                                         .arg(model.serverPort())}}));
+    AuxiliaryJobScheduler scheduler;
+    AuxiliaryInferenceWorker inference(&scheduler, &roles);
+    QSignalSpy completed(&inference, &AuxiliaryInferenceWorker::jobCompleted);
+
+    AgentContext context;
+    context.adapter = QStringLiteral("llamaagent");
+    context.cwd = project.path();
+    context.serverBaseUrl = QStringLiteral("http://127.0.0.1:1");
+    context.modelId = QStringLiteral("test");
+    LlamaAgentBackend backend;
+    backend.start(context);
+    backend.setAuxiliaryInferenceWorker(&inference);
+    HarnessMemoryModule memoryPolicy;
+    memoryPolicy.consolidateOnLeave = true;
+    backend.setMemoryPolicy(memoryPolicy);
+    backend.setApiMessagesForTest(QJsonArray{
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
+                    {QStringLiteral("content"), QStringLiteral("test")}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                    {QStringLiteral("content"), quote}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                    {QStringLiteral("content"), QStringLiteral("Entendido.")}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                    {QStringLiteral("content"), QStringLiteral("Recordá esa convención.")}}});
+    backend.setMessagesForTest({
+        QVariantMap{{QStringLiteral("role"), QStringLiteral("user")},
+                    {QStringLiteral("content"), quote}},
+        QVariantMap{{QStringLiteral("role"), QStringLiteral("assistant")},
+                    {QStringLiteral("content"), QStringLiteral("Entendido.")}}});
+
+    backend.newSession();
+    QCOMPARE(scheduler.snapshot().size(), 1);
+    QCOMPARE(scheduler.snapshot().first().toMap().value(QStringLiteral("priority")).toInt(), -100);
+    QCOMPARE(scheduler.snapshot().first().toMap().value(QStringLiteral("preferredDevice")).toString(),
+             QStringLiteral("cpu"));
+    QTRY_COMPARE_WITH_TIMEOUT(
+        scheduler.snapshot().first().toMap().value(QStringLiteral("assignedDevice")).toString(),
+        QStringLiteral("cpu"), 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(completed.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(model.requestCount, 1, 1000);
+    const QJsonArray saved = MemoryStore::recallFacts(project.path(), quote,
+                                                       QStringLiteral("project"), 10);
+    QVERIFY(!saved.isEmpty());
+    QCOMPARE(saved.first().toObject().value(QStringLiteral("content")).toString(), quote);
+
+    backend.setPrivacyModeEnabled(true);
+    const QString privateQuote = QStringLiteral(
+        "La siguiente nota no debe incorporarse a memoria durante privacidad.");
+    backend.setApiMessagesForTest(QJsonArray{
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
+                    {QStringLiteral("content"), QStringLiteral("test")}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                    {QStringLiteral("content"), privateQuote}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                    {QStringLiteral("content"), QStringLiteral("Entendido.")}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                    {QStringLiteral("content"), QStringLiteral("No la guardes.")}}});
+    backend.newSession();
+    QTest::qWait(100);
+    QCOMPARE(model.requestCount, 1);
+    QFile savedMemory(MemoryStore::jsonlPath(project.path()));
+    QVERIFY(savedMemory.open(QIODevice::ReadOnly));
+    QVERIFY(!savedMemory.readAll().contains(privateQuote.toUtf8()));
+    backend.stop();
 }
 
 void AgentWireTests::newSessionDropsPreviousEmptySession()
@@ -724,6 +910,14 @@ void AgentWireTests::outputTokenReservation_leavesContextHeadroom()
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 24577), 7935);
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(32768, 32600), 256);
     QCOMPARE(LlamaAgentBackend::outputTokenReservation(0, 100000), 32768);
+}
+
+void AgentWireTests::outputTokenBudgetCapsReservation()
+{
+    QCOMPARE(LlamaAgentBackend::applyOutputTokenBudget(32768, 512), 512);
+    QCOMPARE(LlamaAgentBackend::applyOutputTokenBudget(1024, 4096), 1024);
+    QCOMPARE(LlamaAgentBackend::applyOutputTokenBudget(1024, 0), 1024);
+    QCOMPARE(LlamaAgentBackend::applyOutputTokenBudget(0, 1), 1);
 }
 
 void AgentWireTests::allowedOutputFromError_readsStrataAndVllm()
@@ -1432,6 +1626,9 @@ private:
 class FakeTextOnlyServer : public QTcpServer
 {
 public:
+    explicit FakeTextOnlyServer(bool emitNativeToolCalls = false)
+        : m_emitNativeToolCalls(emitNativeToolCalls) {}
+
     int nativeRequests = 0;
     int textRequests = 0;
 
@@ -1462,6 +1659,31 @@ protected:
             }
             if (body.contains("\"tools\"")) {
                 ++nativeRequests;
+                if (m_emitNativeToolCalls) {
+                    if (nativeRequests == 1) {
+                        const QJsonObject function{
+                            {QStringLiteral("name"), QStringLiteral("read_file")},
+                            {QStringLiteral("arguments"),
+                             QStringLiteral("{\"path\":\"marker.txt\"}")}};
+                        const QJsonObject call{
+                            {QStringLiteral("index"), 0},
+                            {QStringLiteral("id"), QStringLiteral("disabled-read")},
+                            {QStringLiteral("type"), QStringLiteral("function")},
+                            {QStringLiteral("function"), function}};
+                        QJsonObject choice;
+                        choice.insert(QStringLiteral("delta"), QJsonObject{
+                            {QStringLiteral("tool_calls"), QJsonArray{call}}});
+                        choice.insert(QStringLiteral("finish_reason"), QStringLiteral("tool_calls"));
+                        writeSse(sock, QJsonObject{{QStringLiteral("choices"), QJsonArray{choice}}});
+                    } else {
+                        QJsonObject choice;
+                        choice.insert(QStringLiteral("delta"), QJsonObject{
+                            {QStringLiteral("content"), QStringLiteral("Análisis completado.")}});
+                        choice.insert(QStringLiteral("finish_reason"), QStringLiteral("stop"));
+                        writeSse(sock, QJsonObject{{QStringLiteral("choices"), QJsonArray{choice}}});
+                    }
+                    return;
+                }
                 writeRaw(sock, QByteArrayLiteral(
                     "HTTP/1.1 400 Bad Request\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope"));
                 return;
@@ -1477,6 +1699,8 @@ protected:
     }
 
 private:
+    bool m_emitNativeToolCalls = false;
+
     static void writeJson(QTcpSocket *sock, const QByteArray &json)
     {
         writeRaw(sock, QByteArrayLiteral("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ")
@@ -1492,6 +1716,16 @@ private:
         writeRaw(sock, QByteArrayLiteral("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ")
                        + QByteArray::number(payload.size())
                        + QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + payload);
+    }
+    static void writeSse(QTcpSocket *sock, const QJsonObject &chunk)
+    {
+        const QByteArray payload = QByteArrayLiteral("data: ")
+            + QJsonDocument(chunk).toJson(QJsonDocument::Compact)
+            + QByteArrayLiteral("\n\ndata: [DONE]\n\n");
+        writeRaw(sock, QByteArrayLiteral(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ")
+            + QByteArray::number(payload.size())
+            + QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + payload);
     }
     static void writeRaw(QTcpSocket *sock, const QByteArray &data)
     {
@@ -1542,6 +1776,50 @@ void AgentWireTests::forceTextToolsSkipsNativeToolAttempt()
     }
     QVERIFY(sawTool);
     QVERIFY(sawFinal);
+    backend.stop();
+}
+
+void AgentWireTests::disabledToolCallIsRejectedAtExecution()
+{
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    QFile marker(cwd.path() + QStringLiteral("/marker.txt"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.write("SECRET_SHOULD_NOT_BE_READ");
+    marker.close();
+
+    FakeTextOnlyServer server(true);
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("gemma-sin-tools");
+    ctx.ctxOverride = 4096;
+
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.setToolsDisabledForCurrentTurn(true);
+    QVERIFY(backend.toolSchemasForTest().isEmpty());
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Analizá el evento recibido."));
+
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 10000);
+    QVERIFY(server.nativeRequests >= 2);
+    QCOMPARE(server.textRequests, 0);
+    bool sawRefusal = false;
+    for (const QJsonValue &value : backend.apiMessagesForTest()) {
+        const QJsonObject message = value.toObject();
+        if (message.value(QStringLiteral("content")).toString().contains(
+                QStringLiteral("tool_disabled_by_turn_policy")))
+            sawRefusal = true;
+        QVERIFY(!message.value(QStringLiteral("content")).toString().contains(
+            QStringLiteral("SECRET_SHOULD_NOT_BE_READ")));
+    }
+    QVERIFY2(sawRefusal, qPrintable(QString::fromUtf8(
+        QJsonDocument(backend.apiMessagesForTest()).toJson(QJsonDocument::Compact))));
     backend.stop();
 }
 

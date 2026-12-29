@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
 #include <QtMath>
 
@@ -215,6 +216,88 @@ int ServerMonitor::gpuIndexForDevice(const QString &device)
     const auto m = re.match(device);
     if (m.hasMatch()) return m.captured(1).toInt();
     return device == QLatin1String("Metal") ? 0 : -1;
+}
+
+QString ServerMonitor::proactiveComputePlacement(const QVariantMap &buffers,
+                                                  const QStringList &effectiveArgs,
+                                                  const QString &cudaVisibleDevices,
+                                                  const QVariantList &gpuInventory)
+{
+    int gpuLayers = -1;
+    for (int i = 0; i < effectiveArgs.size(); ++i) {
+        const QString argument = effectiveArgs.at(i);
+        QString rawValue;
+        if (argument == QLatin1String("--n-gpu-layers") || argument == QLatin1String("-ngl")) {
+            if (i + 1 >= effectiveArgs.size()) continue;
+            rawValue = effectiveArgs.at(++i);
+        } else if (argument.startsWith(QLatin1String("--n-gpu-layers="))) {
+            rawValue = argument.mid(QStringLiteral("--n-gpu-layers=").size());
+        } else if (argument.startsWith(QLatin1String("-ngl="))) {
+            rawValue = argument.mid(QStringLiteral("-ngl=").size());
+        } else {
+            continue;
+        }
+        bool ok = false;
+        const int value = rawValue.toInt(&ok);
+        if (ok) gpuLayers = value;
+    }
+
+    const QString visibleText = cudaVisibleDevices.trimmed();
+    const QStringList visibleTokens = visibleText.isEmpty()
+        ? QStringList{} : visibleText.split(QLatin1Char(','), Qt::KeepEmptyParts);
+    for (const QString &token : visibleTokens)
+        if (token.trimmed().isEmpty()) return QStringLiteral("unknown");
+    QSet<int> physicalGpuIndices;
+    for (auto it = buffers.cbegin(); it != buffers.cend(); ++it) {
+        const double modelBufferMb = it.value().toMap().value(QStringLiteral("model")).toDouble();
+        if (modelBufferMb <= 0) continue;
+        if (it.key().startsWith(QLatin1String("CPU"))
+            || it.key().endsWith(QLatin1String("_Host")))
+            continue;
+        if (!it.key().startsWith(QLatin1String("CUDA"))) return QStringLiteral("unknown");
+        const int visibleIndex = gpuIndexForDevice(it.key());
+        if (visibleIndex < 0) return QStringLiteral("unknown");
+        if (!visibleText.isEmpty() && visibleIndex >= visibleTokens.size()) return QStringLiteral("unknown");
+        const QString visibleToken = visibleText.isEmpty()
+            ? QString::number(visibleIndex) : visibleTokens.at(visibleIndex).trimmed();
+        bool numericIndexOk = false;
+        const int numericIndex = visibleToken.toInt(&numericIndexOk);
+        int physicalIndex = -1;
+        if (numericIndexOk) {
+            for (const QVariant &gpuValue : gpuInventory) {
+                const QVariantMap gpu = gpuValue.toMap();
+                if (gpu.value(QStringLiteral("index")).toInt() == numericIndex) {
+                    physicalIndex = numericIndex;
+                    break;
+                }
+            }
+        } else {
+            const QString wantedUuid = visibleToken.toLower();
+            for (const QVariant &gpuValue : gpuInventory) {
+                const QVariantMap gpu = gpuValue.toMap();
+                if (gpu.value(QStringLiteral("uuid")).toString().trimmed().toLower() == wantedUuid) {
+                    physicalIndex = gpu.value(QStringLiteral("index")).toInt();
+                    break;
+                }
+            }
+        }
+        if (physicalIndex < 0) return QStringLiteral("unknown");
+        physicalGpuIndices.insert(physicalIndex);
+    }
+
+    if (gpuLayers == 0)
+        return physicalGpuIndices.isEmpty() ? QStringLiteral("cpu") : QStringLiteral("unknown");
+    if (physicalGpuIndices.isEmpty()) return QStringLiteral("unknown");
+    if (physicalGpuIndices.size() == 1) {
+        const int index = *physicalGpuIndices.cbegin();
+        if (index == 0) return QStringLiteral("gpu0");
+        if (index == 1) return QStringLiteral("gpu1");
+        return QStringLiteral("unknown");
+    }
+    if (physicalGpuIndices.size() == 2 && physicalGpuIndices.contains(0)
+        && physicalGpuIndices.contains(1))
+        return QStringLiteral("split");
+    return QStringLiteral("unknown");
 }
 
 void ServerMonitor::ingestServerLog(const QString &text)

@@ -16,6 +16,7 @@ private slots:
     void cleanup();
     void dueAtRequiresAnExplicitZoneAndFutureTime();
     void createPersistsDeduplicatesAndCancels();
+    void commitmentStatesAndDeclaredSourcePersist();
     void schedulerDeliversDueReminderOnlyOnceAcrossRestart();
 
 private:
@@ -83,6 +84,51 @@ void LocalReminderTests::createPersistsDeduplicatesAndCancels()
     QVERIFY(LocalReminderStore::takeDue(due.addSecs(1)).isEmpty());
 }
 
+void LocalReminderTests::commitmentStatesAndDeclaredSourcePersist()
+{
+    const QDateTime due = QDateTime::currentDateTimeUtc().addSecs(3600);
+    QString error;
+    const QString id = LocalReminderStore::create(
+        due.toString(Qt::ISODateWithMs), QStringLiteral("Presentar pericia"),
+        QStringLiteral("Revisar expediente"), QString(64, QLatin1Char('e')),
+        nullptr, &error, QStringLiteral("Cédula recibida el 2/12"));
+    QVERIFY2(!id.isEmpty(), qPrintable(error));
+
+    QVariantMap row = LocalReminderStore::all(&error).constFirst().toMap();
+    QCOMPARE(row.value(QStringLiteral("sourceLabel")).toString(),
+             QStringLiteral("Cédula recibida el 2/12"));
+    QCOMPARE(row.value(QStringLiteral("sourceLabelStatus")).toString(),
+             QStringLiteral("declared_not_independently_verified"));
+    QCOMPARE(row.value(QStringLiteral("commitmentState")).toString(), QStringLiteral("active"));
+
+    QVERIFY2(LocalReminderStore::complete(id, QStringLiteral("Borrador presentado"), &error),
+             qPrintable(error));
+    row = LocalReminderStore::all(&error).constFirst().toMap();
+    QCOMPARE(row.value(QStringLiteral("commitmentState")).toString(), QStringLiteral("completed"));
+    QCOMPARE(row.value(QStringLiteral("completionNote")).toString(),
+             QStringLiteral("Borrador presentado"));
+    QCOMPARE(row.value(QStringLiteral("status")).toString(), QStringLiteral("cancelled"));
+    QVERIFY(row.contains(QStringLiteral("completedAt")));
+    QVERIFY(LocalReminderStore::takeDue(due.addSecs(1), &error).isEmpty());
+    QVERIFY(LocalReminderStore::complete(id, QStringLiteral("nota repetida"), &error));
+    QVERIFY(!LocalReminderStore::dismiss(id, QStringLiteral("cambio de plan"), &error));
+
+    const QString secondId = LocalReminderStore::create(
+        due.toString(Qt::ISODateWithMs), QStringLiteral("Cobrar honorarios"), QString(),
+        QString(64, QLatin1Char('f')), nullptr, &error);
+    QVERIFY2(!secondId.isEmpty(), qPrintable(error));
+    QVERIFY(LocalReminderStore::dismiss(secondId, QStringLiteral("Ya se cobró"), &error));
+    row = LocalReminderStore::all(&error).at(1).toMap();
+    QCOMPARE(row.value(QStringLiteral("commitmentState")).toString(), QStringLiteral("dismissed"));
+    QCOMPARE(row.value(QStringLiteral("sourceLabelStatus")).toString(), QStringLiteral("unspecified"));
+    QCOMPARE(row.value(QStringLiteral("status")).toString(), QStringLiteral("cancelled"));
+
+    QString longSource(121, QLatin1Char('x'));
+    QVERIFY(LocalReminderStore::create(due.toString(Qt::ISODateWithMs),
+        QStringLiteral("Inválido"), QString(), QString(64, QLatin1Char('1')),
+        nullptr, &error, longSource).isEmpty());
+}
+
 void LocalReminderTests::schedulerDeliversDueReminderOnlyOnceAcrossRestart()
 {
     const QDateTime due = QDateTime::currentDateTimeUtc().addSecs(60);
@@ -110,6 +156,11 @@ void LocalReminderTests::schedulerDeliversDueReminderOnlyOnceAcrossRestart()
     afterRestart.setEnabled(true);
     afterRestart.evaluate(due.addSecs(3));
     QCOMPARE(restartSpy.size(), 0);
+    QCOMPARE(LocalReminderStore::all().constFirst().toMap()
+                 .value(QStringLiteral("status")).toString(), QStringLiteral("delivered"));
+    QCOMPARE(LocalReminderStore::all().constFirst().toMap()
+                 .value(QStringLiteral("commitmentState")).toString(), QStringLiteral("active"));
+    QVERIFY(LocalReminderStore::complete(id, QStringLiteral("Hecho"), &error));
     QCOMPARE(LocalReminderStore::all().constFirst().toMap()
                  .value(QStringLiteral("status")).toString(), QStringLiteral("delivered"));
 

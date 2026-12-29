@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
@@ -50,6 +51,13 @@ public:
     // Índice de GPU de un dispositivo de ggml ("CUDA1" → 1, "ROCm0" → 0); -1 si
     // es CPU/host.
     static int gpuIndexForDevice(const QString &device);
+    // Ubicación efectiva del LLM del servidor activo. Devuelve cpu/gpu0/gpu1/split
+    // sólo cuando los argumentos y buffers pueden mapearse a índices físicos de
+    // la máquina; casos ambiguos quedan como unknown para que el scheduler falle cerrado.
+    static QString proactiveComputePlacement(const QVariantMap &buffers,
+                                             const QStringList &effectiveArgs,
+                                             const QString &cudaVisibleDevices,
+                                             const QVariantList &gpuInventory);
     // nvidia-smi --query-gpu=index,name,memory.total,memory.used,memory.free,
     //   power.draw,power.limit,uuid,utilization.gpu,temperature.gpu,
     //   pcie.link.gen.current,pcie.link.width.current --format=csv,noheader,nounits

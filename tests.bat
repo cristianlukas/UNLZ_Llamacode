@@ -9,6 +9,12 @@ REM Sin 'pause' al final → seguro para correr en CI / desde scripts.
 set CFG=%1
 if "%CFG%"=="" set CFG=Debug
 
+REM Mantener la build de la app en C: y ubicar la build separada de tests
+REM en D: cuando exista. LC_TEST_BUILD_DIR permite elegir otra ruta.
+set "TEST_BUILD_DIR=%LC_TEST_BUILD_DIR%"
+if not defined TEST_BUILD_DIR if exist "D:\." set "TEST_BUILD_DIR=D:\LlamaCode-build_tests"
+if not defined TEST_BUILD_DIR set "TEST_BUILD_DIR=%~dp0build_tests"
+
 set QT_DIR=C:\Qt\6.8.3\msvc2022_64
 set CMAKE=%PROGRAMFILES%\CMake\bin\cmake.exe
 if not exist "%CMAKE%" set CMAKE=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe
@@ -37,19 +43,20 @@ if not "%COORD_RC%"=="0" (
 )
 set HELD_LOCK=1
 
-REM Build dir separado para no pisar la build del app. CMake configura una sola
-REM vez; luego ZERO_CHECK regenera sólo cuando cambian sus entradas.
-if not exist build_tests mkdir build_tests
+REM Build dir separado para no pisar la build de la app. La ubicación externa
+REM conserva espacio en el volumen de la aplicación; CMake configura una vez.
+echo [INFO] Test build directory: %TEST_BUILD_DIR%
+if not exist "%TEST_BUILD_DIR%\." mkdir "%TEST_BUILD_DIR%"
 
-if not exist build_tests\CMakeCache.txt (
-    "%CMAKE%" -S . -B build_tests -A x64 -DCMAKE_PREFIX_PATH="%QT_DIR%" ^
+if not exist "%TEST_BUILD_DIR%\CMakeCache.txt" (
+    "%CMAKE%" -S . -B "%TEST_BUILD_DIR%" -A x64 -DCMAKE_PREFIX_PATH="%QT_DIR%" ^
         -DBUILD_TESTS=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
     if errorlevel 1 ( echo. & echo === Configure FAILED === & goto :done_fail )
 ) else (
-    echo [INFO] Reusing build_tests CMake cache.
+    echo [INFO] Reusing test build CMake cache.
 )
 
-"%CMAKE%" --build build_tests --config %CFG% -- /maxcpucount:4
+"%CMAKE%" --build "%TEST_BUILD_DIR%" --config %CFG% -- /maxcpucount:4
 if errorlevel 1 ( echo. & echo === Build FAILED === & goto :done_fail )
 
 REM Los test exes necesitan las DLLs de Qt en PATH (no se hace windeployqt).
@@ -61,7 +68,7 @@ set QT_PLUGIN_PATH=%QT_DIR%\plugins
 
 echo.
 echo [INFO] ===== Running ctest (%CFG%) =====
-"%CTEST%" --test-dir build_tests -C %CFG% --output-on-failure
+"%CTEST%" --test-dir "%TEST_BUILD_DIR%" -C %CFG% --output-on-failure
 if errorlevel 1 ( echo. & echo === TESTS FAILED === & goto :done_fail )
 
 REM El runner externo de harnesses y su contrato JSONL tienen tests de Python.
@@ -71,6 +78,8 @@ python -m unittest discover -s tests -p "test_harness_matrix.py"
 if errorlevel 1 ( echo. & echo === PYTHON TESTS FAILED === & goto :done_fail )
 python -m unittest tests.test_kv_cache_ab
 if errorlevel 1 ( echo. & echo === KV CACHE A/B PYTHON TESTS FAILED === & goto :done_fail )
+python -m unittest discover -s tests -p "test_stale_test_build_cleanup.py"
+if errorlevel 1 ( echo. & echo === STORAGE CLEANUP TESTS FAILED === & goto :done_fail )
 
 echo.
 echo === All tests passed ===

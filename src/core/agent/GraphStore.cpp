@@ -1,4 +1,5 @@
 #include "GraphStore.h"
+#include "MemoryStore.h"
 
 #include <QDir>
 #include <QFile>
@@ -320,6 +321,91 @@ int inferConsolidationLinks(const QString &cwd,
             if (!result.contains(QStringLiteral("ya existe"))
                 && !result.startsWith(QStringLiteral("[graph")))
                 ++added;
+        }
+    }
+    const QString currentEpisode = MemoryStore::episodeKeyForSession(sessionId);
+    if (!currentEpisode.isEmpty()) {
+        static const QSet<QString> ignoredTerms{
+            QStringLiteral("agente"), QStringLiteral("agent"),
+            QStringLiteral("proyecto"), QStringLiteral("project"),
+            QStringLiteral("repositorio"), QStringLiteral("repository"),
+            QStringLiteral("codigo"), QStringLiteral("código"),
+            QStringLiteral("local"), QStringLiteral("para"),
+            QStringLiteral("como"), QStringLiteral("desde"),
+            QStringLiteral("cuando"), QStringLiteral("sobre"),
+            QStringLiteral("entre"), QStringLiteral("esta"),
+            QStringLiteral("este"), QStringLiteral("these"),
+            QStringLiteral("those"), QStringLiteral("with"),
+            QStringLiteral("from"), QStringLiteral("that"),
+            QStringLiteral("this"), QStringLiteral("only"),
+            QStringLiteral("must"), QStringLiteral("uses"),
+            QStringLiteral("used")};
+        const auto specificTerms = [](const QString &text) {
+            QSet<QString> result;
+            for (const QString &term : text.toLower().split(
+                     QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}_]+")),
+                     Qt::SkipEmptyParts)) {
+                if (term.size() >= 4 && !ignoredTerms.contains(term)) result.insert(term);
+            }
+            return result;
+        };
+        const QJsonArray previousEpisodes = MemoryStore::episodeFactsForGrouping(cwd, 128);
+        static const QSet<QString> groupableTypes{
+            QStringLiteral("decision"), QStringLiteral("bug"),
+            QStringLiteral("skill"), QStringLiteral("preference")};
+        for (const auto &current : facts) {
+            const QString type = norm(current.first);
+            const QString content = current.second.trimmed();
+            if (!groupableTypes.contains(type) || content.isEmpty()) continue;
+            const QSet<QString> currentTerms = specificTerms(content);
+            if (currentTerms.size() < 2) continue;
+            const QString currentHash = QString::fromLatin1(QCryptographicHash::hash(
+                (type + QLatin1Char('|') + content).toUtf8(),
+                QCryptographicHash::Sha256).toHex().left(12));
+            const QString currentEntity = QStringLiteral("memory_episode:%1:%2:%3")
+                .arg(type, currentEpisode, currentHash);
+            addEntity(cwd, currentEntity, QStringLiteral("concept"));
+
+            int linkedForFact = 0;
+            for (qsizetype i = previousEpisodes.size(); i > 0 && linkedForFact < 3; --i) {
+                const QJsonObject previous = previousEpisodes.at(i - 1).toObject();
+                const QString previousType = previous.value(QStringLiteral("type")).toString();
+                const QString previousEpisode = previous.value(QStringLiteral("episodeKey")).toString();
+                const QString previousContent = previous.value(QStringLiteral("content")).toString();
+                if (previousType != type || previousEpisode.isEmpty()
+                    || previousEpisode == currentEpisode)
+                    continue;
+                const QSet<QString> previousTerms = specificTerms(previousContent);
+                if (previousTerms.size() < 2) continue;
+                QSet<QString> shared = currentTerms;
+                shared.intersect(previousTerms);
+                if (shared.size() < 2
+                    || double(shared.size()) / qMin(currentTerms.size(), previousTerms.size()) < 0.5)
+                    continue;
+
+                const QString previousHash = QString::fromLatin1(QCryptographicHash::hash(
+                    (type + QLatin1Char('|') + previousContent).toUtf8(),
+                    QCryptographicHash::Sha256).toHex().left(12));
+                const QString previousEntity = QStringLiteral("memory_episode:%1:%2:%3")
+                    .arg(type, previousEpisode, previousHash);
+                SourceRef currentSource;
+                currentSource.path = QStringLiteral(".llamacode/memory.jsonl");
+                currentSource.kind = QStringLiteral("memory_episode");
+                currentSource.sessionId = sessionId;
+                currentSource.correlationId = correlationId;
+                SourceRef previousSource;
+                previousSource.path = QStringLiteral(".llamacode/memory.jsonl");
+                previousSource.kind = QStringLiteral("memory_episode");
+                previousSource.sessionId = previousEpisode;
+                const QString result = link(
+                    cwd, currentEntity, QStringLiteral("repeats_pattern"), previousEntity,
+                    QStringLiteral("RELATES_TO"), -1.0, QStringLiteral("consolidation"),
+                    SourceRefs{currentSource, previousSource});
+                if (result.startsWith(QStringLiteral("[relación creada"))) {
+                    ++added;
+                    ++linkedForFact;
+                }
+            }
         }
     }
     return added;

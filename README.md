@@ -180,6 +180,16 @@ validar el beneficio con benchmarks.
 La consolidación reutiliza `verify_claims`: descarta inferencias sin evidencia,
 reduce la confianza de las parciales y registra edges automáticos de tool/sesión
 para archivos tocados y relaciones decisión→bug, siempre como `unreviewed`.
+Al dejar una sesión completa puede encolar una extracción acotada en el rol
+`memory_consolidation`, con CPU y prioridad -100 por defecto, separada del modelo
+interactivo. Requiere modelo y endpoint loopback configurados; el endpoint debe
+estar ejecutándose físicamente en CPU. Modo privacidad cancela el job y descarta
+resultados tardíos. Los textos guardados siguen pasando las comprobaciones de
+cita literal o cobertura heurística del repositorio.
+Los hechos verificados guardados en el mismo proyecto pueden enlazarse entre
+episodios por solapamiento léxico acotado; esas relaciones son sugerencias
+`unreviewed`, usan hashes opacos para identificar el episodio y no implican
+equivalencia semántica.
 Ver
 [`docs/context-graph.md`](docs/context-graph.md).
 
@@ -268,9 +278,11 @@ iniciadas por el usuario siguen siendo una función separada.
   creación sin asistentes. Puede haber recordatorios personales según los ajustes
   de Calendar. El refresh token no se guarda en archivos plaintext.
 - **Recordatorios de Ingi**: se guardan en el perfil local y no envían datos a
-  servicios externos. Las notificaciones del sistema dependen de que LlamaCode
-  esté abierto y haya bandeja disponible; si la app estaba cerrada al vencer,
-  entrega el recordatorio pendiente cuando se vuelve a abrir.
+  servicios externos. Se pueden seguir como compromisos activos, completados o
+  descartados; cada uno conserva fecha y origen informado. Ese origen se muestra
+  como declaración y no se verifica independientemente. Por defecto se notifican mientras LlamaCode está abierto;
+  al activar **Agente en segundo plano** en Configuración → Sistema, el daemon de
+  inicio de sesión también entrega vencimientos con la ventana cerrada.
 - **STT/TTS cloud**: el modo Charla puede usar endpoints locales o remotos. Si se
   configura un proveedor remoto, el audio/texto viaja a ese proveedor.
 - **STT local gestionado**: si al iniciar Charla falta el modelo de voz configurado,
@@ -1128,11 +1140,24 @@ incluidos).
   acceso desde la seguridad de la cuenta Google. El estado y los gates siguientes
   están en
   [`docs/ingi-charla-openjarvis-dodaios-plan.md`](docs/ingi-charla-openjarvis-dodaios-plan.md).
-- **Recordatorios locales**: Ingi puede crear, listar y cancelar recordatorios
-  de una sola vez con fecha RFC3339 y zona explícita. No usa Calendar/Tasks ni
-  servicios externos. Se notifican mientras LlamaCode está abierto y, si vencen
-  con la app cerrada, al volver a abrirla; todavía no hay servicio residente que
-  notifique con LlamaCode cerrado.
+- **Compromisos y recordatorios locales**: Ingi puede crear, listar, cancelar,
+  completar y descartar compromisos de una sola vez con fecha RFC3339 y zona
+  explícita. La lista conserva el estado y el origen declarado; completar,
+  descartar y cancelar requieren la aprobación de escritura ya existente. Si el
+  origen no se informa, queda marcado como tal; ninguno se verifica de forma
+  independiente. No usa Calendar/Tasks ni servicios externos. Se notifican mientras LlamaCode está abierto. El modo
+  optativo **Agente en segundo plano** registra `--agent-daemon` al iniciar
+  sesión, entrega recordatorios con la ventana cerrada y conserva el perfil de
+  agente disponible; el perfil seleccionado puede usar GPU o servicios remotos.
+  En Configuración → Sistema también se puede activar un resumen diario a una
+  hora local. Se ejecuta una vez por fecha, en modo Plan/read-only, y guarda el
+  resultado en Actividad; el aviso de bandeja no revela su contenido. Está
+  desactivado por defecto. También se puede activar su lectura en voz alta; usa
+  el TTS del perfil seleccionado y no abre el micrófono ni interrumpe Charla.
+- **Push móvil Bark**: integración opcional con un servidor Bark para avisos de
+  recordatorios y resúmenes. Usa HTTPS (o localhost), guarda la clave en
+  `SecretStore` y envía contenido genérico por defecto. El usuario puede optar
+  por incluir título y detalle desde Configuración → Sistema.
 - **STT y TTS** van por endpoints **OpenAI-compat** (`/v1/audio/transcriptions`,
   `/v1/audio/speech`). Una sola ruta de código: **local** (whisper.cpp server,
   openedai-speech, piper-http en localhost, sin key) o **cloud** (URL remota +
@@ -1228,14 +1253,22 @@ incluidos).
 El agente nativo no solo lee archivos: mantiene memoria y conocimiento estructurado.
 
 - **MemoryStore por capas**: hechos durables extraídos de las conversaciones
-  (consolidación en background al terminar una fase recuperada) + memoria por proyecto en archivo.
-  Navegar, crear o abrir sesiones nunca dispara esta tarea pesada.
+  (consolidación en background al dejar una sesión o al cerrar una fase recuperada)
+  + memoria por proyecto en archivo. La inferencia de consolidación usa un rol
+  local independiente de prioridad baja, con CPU por defecto, y no bloquea el
+  servidor interactivo. Requiere configurar un endpoint loopback para ese rol;
+  modo privacidad cancela o descarta su resultado.
   Los hechos estructurados vigentes se inyectan de forma acotada al iniciar el
   agente y pueden registrar importancia, sorpresa, verificación y supersesión. El
    ranking y la poda priorizan correcciones, reglas y decisiones verificadas sin
    romper memorias JSONL creadas por versiones anteriores.
-   El mantenimiento automático se ejecuta como máximo una vez por día y deja un
-   recibo en `.llamacode/memory_maintenance.json`; `action=decay` admite `dry_run`.
+   El mantenimiento automático se encola como trabajo CPU de prioridad baja,
+   usa un único hilo del pool con prioridad mínima y se ejecuta como máximo una
+   vez por día y scope. `recallFacts` no dispara la poda. El mantenimiento es
+   determinista: redacta vencimientos y marca hechos viejos de bajo valor como
+   stale; no usa un modelo ni crea hechos. Su recibo en
+   `.llamacode/memory_maintenance.json` no guarda texto recordado y sanea recibos
+   de versiones anteriores. `action=decay` admite `dry_run`.
 - **GraphStore**: grafo de entidades/relaciones para conocimiento estructurado.
 - **Evidencia del grafo**: `CodeGraphIndexer` adjunta citas `ruta:Línea-Línea` y
   SHA-256; `graph doctor` informa fuentes obsoletas y relaciones huérfanas sin
@@ -1275,15 +1308,71 @@ El agente nativo no solo lee archivos: mantiene memoria y conocimiento estructur
 siempre disponible: mensajes con deduplicación, cola acotada, respuestas y un
 outbox persistente con cursor. El bind es loopback por defecto; LAN requiere un
 token obligatorio. Los adaptadores de Telegram, Discord o voz se conectan a
-este contrato sin obtener acceso a `ControlApi`. Ver
+este contrato sin obtener acceso a `ControlApi`. Los mensajes pendientes se
+recuperan después de un reinicio cuando el agente local queda ocioso; una
+corrida que ya había comenzado queda `uncertain` y nunca se repite sin revisión.
+Ver
 [`docs/assistant-runtime.md`](docs/assistant-runtime.md).
 
 Los perfiles avanzados pueden usar routing adaptativo de tools: recorta la
 superficie del primer turno por intención semántica y vuelve a abrirla luego;
 las intenciones ambiguas fallan abierto. `ModelRoleRegistry` agrega roles de
-modelo (`planner`, `verifier`, `embedding`, `reranker`, `stt`, `tts`, `vision`)
-con modelo preferido, fallback y límites de scheduler persistidos fuera del
-repo.
+modelo (`primary_agent`, `proactive_analysis`, `fast_agent`, `planner`,
+`verifier`, `embedding`, `reranker`, `stt`, `tts`, `vision`,
+`memory_consolidation`)
+con modelo preferido, fallback, afinidad `auto/cpu/gpu0/gpu1/split` y límites de
+scheduler persistidos fuera del repo. AuxiliaryJobScheduler reclama trabajo
+compatible por prioridad y afinidad. AuxiliaryInferenceWorker ya envía prompts
+al endpoint OpenAI-compatible local configurado para cada rol y devuelve la
+respuesta por señal, sin cambiar ni interrumpir el servidor interactivo. Sólo
+admite HTTP a una IP loopback literal, fuerza conexión directa sin proxy ni
+redirects y mantiene el prompt fuera del detalle visible en la cola. Limita la
+cola a 32 solicitudes, los prompts a 64 KiB y las respuestas a 1 MiB. La afinidad
+auto usa CPU; GPU0, GPU1 y split requieren configuración explícita. Para esos
+roles, el worker exige una muestra NVIDIA de hasta 15 s, el margen de VRAM
+libre por rol (2.048 MiB por defecto) y topes de uso (95%) y temperatura
+(85 °C) configurables; split exige los tres límites en ambas placas. La cola
+difiere si falta telemetría o capacidad. Esta admisión reduce el riesgo
+de presión de memoria, pero la afinidad sigue siendo una reserva lógica: el
+worker no inicia procesos ni impone el dispositivo dentro del servidor externo.
+La ruta de análisis proactivo tiene un rol `proactive_analysis` independiente,
+para separar el trabajo de INGI de la conversación principal. Se puede asignar a
+CPU, GPU 0, GPU 1 o split desde Configuración; `auto` usa CPU. Si ese rol no está
+configurado, mantiene compatibilidad con el rol `primary_agent`. El job durable
+reclama CPU/GPU según su política, conserva heartbeat y plazo, pasa el límite
+de salida a `max_tokens` y persiste la respuesta antes de completar el lease.
+La tarjeta de Actividad registra el rol y la afinidad solicitada; el endpoint
+externo no confirma qué dispositivo físico ejecuta el modelo.
+Modo privacidad y cancelaciones dejan el trabajo incierto para revisión. Si el
+rol local no está disponible, el despacho conserva el backend LlamaAgent. El
+prompt proactivo sigue siendo read-only y no habilita tools. El worker espera
+mientras el backend conversacional tiene un turno activo para no mezclar señales
+de finalización entre las dos corridas.
+
+Actividad → Responsabilidades también permite autorizar una watchlist de hasta
+10 repositorios públicos GitHub por objetivo. Cada seis horas consulta releases
+de `api.github.com`; establece un cursor inicial y luego detecta releases nuevas,
+sin descargar ni ejecutar código. El apagado global, Modo privacidad y la vigencia
+del grant detienen el sondeo. Las notas se guardan como contenido externo no
+confiable. Este monitor no estima compatibilidad con GPU, ni inicia descargas o
+benchmarks.
+
+Cuando INGI detecta un conflicto en Google Calendar, calcula hasta tres
+alternativas tentativas que no se superponen con los eventos consultados. Las
+presenta en Actividad como horarios UTC, aclara que no considera horarios
+laborales y no modifica Calendar.
+
+Los hechos de `MemoryStore` con vencimiento optativo se redactan al acceder y
+también mediante un barrido en CPU al iniciar la app y cada seis horas para el
+proyecto activo, los proyectos asociados a sesiones conocidas y la memoria
+personal. La poda diaria comparte esa cola CPU, corre con prioridad de hilo
+mínima y publica sólo un estado redactado en el scheduler. No ejecuta inferencia;
+la retención todavía no se hereda de cada responsabilidad de INGI.
+
+Las tarjetas de Actividad se ordenan por un score orientativo de valor, urgencia
+explícita y confianza del tipo de fuente. Cada una explica la regla aplicada; la
+interfaz la identifica como heurística no calibrada y no la usa para autorizar
+acciones.
 
 ## Maestro / supervisor (escalado)
 
@@ -1950,7 +2039,8 @@ cmake --build build --config Release --parallel
 
 ### Calidad de código
 
-- `tests.bat Debug` reutiliza `build_tests`, compila incrementalmente y corre toda la suite Qt Test; pasar `Release` sólo para validar la promoción estable.
+- `tests.bat Debug` reutiliza una build de tests separada y corre toda la suite Qt Test; pasar `Release` sólo para validar la promoción estable. Si existe D:, el árbol se crea por defecto en `D:\LlamaCode-build_tests`; `LC_TEST_BUILD_DIR` permite elegir otra ruta. Sin D:, usa `build_tests` junto al repo.
+- `python scripts/cleanup_stale_test_build_artifacts.py` informa los targets `test_*`/`qa_*` obsoletos de `build` en modo simulación. Añade `--apply` para retirarlos cuando `build/CMakeCache.txt` indique `BUILD_TESTS=OFF`; el ejecutable Debug y sus símbolos quedan preservados. Ver [`docs/storage-management.md`](docs/storage-management.md).
 - Si `clang-format` está instalado, CMake expone los targets `format` y
   `format-check` usando `.clang-format`.
 - `LC_STRICT_WARNINGS=ON` activa `/W4 /permissive-` en MSVC o
@@ -2513,6 +2603,27 @@ representados y valida todas las rutas con el mismo `WorkflowEngine` usado al ej
 El scheduler usa un companion sin UI (`--scheduler-daemon`) con lock, IPC, registro de
 inicio de sesión y heartbeat: sigue evaluando cron con la ventana cerrada, despierta
 una única instancia y auto-inicia el perfil del proceso antes de correr.
+
+El modo **Agente en segundo plano** usa `--agent-daemon`, con registro optativo de
+inicio de sesión, lock, heartbeat y bandeja. Mantiene el agente activo con el perfil
+seleccionado para procesar la cola y entregar recordatorios aunque la ventana no
+esté abierta. Desactivar la opción quita el registro de inicio; el proceso actual
+termina según el control normal de la aplicación.
+
+El resumen diario proactivo es un opt-in independiente, con horario local y
+deduplicación por fecha. Sólo consulta fuentes disponibles en modo Plan, conserva
+el resultado en Actividad y notifica sin exponer el contenido en la bandeja.
+La lectura TTS es otro opt-in y admite una franja silenciosa local propia, que
+silencia sólo la voz sin cambiar el aviso ni el resultado guardado; nunca activa
+el micrófono.
+En Actividad → Responsabilidades, las tarjetas ligan evidencia saneada con el
+resultado persistido; los trabajos pendientes se pueden posponer una hora o
+cancelar antes del claim y, una vez completadas, se pueden valorar como útiles o
+no útiles. La valoración se conserva hasta el vencimiento de la retención y no
+cambia permisos automáticamente. La aprobación de acciones externas conserva su gate
+independiente y no se concede desde esas tarjetas.
+El mapa de componentes, activación y límites está en
+[`docs/ingicharla-proactive-agent.md`](docs/ingicharla-proactive-agent.md).
 
 Benchmark incluye la suite versionada **Agent efficiency E2E v1**, con tareas
 Python, TypeScript/Node y C++ y aceptación por archivos/comandos. Esto permite

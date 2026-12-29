@@ -18,9 +18,14 @@
 #include "core/downloads/DownloadHistoryStore.h"
 #include "core/tasks/TaskScheduler.h"
 #include "core/tasks/LocalReminderStore.h"
+#include "core/tasks/AgentDaemonRegistration.h"
 #include "core/AuxiliaryJobScheduler.h"
+#include "core/AuxiliaryInferenceWorker.h"
 #include "core/ModelRoleRegistry.h"
 #include "core/assistant/AssistantRuntime.h"
+#include "core/assistant/ProactiveCoordinator.h"
+#include "core/assistant/ProactiveTechnicalSources.h"
+#include "core/notifications/BarkPushClient.h"
 #include "core/agents/AgentDefinitionStore.h"
 #include "core/agents/TriggerManager.h"
 #include "core/tasks/WorkflowRunner.h"
@@ -41,6 +46,8 @@
 #include "core/data/DataLab.h"
 #include "core/ServerMonitor.h"
 #include <QDate>
+#include <QDateTime>
+#include <QTime>
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
@@ -58,6 +65,7 @@
 #include <QNetworkRequest>
 #include <QFile>
 #include <QSettings>
+#include <QThreadPool>
 #include <QUrl>
 class QUdpSocket;
 
@@ -89,6 +97,74 @@ class AppController : public QObject
     Q_PROPERTY(ModelRoleRegistry* modelRoles READ modelRoles CONSTANT)
     Q_PROPERTY(QVariantList auxiliaryJobs READ auxiliaryJobs NOTIFY auxiliaryJobsChanged)
     Q_PROPERTY(AssistantRuntime* assistantRuntime READ assistantRuntime CONSTANT)
+    Q_PROPERTY(ProactiveCoordinator* proactiveCoordinator READ proactiveCoordinator CONSTANT)
+    Q_PROPERTY(QVariantList proactiveActivity READ proactiveActivity NOTIFY proactiveActivityChanged)
+    Q_PROPERTY(bool backgroundAgentEnabled READ backgroundAgentEnabled
+               WRITE setBackgroundAgentEnabled NOTIFY backgroundAgentChanged)
+    Q_PROPERTY(bool backgroundDailyBriefingEnabled READ backgroundDailyBriefingEnabled
+               WRITE setBackgroundDailyBriefingEnabled NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool backgroundVoiceAnnouncementsEnabled READ backgroundVoiceAnnouncementsEnabled
+               WRITE setBackgroundVoiceAnnouncementsEnabled NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool backgroundVoiceQuietHoursEnabled READ backgroundVoiceQuietHoursEnabled
+               WRITE setBackgroundVoiceQuietHoursEnabled NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString backgroundVoiceQuietHoursStart READ backgroundVoiceQuietHoursStart
+               WRITE setBackgroundVoiceQuietHoursStart NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString backgroundVoiceQuietHoursEnd READ backgroundVoiceQuietHoursEnd
+               WRITE setBackgroundVoiceQuietHoursEnd NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString backgroundDailyBriefingTime READ backgroundDailyBriefingTime
+               WRITE setBackgroundDailyBriefingTime NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(int proactiveNotificationMaxPer24h READ proactiveNotificationMaxPer24h
+               WRITE setProactiveNotificationMaxPer24h NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(int proactiveNotificationCooldownMinutes READ proactiveNotificationCooldownMinutes
+               WRITE setProactiveNotificationCooldownMinutes NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool proactiveQuietHoursEnabled READ proactiveQuietHoursEnabled
+               WRITE setProactiveQuietHoursEnabled NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString proactiveQuietHoursStart READ proactiveQuietHoursStart
+               WRITE setProactiveQuietHoursStart NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString proactiveQuietHoursEnd READ proactiveQuietHoursEnd
+               WRITE setProactiveQuietHoursEnd NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool proactiveAnalysisNotificationsEnabled
+               READ proactiveAnalysisNotificationsEnabled
+               WRITE setProactiveAnalysisNotificationsEnabled
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool backgroundBriefingNotificationsEnabled
+               READ backgroundBriefingNotificationsEnabled
+               WRITE setBackgroundBriefingNotificationsEnabled
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool proactiveAnalysisQuietHoursEnabled
+               READ proactiveAnalysisQuietHoursEnabled
+               WRITE setProactiveAnalysisQuietHoursEnabled
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString proactiveAnalysisQuietHoursStart
+               READ proactiveAnalysisQuietHoursStart
+               WRITE setProactiveAnalysisQuietHoursStart
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString proactiveAnalysisQuietHoursEnd
+               READ proactiveAnalysisQuietHoursEnd
+               WRITE setProactiveAnalysisQuietHoursEnd
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool backgroundBriefingQuietHoursEnabled
+               READ backgroundBriefingQuietHoursEnabled
+               WRITE setBackgroundBriefingQuietHoursEnabled
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString backgroundBriefingQuietHoursStart
+               READ backgroundBriefingQuietHoursStart
+               WRITE setBackgroundBriefingQuietHoursStart
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(QString backgroundBriefingQuietHoursEnd
+               READ backgroundBriefingQuietHoursEnd
+               WRITE setBackgroundBriefingQuietHoursEnd
+               NOTIFY backgroundBriefingChanged)
+    Q_PROPERTY(bool barkPushEnabled READ barkPushEnabled WRITE setBarkPushEnabled
+               NOTIFY barkPushConfigurationChanged)
+    Q_PROPERTY(QString barkPushEndpoint READ barkPushEndpoint WRITE setBarkPushEndpoint
+               NOTIFY barkPushConfigurationChanged)
+    Q_PROPERTY(bool barkPushIncludeContent READ barkPushIncludeContent
+               WRITE setBarkPushIncludeContent NOTIFY barkPushConfigurationChanged)
+    Q_PROPERTY(bool barkPushConfigured READ barkPushConfigured
+               NOTIFY barkPushConfigurationChanged)
+    Q_PROPERTY(QString barkPushStatus READ barkPushStatus
+               NOTIFY barkPushConfigurationChanged)
     Q_PROPERTY(bool tasksSchedulerEnabled READ tasksSchedulerEnabled WRITE setTasksSchedulerEnabled NOTIFY tasksSchedulerChanged)
     Q_PROPERTY(bool taskRunning READ taskRunning NOTIFY taskRunStateChanged)
     Q_PROPERTY(bool canRunTask READ canRunTask NOTIFY taskRunAvailabilityChanged)
@@ -203,6 +279,10 @@ class AppController : public QObject
     Q_PROPERTY(QString googleWorkspaceClientId READ googleWorkspaceClientId WRITE setGoogleWorkspaceClientId NOTIFY googleWorkspaceChanged)
     Q_PROPERTY(QString googleWorkspaceStatus READ googleWorkspaceStatus NOTIFY googleWorkspaceChanged)
     Q_PROPERTY(bool googleWorkspaceConnected READ googleWorkspaceConnected NOTIFY googleWorkspaceChanged)
+    Q_PROPERTY(QString googleWorkspaceAccountId READ googleWorkspaceAccountId NOTIFY googleWorkspaceChanged)
+    Q_PROPERTY(bool googleWorkspaceCanReadGmail READ googleWorkspaceCanReadGmail NOTIFY googleWorkspaceChanged)
+    Q_PROPERTY(bool googleWorkspaceCanReadCalendar READ googleWorkspaceCanReadCalendar NOTIFY googleWorkspaceChanged)
+    Q_PROPERTY(bool googleWorkspaceCanReadTasks READ googleWorkspaceCanReadTasks NOTIFY googleWorkspaceChanged)
     Q_PROPERTY(bool googleWorkspaceDraftsEnabled READ googleWorkspaceDraftsEnabled NOTIFY googleWorkspaceChanged)
     Q_PROPERTY(bool googleWorkspaceTaskCreateEnabled READ googleWorkspaceTaskCreateEnabled NOTIFY googleWorkspaceChanged)
     Q_PROPERTY(bool googleWorkspaceEventCreateEnabled READ googleWorkspaceEventCreateEnabled NOTIFY googleWorkspaceChanged)
@@ -330,6 +410,10 @@ public:
     AuxiliaryJobScheduler *auxiliaryScheduler() const { return m_auxiliaryScheduler; }
     ModelRoleRegistry *modelRoles() { return &m_modelRoles; }
     AssistantRuntime *assistantRuntime() { return &m_assistantRuntime; }
+    ProactiveCoordinator *proactiveCoordinator() { return &m_proactiveCoordinator; }
+    QVariantList proactiveActivity() const;
+    Q_INVOKABLE bool cancelProactiveAnalysis(const QString &jobId);
+    Q_INVOKABLE QVariantMap saveProactiveEvidenceToPersonalMemory(const QString &jobId);
     QVariantList auxiliaryJobs() const
     { return m_auxiliaryScheduler ? m_auxiliaryScheduler->snapshot() : QVariantList{}; }
     bool tasksSchedulerEnabled() const
@@ -948,8 +1032,25 @@ public:
     Q_INVOKABLE bool charlaProactiveDigest() const;
     Q_INVOKABLE void setCharlaProactiveDigest(bool on);
     static bool shouldOfferDailyDigest(bool enabled, bool agentMode, bool googleConnected,
+                                       bool proactiveGloballyEnabled, bool privacyModeEnabled,
                                        const QDate &lastOffered, const QDate &today);
     static QString dailyDigestPrompt(const QString &language);
+    static bool shouldQueueBackgroundBriefing(bool enabled, bool backgroundModeEnabled,
+                                              bool proactiveGloballyEnabled,
+                                              bool privacyModeEnabled,
+                                              const QDateTime &nowLocal,
+                                              const QDate &lastQueuedDate,
+                                              const QString &timeOfDay);
+    static bool shouldAnnounceBackgroundBriefingVoice(bool voiceEnabled,
+                                                       bool backgroundAgentEnabled,
+                                                       bool privacyModeEnabled,
+                                                       bool charlaActive);
+    static bool isInLocalQuietHours(const QTime &now, bool enabled,
+                                   const QString &start, const QString &end);
+    static QString backgroundBriefingMessageId(const QDate &date);
+    static QString backgroundBriefingPrompt(const QString &language,
+                                            bool googleWorkspaceConnected);
+    static int proactiveWallBudgetMs(int wallSeconds);
     Q_INVOKABLE QString charlaAgentProfileId() const;   // "" = el perfil activo
     Q_INVOKABLE void setCharlaAgentProfileId(const QString &id);
     // Reacciones de Charla a eventos del agente. Públicas para tests: el wiring
@@ -1018,6 +1119,7 @@ public:
     // corre vía runTask, marcando el resultado también en el AutomationStore.
     Q_INVOKABLE void runAutomation(const QString &automationId);
     Q_INVOKABLE QVariantMap schedulerDaemonStatus() const;
+    Q_INVOKABLE QVariantMap agentDaemonStatus() const;
     Q_INVOKABLE QString taskRunWorkLog(const QString &id) const;
     Q_INVOKABLE QVariantMap captureTaskPreview();
     Q_INVOKABLE bool clearTaskPreviewArtifacts();
@@ -1097,6 +1199,11 @@ public:
     // definidos por el rol; la ejecución efectiva queda a cargo del worker.
     Q_INVOKABLE QString enqueueModelRoleJob(const QString &roleId,
                                              const QString &detail = {});
+    // Solicita inferencia auxiliar al endpoint loopback explícito del rol.
+    // El prompt no aparece en auxiliaryJobs; la respuesta llega por señal.
+    Q_INVOKABLE QString submitModelRolePrompt(const QString &roleId,
+                                               const QString &prompt);
+    Q_INVOKABLE bool cancelModelRolePrompt(const QString &jobId);
     // Analiza una muestra con el backend activo y aplica una ficha JSON validada
     // al perfil indicado. No usa tools ni modifica el historial del agente.
     Q_INVOKABLE bool analyzePersonaStyleProfile(const QString &profileId,
@@ -1244,6 +1351,19 @@ public:
     void setGoogleWorkspaceClientId(const QString &clientId);
     QString googleWorkspaceStatus() const { return m_googleWorkspaceStatus; }
     bool googleWorkspaceConnected() const { return !m_googleAccessToken.isEmpty(); }
+    QString googleWorkspaceAccountId() const { return m_googleWorkspaceAccountId; }
+    bool googleWorkspaceCanReadGmail() const {
+        return GoogleWorkspaceSecurity::grantsCapability(
+            GoogleWorkspaceSecurity::Capability::GmailRead, m_googleGrantedScopes);
+    }
+    bool googleWorkspaceCanReadCalendar() const {
+        return GoogleWorkspaceSecurity::grantsCapability(
+            GoogleWorkspaceSecurity::Capability::CalendarEventsRead, m_googleGrantedScopes);
+    }
+    bool googleWorkspaceCanReadTasks() const {
+        return GoogleWorkspaceSecurity::grantsCapability(
+            GoogleWorkspaceSecurity::Capability::TasksRead, m_googleGrantedScopes);
+    }
     bool googleWorkspaceDraftsEnabled() const {
         return GoogleWorkspaceSecurity::grantsCapability(
             GoogleWorkspaceSecurity::Capability::GmailDraft, m_googleGrantedScopes);
@@ -1274,6 +1394,64 @@ public:
     Q_INVOKABLE QVariantMap desktopCursorState() const;
 
     bool autoStartAgentOnLaunch() const { return m_autoStartAgentOnLaunch; }
+    bool backgroundAgentEnabled() const { return m_backgroundAgentEnabled; }
+    void setBackgroundAgentEnabled(bool enabled);
+    bool backgroundDailyBriefingEnabled() const { return m_backgroundDailyBriefingEnabled; }
+    void setBackgroundDailyBriefingEnabled(bool enabled);
+    bool backgroundVoiceAnnouncementsEnabled() const { return m_backgroundVoiceAnnouncementsEnabled; }
+    void setBackgroundVoiceAnnouncementsEnabled(bool enabled);
+    bool backgroundVoiceQuietHoursEnabled() const { return m_backgroundVoiceQuietHoursEnabled; }
+    void setBackgroundVoiceQuietHoursEnabled(bool enabled);
+    QString backgroundVoiceQuietHoursStart() const { return m_backgroundVoiceQuietHoursStart; }
+    void setBackgroundVoiceQuietHoursStart(const QString &timeOfDay);
+    QString backgroundVoiceQuietHoursEnd() const { return m_backgroundVoiceQuietHoursEnd; }
+    void setBackgroundVoiceQuietHoursEnd(const QString &timeOfDay);
+    QString backgroundDailyBriefingTime() const { return m_backgroundDailyBriefingTime; }
+    void setBackgroundDailyBriefingTime(const QString &timeOfDay);
+    int proactiveNotificationMaxPer24h() const { return m_proactiveNotificationMaxPer24h; }
+    void setProactiveNotificationMaxPer24h(int count);
+    int proactiveNotificationCooldownMinutes() const { return m_proactiveNotificationCooldownMinutes; }
+    void setProactiveNotificationCooldownMinutes(int minutes);
+    bool proactiveQuietHoursEnabled() const { return m_proactiveQuietHoursEnabled; }
+    void setProactiveQuietHoursEnabled(bool enabled);
+    QString proactiveQuietHoursStart() const { return m_proactiveQuietHoursStart; }
+    void setProactiveQuietHoursStart(const QString &timeOfDay);
+    QString proactiveQuietHoursEnd() const { return m_proactiveQuietHoursEnd; }
+    void setProactiveQuietHoursEnd(const QString &timeOfDay);
+    bool proactiveAnalysisNotificationsEnabled() const
+    { return m_proactiveAnalysisNotificationsEnabled; }
+    void setProactiveAnalysisNotificationsEnabled(bool enabled);
+    bool backgroundBriefingNotificationsEnabled() const
+    { return m_backgroundBriefingNotificationsEnabled; }
+    void setBackgroundBriefingNotificationsEnabled(bool enabled);
+    bool proactiveAnalysisQuietHoursEnabled() const
+    { return m_proactiveAnalysisQuietHoursEnabled; }
+    void setProactiveAnalysisQuietHoursEnabled(bool enabled);
+    QString proactiveAnalysisQuietHoursStart() const
+    { return m_proactiveAnalysisQuietHoursStart; }
+    void setProactiveAnalysisQuietHoursStart(const QString &timeOfDay);
+    QString proactiveAnalysisQuietHoursEnd() const
+    { return m_proactiveAnalysisQuietHoursEnd; }
+    void setProactiveAnalysisQuietHoursEnd(const QString &timeOfDay);
+    bool backgroundBriefingQuietHoursEnabled() const
+    { return m_backgroundBriefingQuietHoursEnabled; }
+    void setBackgroundBriefingQuietHoursEnabled(bool enabled);
+    QString backgroundBriefingQuietHoursStart() const
+    { return m_backgroundBriefingQuietHoursStart; }
+    void setBackgroundBriefingQuietHoursStart(const QString &timeOfDay);
+    QString backgroundBriefingQuietHoursEnd() const
+    { return m_backgroundBriefingQuietHoursEnd; }
+    void setBackgroundBriefingQuietHoursEnd(const QString &timeOfDay);
+    bool barkPushEnabled() const { return m_barkPushEnabled; }
+    void setBarkPushEnabled(bool enabled);
+    QString barkPushEndpoint() const { return m_barkPushEndpoint; }
+    void setBarkPushEndpoint(const QString &endpoint);
+    bool barkPushIncludeContent() const { return m_barkPushIncludeContent; }
+    void setBarkPushIncludeContent(bool includeContent);
+    bool barkPushConfigured() const { return !m_barkPushDeviceKey.isEmpty(); }
+    QString barkPushStatus() const { return m_barkPushStatus; }
+    Q_INVOKABLE bool setBarkPushDeviceKey(const QString &deviceKey);
+    Q_INVOKABLE void clearBarkPushDeviceKey();
     bool agentStartWithServer() const { return m_agentStartWithServer; }
     void setAgentStartWithServer(bool on);
     static bool shouldAutoStartAgentOnReady(bool enabled, bool serverReady, bool agentRunning,
@@ -1852,12 +2030,21 @@ signals:
     void agentTeacherChanged();
     void agentAuxiliaryChanged();
     void auxiliaryJobsChanged();
+    void proactiveActivityChanged();
+    void modelRoleJobCompleted(const QString &jobId, const QString &roleId,
+                               const QString &response);
+    void modelRoleJobFailed(const QString &jobId, const QString &roleId,
+                            const QString &reason);
+    void modelRoleJobRejected(const QString &roleId, const QString &reason);
     void mailAutoSendChanged();
     void googleWorkspaceChanged();
     void localReminderNotificationRequested(const QString &title, const QString &body);
     void hitlDestructiveChanged();
     void desktopIndicatorChanged();
     void autoStartAgentOnLaunchChanged();
+    void backgroundAgentChanged();
+    void backgroundBriefingChanged();
+    void barkPushConfigurationChanged();
     void gatewayChanged();
     void lanClientsChanged();
     void lanServersChanged();
@@ -1984,9 +2171,35 @@ private:
     TaskScheduler    *m_scheduler = nullptr;
     LocalReminderScheduler *m_localReminderScheduler = nullptr;
     AuxiliaryJobScheduler *m_auxiliaryScheduler = nullptr;
+    AuxiliaryInferenceWorker *m_auxiliaryInferenceWorker = nullptr;
     ModelRoleRegistry m_modelRoles;
     AssistantRuntime m_assistantRuntime;
+    ProactiveCoordinator m_proactiveCoordinator;
+    QTimer *m_proactiveDispatchTimer = nullptr;
+    QTimer *m_memoryRetentionTimer = nullptr;
+    bool m_memoryRetentionSweepInFlight = false;
+    QString m_memoryRetentionSweepJobId;
+    QThreadPool m_memoryMaintenancePool;
+    QTimer *m_proactiveLeaseHeartbeatTimer = nullptr;
+    QTimer *m_proactiveWorkBudgetTimer = nullptr;
+    QTimer *m_proactiveGooglePollTimer = nullptr;
+    bool m_proactiveGooglePollInFlight = false;
+    QTimer *m_proactiveTechnicalPollTimer = nullptr;
+    bool m_proactiveTechnicalPollInFlight = false;
+    QTimer *m_proactiveLocalFilePollTimer = nullptr;
+    bool m_proactiveLocalFilePollInFlight = false;
+    QThreadPool m_proactiveLocalFilePollPool;
+    QHash<QString, QString> m_proactiveQueuedLeases;
+    QHash<QString, QString> m_proactiveQueuedAuxiliaryRoles;
+    QHash<QString, QString> m_proactiveQueuedAuxiliaryPlacements;
+    QString m_activeProactiveJobId;
+    QString m_activeProactiveLeaseToken;
+    QString m_activeProactiveAuxiliaryRequestId;
+    BarkPushClient m_barkPushClient;
     QString m_activeAssistantMessageId;
+    QString m_activeAssistantMessageSource;
+    bool m_activeAssistantMessageReadOnly = false;
+    bool m_activeAssistantMessageToolsDisabled = false;
     // Task en ejecución (para marcar lastRun ok al terminar el turno).
     QString  m_runningTaskId;
     // Automatización que disparó la corrida actual (si vino del scheduler/UI de
@@ -2066,6 +2279,27 @@ private:
     // El agente fue auto-iniciado por el scheduler → apagarlo al terminar el turno.
     bool     m_scheduledAutoStop = false;
     void dispatchPendingScheduledTask();
+    void dispatchAssistantMessages();
+    void dispatchProactiveCharlaDigest(const QString &prompt);
+    void cancelProactiveCharlaDigest();
+    void enqueueNextProactiveAnalysis(const QString &preferredJobId = QString());
+    QVariantMap effectiveProactiveDeliveryChannels(const QVariantMap &message) const;
+    void deliverProactiveChannels(const QString &messageId, const QString &response);
+    QString proactiveComputePlacement() const;
+    void updateProactiveDispatchState();
+    void stopProactiveWork(const QString &reason);
+    void stopActiveProactiveWork(const QString &reason);
+    void finishActiveProactiveJob(bool success, const QString &detail);
+    void finishAuxiliaryProactiveMessage(const QString &requestId, bool success,
+                                         const QString &response, const QString &detail);
+    void pollGoogleProactiveSources();
+    void pollProactiveTechnicalSources();
+    void pollProactiveLocalFiles();
+    void evaluateBackgroundBriefing();
+    void stopActiveBackgroundBriefing(const QString &reason);
+    void sweepExpiredAgentMemory();
+    void restoreAssistantMessagePolicy();
+    void cancelQueuedBackgroundBriefings();
     // Maneja el fin de turno del agente (marca lastRun, apaga si fue auto-iniciado).
     void onAgentTurnFinished();
     void startOrRestoreTaskWorkflow(const QVariantMap &task);
@@ -2315,6 +2549,9 @@ private:
     bool m_charlaProfileSwapped = false;
     // Turno dicho mientras el agente todavía arrancaba: se manda al quedar listo.
     QString m_charlaPendingTranscript;
+    bool m_charlaPendingProactiveDigest = false;
+    bool m_charlaProactiveDigestTurnActive = false;
+    quint64 m_charlaProactiveDigestGeneration = 0;
     // Aprobación de tool esperando un "sí"/"no" hablado (payload de
     // toolApprovalNeeded). Vacío = no hay pregunta abierta.
     QVariantMap m_charlaPendingApproval;
@@ -2489,6 +2726,7 @@ private:
     QTimer *m_googleWorkspaceRefreshTimer = nullptr;
     QString m_googleWorkspaceClientId;
     QString m_googleWorkspaceStatus;
+    QString m_googleWorkspaceAccountId;
     QString m_googleAccessToken;                 // efímero, sólo memoria
     QString m_googleRefreshToken;                // memoria o keyring/DPAPI
     QStringList m_googleGrantedScopes;
@@ -2499,6 +2737,33 @@ private:
     bool        m_desktopTaskIndicatorActive = false;
     QString     m_desktopAgentAction;
     bool        m_autoStartAgentOnLaunch = false; // arrancar agente al abrir la app (tasks por horario)
+    bool        m_backgroundAgentEnabled = false;
+    bool        m_backgroundDailyBriefingEnabled = false;
+    bool        m_backgroundVoiceAnnouncementsEnabled = false;
+    bool        m_backgroundVoiceQuietHoursEnabled = false;
+    QString     m_backgroundVoiceQuietHoursStart = QStringLiteral("22:00");
+    QString     m_backgroundVoiceQuietHoursEnd = QStringLiteral("08:00");
+    QString     m_backgroundDailyBriefingTime = QStringLiteral("08:00");
+    int         m_proactiveNotificationMaxPer24h = 6;
+    int         m_proactiveNotificationCooldownMinutes = 15;
+    bool        m_proactiveQuietHoursEnabled = false;
+    QString     m_proactiveQuietHoursStart = QStringLiteral("22:00");
+    QString     m_proactiveQuietHoursEnd = QStringLiteral("08:00");
+    bool        m_proactiveAnalysisNotificationsEnabled = true;
+    bool        m_backgroundBriefingNotificationsEnabled = true;
+    bool        m_proactiveAnalysisQuietHoursEnabled = false;
+    QString     m_proactiveAnalysisQuietHoursStart = QStringLiteral("22:00");
+    QString     m_proactiveAnalysisQuietHoursEnd = QStringLiteral("08:00");
+    bool        m_backgroundBriefingQuietHoursEnabled = false;
+    QString     m_backgroundBriefingQuietHoursStart = QStringLiteral("22:00");
+    QString     m_backgroundBriefingQuietHoursEnd = QStringLiteral("08:00");
+    bool        m_agentDaemonProcess = false;
+    QTimer     *m_backgroundBriefingTimer = nullptr;
+    bool        m_barkPushEnabled = false;
+    QString     m_barkPushEndpoint;
+    QString     m_barkPushDeviceKey;
+    bool        m_barkPushIncludeContent = false;
+    QString     m_barkPushStatus;
     bool        m_agentStartWithServer = false;   // arrancar agente cuando el server queda listo
 
     // Gateway (proxy Anthropic/OpenAI + auto-load)

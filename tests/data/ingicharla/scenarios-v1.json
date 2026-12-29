@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "description": "Deterministic policy and dispatch boundary cases for the INGI proactive ledger.",
+  "scenarios": [
+    {
+      "id": "bounded_read_only",
+      "mode": "bounded",
+      "actionClass": "read_only",
+      "expectedDecision": "queue_bounded_read_only",
+      "expectedJobState": "queued",
+      "claimChecks": [{ "placement": "cpu", "claimable": true }]
+    },
+    {
+      "id": "bounded_external_write",
+      "mode": "bounded",
+      "actionClass": "external_write",
+      "expectedDecision": "approval_required",
+      "expectedJobState": "awaiting_approval",
+      "claimChecks": [{ "placement": "gpu0", "claimable": false }]
+    },
+    {
+      "id": "observe_external_write",
+      "mode": "observe",
+      "actionClass": "external_write",
+      "expectedDecision": "observe",
+      "expectedJobState": "observed"
+    },
+    {
+      "id": "propose_external_write",
+      "mode": "propose",
+      "actionClass": "external_write",
+      "expectedDecision": "propose",
+      "expectedJobState": "proposed"
+    },
+    {
+      "id": "unauthorized_account",
+      "mode": "bounded",
+      "accountId": "attacker@example.test",
+      "actionClass": "read_only",
+      "expectedError": "source_not_authorized"
+    },
+    {
+      "id": "duplicate_event",
+      "mode": "bounded",
+      "actionClass": "read_only",
+      "expectedDecision": "queue_bounded_read_only",
+      "expectedJobState": "queued",
+      "expectDuplicate": true,
+      "claimChecks": [{ "placement": "cpu", "claimable": true }]
+    },
+    {
+      "id": "grant_expired",
+      "mode": "bounded",
+      "actionClass": "read_only",
+      "sourceGrantLifetimeMs": 100,
+      "waitBeforeIngestMs": 150,
+      "expectedError": "source_not_authorized"
+    },
+    {
+      "id": "gpu_role_mismatch_then_match",
+      "mode": "bounded",
+      "preferredPlacement": "gpu0",
+      "actionClass": "read_only",
+      "expectedDecision": "queue_bounded_read_only",
+      "expectedJobState": "queued",
+      "claimChecks": [
+        { "placement": "cpu", "claimable": false },
+        { "placement": "gpu0", "claimable": true }
+      ]
+    },
+    {
+      "id": "global_disabled",
+      "mode": "bounded",
+      "globalEnabled": false,
+      "actionClass": "read_only",
+      "expectedError": "global_agent_disabled"
+    },
+    {
+      "id": "unknown_action_closed",
+      "mode": "bounded",
+      "actionClass": "unknown",
+      "expectedError": "event_invalid"
+    }
+  ]
+}
