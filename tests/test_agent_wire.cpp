@@ -109,6 +109,7 @@ private slots:
     void rereadNeverLosesFileContent();
     void disabledToolIsNotExecuted_data();
     void disabledToolIsNotExecuted();
+    void toolCallInsideReasoningIsAskedAgain();
     void toolResultVisibilityNeedsExactContent();
     void reasoningLoopRetriesInsteadOfEndingTurn_data();
     void reasoningLoopRetriesInsteadOfEndingTurn();
@@ -386,19 +387,19 @@ void AgentWireTests::disabledToolIsNotExecuted_data()
     QTest::newRow("habilitada") << false;  // control: la llamada sí se ejecutaría
 }
 
-void AgentWireTests::disabledToolIsNotExecuted()
+// Corre un pedido contra un servidor SSE que contesta replies en orden (la última se
+// repite) y devuelve los cuerpos de los pedidos que recibió.
+static QList<QByteArray> runScriptedTurn(LlamaAgentBackend &backend, const QString &cwd,
+                                         const QList<QJsonObject> &replies)
 {
-    QFETCH(bool, disabled);
-    QTemporaryDir cwd;
-    QVERIFY(cwd.isValid());
     QList<QByteArray> bodies;
     QTcpServer server;
-    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
-    connect(&server, &QTcpServer::newConnection, this, [&]() {
+    if (!server.listen(QHostAddress::LocalHost, 0)) return bodies;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
         QTcpSocket *sock = server.nextPendingConnection();
         auto buf = std::make_shared<QByteArray>();
-        connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
-        connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+        QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        QObject::connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
             buf->append(sock->readAll());
             const int headerEnd = buf->indexOf("\r\n\r\n");
             if (headerEnd < 0) return;
@@ -414,39 +415,90 @@ void AgentWireTests::disabledToolIsNotExecuted()
                 sock->disconnectFromHost();
                 return;
             }
+            const QJsonObject delta = replies.at(qMin(bodies.size(), replies.size() - 1));
             bodies.append(body);
-            const QByteArray data = bodies.size() == 1
-                ? QByteArray("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\","
-                             "\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":"
-                             "\"{\\\"path\\\":\\\"x.txt\\\",\\\"content\\\":\\\"hola\\\"}\"}}]},"
-                             "\"finish_reason\":\"tool_calls\"}]}\n\n")
-                : QByteArray("data: {\"choices\":[{\"delta\":{\"content\":\"Listo.\"},"
-                             "\"finish_reason\":\"stop\"}]}\n\n");
-            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-                        + data + "data: [DONE]\n\n");
+            const QJsonObject chunk{{QStringLiteral("choices"), QJsonArray{QJsonObject{
+                {QStringLiteral("delta"), delta},
+                {QStringLiteral("finish_reason"), delta.contains(QStringLiteral("tool_calls"))
+                     ? QStringLiteral("tool_calls") : QStringLiteral("stop")}}}}};
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: "
+                        + QJsonDocument(chunk).toJson(QJsonDocument::Compact)
+                        + "\n\ndata: [DONE]\n\n");
             sock->disconnectFromHost();
         });
     });
     AgentContext ctx;
     ctx.adapter = QStringLiteral("llamaagent");
-    ctx.cwd = cwd.path();
+    ctx.cwd = cwd;
     ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
     ctx.modelId = QStringLiteral("test-model");
     ctx.ctxOverride = 65536;
     ctx.externalEndpoint = true;
-
-    LlamaAgentBackend backend;
     backend.setEphemeralSessions(true);
     backend.setApprovalPolicy(QStringLiteral("super"));
-    if (disabled) backend.setDisabledTools({QStringLiteral("write_file")});
     backend.start(ctx);
     QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
     backend.sendMessage(QStringLiteral("Escribí el archivo."));
-    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1 && !backend.isBusy(), 10000);
+    QElapsedTimer timer;
+    timer.start();
+    while ((finished.isEmpty() || backend.isBusy()) && timer.elapsed() < 10000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    backend.stop();
+    return bodies;
+}
+
+static QJsonObject writeFileDelta()
+{
+    return {{QStringLiteral("tool_calls"), QJsonArray{QJsonObject{
+        {QStringLiteral("index"), 0}, {QStringLiteral("id"), QStringLiteral("c1")},
+        {QStringLiteral("type"), QStringLiteral("function")},
+        {QStringLiteral("function"), QJsonObject{
+            {QStringLiteral("name"), QStringLiteral("write_file")},
+            {QStringLiteral("arguments"), QStringLiteral(R"({"path":"x.txt","content":"hola"})")}}}}}}};
+}
+
+void AgentWireTests::disabledToolIsNotExecuted()
+{
+    QFETCH(bool, disabled);
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    LlamaAgentBackend backend;
+    if (disabled) backend.setDisabledTools({QStringLiteral("write_file")});
+    const QList<QByteArray> bodies = runScriptedTurn(backend, cwd.path(), {
+        writeFileDelta(), {{QStringLiteral("content"), QStringLiteral("Listo.")}}});
     QVERIFY(bodies.size() >= 2);
     QCOMPARE(QFile::exists(cwd.path() + QStringLiteral("/x.txt")), !disabled);
     QCOMPARE(bodies.at(1).contains("apagada en este perfil"), disabled);
-    backend.stop();
+}
+
+void AgentWireTests::toolCallInsideReasoningIsAskedAgain()
+{
+    const QString call = QStringLiteral(
+        "<tool_call>\n<function=write_file>\n<parameter=content>\nhola\n</parameter>\n"
+        "</function>\n</tool_call>");
+    QVERIFY(LlamaAgentBackend::toolCallLeftInReasoning(QStringLiteral("Pienso.\n") + call + "\n")
+                .startsWith(QLatin1String("<function=write_file>")));
+    // Mencionarla y seguir pensando no es haberla dejado ahí.
+    QVERIFY(LlamaAgentBackend::toolCallLeftInReasoning(call + QStringLiteral("\nNo, mejor no.")).isEmpty());
+    QVERIFY(LlamaAgentBackend::toolCallLeftInReasoning(QStringLiteral("Ya terminé.")).isEmpty());
+
+    const QJsonObject stray{{QStringLiteral("reasoning_content"), QStringLiteral("Lo arreglo.\n") + call}};
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    LlamaAgentBackend backend;
+    backend.setThinkingEnabled(true);
+    const QList<QByteArray> bodies = runScriptedTurn(backend, cwd.path(), {
+        stray, writeFileDelta(), {{QStringLiteral("content"), QStringLiteral("Listo.")}}});
+    QCOMPARE(bodies.size(), 3);
+    QVERIFY(bodies.at(1).contains("dentro del razonamiento"));
+    QVERIFY(QFile::exists(cwd.path() + QStringLiteral("/x.txt")));
+
+    // Con tope: si insiste, el turno termina igual.
+    QTemporaryDir cwd2;
+    LlamaAgentBackend stubborn;
+    stubborn.setThinkingEnabled(true);
+    QCOMPARE(runScriptedTurn(stubborn, cwd2.path(), {stray}).size(), 3);
+    QVERIFY(!QFile::exists(cwd2.path() + QStringLiteral("/x.txt")));
 }
 
 // Al releer un archivo sin cambios, el aviso remitía a la lectura vieja y la poda

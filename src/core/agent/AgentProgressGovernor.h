@@ -43,8 +43,11 @@ public:
     // misma tanda cuentan como UN paso sin avance: releer cuatro archivos juntos
     // antes de editar no son cuatro vueltas del bucle.
     void beginBatch() { m_inBatch = true; m_batchReadCounted = false; }
+    // contextLost: la lectura repite algo ya leído que se fue de la conversación
+    // (poda o compactación). Releerlo es necesario, así que no suma ni resta; con
+    // tope por archivo entre escrituras, para que compactar y releer no sea infinito.
     Decision record(const QString &tool, const QString &arguments,
-                    bool ok, const QString &result, bool isWrite);
+                    bool ok, const QString &result, bool isWrite, bool contextLost = false);
 
     static QString semanticKey(const QString &tool, const QString &arguments);
 
@@ -55,6 +58,8 @@ private:
     int m_replans = 0;
     bool m_inBatch = false;
     bool m_batchReadCounted = false;
+    static constexpr int kMaxLostRereads = 2;
+    QHash<QString, int> m_lostRereads;
     QSet<QString> m_evidence;
     QSet<QString> m_semanticSuccess;
     QSet<QString> m_exactWriteSuccess;

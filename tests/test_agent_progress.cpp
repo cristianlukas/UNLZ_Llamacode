@@ -17,6 +17,8 @@ private slots:
     void sameContentUnderNewNameIsNotProgress();
     void renameLoopStopsAtDistinctWriteCeiling();
     void rereadsInOneResponseCountOnce();
+    void rereadAfterContextLossIsNeutral();
+    void differentEditsWithSameNoticeAreProgress();
 };
 
 void AgentProgressTests::semanticVariantsCollapse()
@@ -211,6 +213,45 @@ void AgentProgressTests::rereadsInOneResponseCountOnce()
     w.beginBatch();
     w.record("list_dir", R"({"path":".."})", false, "[fuera del proyecto]", false);
     QCOMPARE(w.record("list_dir", R"({"path":".."})", false, "[fuera del proyecto]", false).stagnant, 2);
+}
+
+void AgentProgressTests::rereadAfterContextLossIsNeutral()
+{
+    AgentProgressGovernor g({8, 16, 3, 4});
+    auto read = [&](bool lost) {
+        g.beginBatch();
+        return g.record("read_file", R"({"path":"a.py"})", true, "contenido", false, lost);
+    };
+    const int credits = read(false).credits;
+    for (int i = 0; i < 2; ++i) {
+        const auto d = read(true);
+        QCOMPARE(d.stagnant, 0);
+        QCOMPARE(d.credits, credits);
+        QVERIFY(!d.progress);
+    }
+    QCOMPARE(read(true).stagnant, 1);   // tope: compactar y releer no es infinito
+    g.record("edit_file", R"({"path":"b.py","old_string":"x","new_string":"y"})",
+             true, "[editado]", true);
+    QCOMPARE(read(true).stagnant, 0);   // hubo un cambio real: se renueva
+    QCOMPARE(read(false).stagnant, 1);  // si sigue a la vista, cuenta como siempre
+}
+
+void AgentProgressTests::differentEditsWithSameNoticeAreProgress()
+{
+    AgentProgressGovernor g({8, 16, 3, 4});
+    auto edit = [&](const char *from, const char *to, const char *sha) {
+        return g.record("edit_file",
+                        QStringLiteral(R"({"path":"a.py","old_string":"%1","new_string":"%2","expected_sha256":"%3"})")
+                            .arg(from, to, sha),
+                        true, "[editado 1 reemplazo(s) en a.py]", true);
+    };
+    QVERIFY(edit("a", "b", "1").progress);
+    QVERIFY(edit("c", "d", "2").progress);
+    QVERIFY(edit("e", "f", "3").progress);
+    // Ir y volver con el mismo cambio sigue siendo un bucle.
+    QCOMPARE(edit("a", "b", "4").stagnant, 1);
+    QCOMPARE(edit("c", "d", "5").stagnant, 2);
+    QCOMPARE(edit("e", "f", "6").action, AgentProgressGovernor::Replan);
 }
 
 QTEST_MAIN(AgentProgressTests)

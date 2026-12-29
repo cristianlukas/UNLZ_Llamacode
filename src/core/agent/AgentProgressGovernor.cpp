@@ -32,6 +32,7 @@ void AgentProgressGovernor::reset(const QString &objective)
     m_replans = 0;
     m_inBatch = false;
     m_batchReadCounted = false;
+    m_lostRereads.clear();
     m_evidence.clear();
     m_semanticSuccess.clear();
     m_exactWriteSuccess.clear();
@@ -95,7 +96,8 @@ QString AgentProgressGovernor::semanticKey(const QString &tool, const QString &a
 }
 
 AgentProgressGovernor::Decision AgentProgressGovernor::record(
-    const QString &tool, const QString &arguments, bool ok, const QString &result, bool isWrite)
+    const QString &tool, const QString &arguments, bool ok, const QString &result, bool isWrite,
+    bool contextLost)
 {
     Decision d;
     d.semanticKey = semanticKey(tool, arguments);
@@ -111,8 +113,15 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         if (m_expectedArtifacts.contains(exactWriteTarget))
             m_completedArtifacts.insert(exactWriteTarget);
     }
-    const QByteArray evidenceBytes = (d.semanticKey + QLatin1Char('|')
+    QByteArray evidenceBytes = (d.semanticKey + QLatin1Char('|')
         + result.trimmed().left(4096)).toUtf8();
+    if (ok && isWrite) {
+        // "[editado 1 reemplazo(s) en x]" es igual para dos ediciones distintas: lo
+        // que las distingue es el cambio pedido, no el aviso.
+        QJsonObject change = parsedArgs;
+        change.remove(QStringLiteral("expected_sha256"));
+        evidenceBytes += '|' + QJsonDocument(change).toJson(QJsonDocument::Compact);
+    }
     const QString evidence = QString::fromLatin1(
         QCryptographicHash::hash(evidenceBytes, QCryptographicHash::Sha256).toHex());
     const bool newEvidence = ok && !result.trimmed().isEmpty() && !m_evidence.contains(evidence);
@@ -155,7 +164,10 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
     if (d.progress) {
         m_evidence.insert(evidence);
         m_semanticSuccess.insert(d.semanticKey);
-        if (isWrite) m_exactWriteSuccess.insert(exactWriteTarget);
+        if (isWrite) {
+            m_exactWriteSuccess.insert(exactWriteTarget);
+            m_lostRereads.clear();
+        }
         m_stagnant = 0;
         m_credits = qMin(m_policy.maxCredits, m_credits + 2);
         d.reason = QStringLiteral("evidencia nueva");
@@ -166,6 +178,15 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         m_credits -= 2;
         d.repeatedFailure = true;
         d.reason = QStringLiteral("acción fallida ya intentada (bucle)");
+    } else if (ok && !isWrite && contextLost
+               && m_lostRereads.value(d.semanticKey) < kMaxLostRereads) {
+        ++m_lostRereads[d.semanticKey];
+        d.credits = m_credits;
+        d.stagnant = m_stagnant;
+        d.reason = QStringLiteral("relectura: ya no estaba en la conversación");
+        d.objectiveSatisfied = !m_expectedArtifacts.isEmpty()
+            && m_completedArtifacts.size() == m_expectedArtifacts.size();
+        return d;
     } else if (ok && !isWrite && m_inBatch && m_batchReadCounted) {
         // Otra lectura repetida de la misma tanda: ya se contó.
         d.credits = m_credits;

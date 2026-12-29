@@ -226,6 +226,20 @@ bool LlamaAgentBackend::reasoningExhaustedOutput(const QString &finishReason,
         && content.trimmed().isEmpty();
 }
 
+QString LlamaAgentBackend::toolCallLeftInReasoning(const QString &reasoning)
+{
+    QString text = reasoning.trimmed();
+    if (!text.endsWith(QLatin1String("</tool_call>"))
+        && !text.endsWith(QLatin1String("</function>")))
+        return {};
+    int start = text.lastIndexOf(QLatin1String("<tool_call>"));
+    if (start < 0) start = text.lastIndexOf(QLatin1String("<function="));
+    if (start < 0) return {};
+    text = text.mid(start);
+    text.remove(QStringLiteral("<tool_call>")).remove(QStringLiteral("</tool_call>"));
+    return text.trimmed();
+}
+
 int LlamaAgentBackend::recentTailStart(const QJsonArray &messages, int head, int tailTokens)
 {
     int keepFrom = messages.size();
@@ -4826,6 +4840,33 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             runCompletion();
             return;
         }
+        // Escribió la acción dentro del razonamiento: no se ejecutó nada y cerrar acá
+        // daba la tarea por terminada (T52: el arreglo final de Luna nunca se aplicó).
+        // No se ejecuta desde el razonamiento; se le pide que la emita de verdad.
+        const QString strayCall = apiContent.trimmed().isEmpty()
+            ? toolCallLeftInReasoning(m_streamReason) : QString();
+        if (!strayCall.isEmpty() && m_reasoningLengthRetries < kMaxReasoningLoopRetries) {
+            ++m_reasoningLengthRetries;
+            emit logAppended(QStringLiteral(
+                "[turn] llamada a tool dentro del razonamiento; reintento %1 de %2\n")
+                                 .arg(m_reasoningLengthRetries).arg(kMaxReasoningLoopRetries));
+            AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("failure"),
+                                  QJsonObject{{QStringLiteral("reason"),
+                                               QStringLiteral("tool_call_in_reasoning")},
+                                              {QStringLiteral("callChars"), strayCall.size()}});
+            closeAssistantBubble();
+            QString prompt = QStringLiteral(
+                "Escribiste la llamada a la herramienta dentro del razonamiento, así que no se "
+                "ejecutó y nada cambió. Si sigue siendo lo que corresponde, emitila ahora como "
+                "llamada real, sin volver a analizar la tarea.");
+            if (strayCall.size() <= 12000)
+                prompt += QStringLiteral(" Era esta:\n<<<\n%1\n>>>").arg(strayCall);
+            appendApiMessage(QJsonObject{
+                {QStringLiteral("role"), QStringLiteral("user")},
+                {QStringLiteral("content"), prompt}});
+            runCompletion();
+            return;
+        }
         // No se encontró una llamada completa ni queda una continuación
         // automática: no transportar texto parcial a otra respuesta/turno.
         m_textToolContinuationPrefix.clear();
@@ -6532,6 +6573,7 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
     // pero SÓLO si lo entregado sigue entero en la conversación y es del turno
     // actual: tras una poda, una compactación o un pedido nuevo va de nuevo completo.
     bool dedup = false;
+    bool rereadAfterLoss = false;
     QString deliveredReadKey;
     if (m_contextPolicy.readDedup && name == QLatin1String("read_file") && ok) {
         const QString rel = result.value(QStringLiteral("readRel")).toString();
@@ -6549,6 +6591,7 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                             .arg(rel);
                 dedup = true;
             } else {
+                rereadAfterLoss = prior.key == key;
                 m_deliveredReads.remove(rel);
                 deliveredReadKey = key;
             }
@@ -6638,7 +6681,7 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                                  m_textToolFallback ? budgetTextToolOutput(name, contextResult)
                                                     : contextResult});
     const AgentProgressGovernor::Decision progress = m_progressGovernor.record(
-        name, executedArgs, ok, res, isWrite || externalWrite);
+        name, executedArgs, ok, res, isWrite || externalWrite, rereadAfterLoss);
     if (progress.progress) ++m_progressEvents; else ++m_stagnationEvents;
     AgentEventLog::append(m_cwd, m_sessionId,
                           progress.progress ? QStringLiteral("progress")

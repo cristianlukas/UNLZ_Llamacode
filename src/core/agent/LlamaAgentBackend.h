@@ -410,6 +410,9 @@ public:
     static constexpr int kMaxReasoningLoopRetries = 2;
     // El modelo gastó todo max_tokens pensando y no llegó a responder.
     static bool reasoningExhaustedOutput(const QString &finishReason, const QString &content);
+    // Llamada a tool que el modelo escribió al final del razonamiento sin cerrarlo:
+    // el servidor no la entrega como tool_call. Devuelve su texto, o vacío.
+    static QString toolCallLeftInReasoning(const QString &reasoning);
     // Inicio de la cola reciente que se conserva al compactar de urgencia: hasta
     // tailTokens, al menos el último mensaje y sin un `tool` huérfano al principio.
     static bool toolResultStillVisible(const QJsonArray &messages, const QString &callId,
