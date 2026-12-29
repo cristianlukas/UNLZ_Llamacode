@@ -1303,6 +1303,34 @@ static QString serializeMsgForSummary(const QJsonObject &m)
     return out;
 }
 
+// El pedido que se está atendiendo, si cae dentro del tramo a compactar. El head sólo
+// protege el PRIMERO de la sesión: en una charla con varios pedidos, el actual quedaba
+// recortado en el resumen y el modelo volvía sobre el primero (T52: 40 compactaciones
+// y el archivo pedido en la etapa 4 nunca se escribió). Si no entra en maxTokens se
+// recorta por el medio: las instrucciones van al principio y la consigna al final.
+QJsonObject LlamaAgentBackend::currentRequestToKeep(const QJsonArray &messages, int head,
+                                                    int keepFrom, int maxTokens)
+{
+    int last = -1;
+    for (int i = messages.size() - 1; i >= 0; --i) {
+        if (messages.at(i).toObject().value(QStringLiteral("_lc_user_turn")).toBool()) {
+            last = i;
+            break;
+        }
+    }
+    if (last < head || last >= keepFrom) return {};
+    QJsonObject m = messages.at(last).toObject();
+    const int tokens = msgTokensOf(m);
+    if (maxTokens <= 0 || tokens <= maxTokens) return m;
+    const QString text = plainMessageText(m);
+    const int chars = int(qint64(text.size()) * maxTokens / tokens);
+    if (chars < text.size())
+        m[QStringLiteral("content")] = text.left(chars / 3)
+            + QStringLiteral("\n\n[… parte del pedido omitida por espacio …]\n\n")
+            + text.right(chars - chars / 3);
+    return m;
+}
+
 // Decide si hay un tramo intermedio a compactar y devuelve [head, keepFrom).
 bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
 {
@@ -1348,6 +1376,8 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     int removable = 0;
     for (int i = head; i < keepFrom; ++i)
         removable += msgTokensOf(m_apiMessages.at(i).toObject());
+    const QJsonObject kept = currentRequestToKeep(m_apiMessages, head, keepFrom, m_ctxLimit / 4);
+    if (!kept.isEmpty()) removable = qMax(0, removable - msgTokensOf(kept));
     const int current = estimateApiTokens();
     const int expectedSummary = qMin(2048, qMax(128, removable / 5));
     const int savings = qMax(0, removable - expectedSummary);
@@ -1379,6 +1409,10 @@ void LlamaAgentBackend::applyCompaction(int head, int keepFrom, const QString &s
 
     QJsonArray neu;
     for (int i = 0; i < head; ++i) neu.append(m_apiMessages[i]);
+    // Va antes del resumen: primero lo que se pidió, después lo que ya se hizo.
+    const QJsonObject request = currentRequestToKeep(
+        m_apiMessages, head, keepFrom, m_ctxLimit > 0 ? m_ctxLimit / 4 : 8192);
+    if (!request.isEmpty()) neu.append(request);
     neu.append(QJsonObject{
         {QStringLiteral("role"), midConversationNoteRole(m_ctx.modelId)},
         // Ya no es role=system, así que no lo cubre el atajo de

@@ -389,6 +389,8 @@ public:
     int compactStallForTest() const { return m_compactStall; }
     // Arrastre determinista de pedidos/requisitos/pendientes entre compactaciones
     // (pura: no toca estado). Ver el comentario en LlamaAgentBackend.cpp.
+    static QJsonObject currentRequestToKeep(const QJsonArray &messages, int head,
+                                            int keepFrom, int maxTokens);
     static QString mergeCompactionCarry(const QString &normalizedSummary,
                                         const QJsonArray &range, int dropped);
     QVariantMap contextCompactionSummaryForTest() const {

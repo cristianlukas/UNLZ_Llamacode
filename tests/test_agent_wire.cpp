@@ -95,6 +95,7 @@ private slots:
     void compactionMetricsSeparateFallbacksFromPruning();
     void compactionHeadProtectsUserRequestAfterPreflight();
     void compactionCarriesLaterUserRequests();
+    void compactionKeepsCurrentRequestVerbatim();
     void compactionCarryMergesPreviousRequirementsAndPending();
     void compactionRejectsUnverifiedClosures();
     void compactionWithoutCarryKeepsSummaryUnchanged();
@@ -3507,7 +3508,9 @@ void AgentWireTests::compactionCarriesLaterUserRequests()
     be.applyCompactionForTest(2, 5,
         QStringLiteral("{\"goal\":\"g\",\"pending\":[\"tests\"],\"next_action\":\"n\"}"));
 
-    const QString note = be.apiMessagesForTest().at(2).toObject().value("content").toString();
+    QCOMPARE(be.apiMessagesForTest().at(2).toObject().value("content").toString(),
+             QStringLiteral("y además documentalo en el README"));
+    const QString note = be.apiMessagesForTest().at(3).toObject().value("content").toString();
     const QJsonObject state = QJsonDocument::fromJson(
         note.mid(note.indexOf(QStringLiteral("]:\n")) + 3).toUtf8()).object();
     QCOMPARE(state.value("user_requests").toArray(),
@@ -3520,9 +3523,50 @@ void AgentWireTests::compactionCarriesLaterUserRequests()
     // Si el modelo no devuelve resumen, el pedido igual sobrevive a la poda.
     be.setApiMessagesForTest(history);
     be.applyCompactionForTest(2, 5, QString());
-    const QString pruned = be.apiMessagesForTest().at(2).toObject().value("content").toString();
+    const QString pruned = be.apiMessagesForTest().at(3).toObject().value("content").toString();
     QVERIFY(pruned.contains(QStringLiteral("y además documentalo en el README")));
     QVERIFY(pruned.contains(QStringLiteral("resumen no disponible")));
+}
+
+void AgentWireTests::compactionKeepsCurrentRequestVerbatim()
+{
+    // El pedido de esta etapa trae primero instrucciones generales y al final la
+    // consigna: recortarlo a 2000 caracteres perdía justo lo que hay que hacer.
+    const QString current = QString(3000, 'i') + QStringLiteral(" Escribí tests/test_regresion.py");
+    const auto user = [](const QString &text) {
+        return QJsonObject{{"role", "user"}, {"content", text}, {"_lc_user_turn", true}};
+    };
+    const QJsonObject work{{"role", "assistant"}, {"content", QString(4000, 'a')}};
+    LlamaAgentBackend be;
+    be.setCtxLimitForTest(36864);
+    be.setApiMessagesForTest({QJsonObject{{"role", "system"}, {"content", "s"}}, user("etapa 1"),
+                              work, user("etapa 2"), work, user(current), work, work});
+    // Sobrevive entero a varias compactaciones seguidas, y una sola vez.
+    for (int round = 0; round < 3; ++round) {
+        const int n = be.apiMessagesForTest().size();
+        be.applyCompactionForTest(2, n - 1, QStringLiteral("{\"goal\":\"g\"}"));
+        int seen = 0;
+        for (const QJsonValue &v : be.apiMessagesForTest())
+            seen += v.toObject().value("content").toString() == current;
+        QCOMPARE(seen, 1);
+        QCOMPARE(be.apiMessagesForTest().at(2).toObject().value("content").toString(), current);
+        QJsonArray next = be.apiMessagesForTest();
+        next.append(work);
+        be.setApiMessagesForTest(next);
+    }
+
+    // Si el pedido actual ya queda en la cola, no se rescata uno anterior.
+    const QJsonArray inTail{QJsonObject{{"role", "system"}, {"content", "s"}}, user("etapa 1"),
+                            work, user("etapa 2"), work, user(current), work};
+    QVERIFY(LlamaAgentBackend::currentRequestToKeep(inTail, 2, 5, 9000).isEmpty());
+    // Uno enorme se recorta por el medio: quedan el principio y la consigna.
+    const QJsonArray huge{QJsonObject{{"role", "system"}, {"content", "s"}}, user("etapa 1"),
+                          user(QStringLiteral("INICIO ") + QString(200000, 'x') + QStringLiteral(" FINAL")), work};
+    const QString cut = LlamaAgentBackend::currentRequestToKeep(huge, 2, 3, 2000)
+                            .value("content").toString();
+    QVERIFY(cut.startsWith(QStringLiteral("INICIO")));
+    QVERIFY(cut.endsWith(QStringLiteral("FINAL")));
+    QVERIFY(cut.size() < 20000);
 }
 
 void AgentWireTests::compactionCarryMergesPreviousRequirementsAndPending()
