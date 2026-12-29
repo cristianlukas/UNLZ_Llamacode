@@ -16,6 +16,7 @@ private slots:
     void repeatedIdenticalFailureCostsDouble();
     void sameContentUnderNewNameIsNotProgress();
     void renameLoopStopsAtDistinctWriteCeiling();
+    void rereadsInOneResponseCountOnce();
 };
 
 void AgentProgressTests::semanticVariantsCollapse()
@@ -170,6 +171,46 @@ void AgentProgressTests::repeatedIdenticalFailureCostsDouble()
     QCOMPARE(g.record("list_dir", args, false, refusal, false).credits, 1);
     QCOMPARE(g.record("list_dir", args, false, refusal, false).action,
              AgentProgressGovernor::Replan);
+}
+
+// Releer varios archivos juntos antes de editar es UN paso, no uno por archivo;
+// hacerlo respuesta tras respuesta sí es un bucle.
+void AgentProgressTests::rereadsInOneResponseCountOnce()
+{
+    AgentProgressGovernor g({8, 16, 3, 4});
+    const QList<QByteArray> files{"a", "b", "c", "d", "e"};
+    auto readAll = [&](AgentProgressGovernor::Action &worst) {
+        int stagnant = 0;
+        worst = AgentProgressGovernor::Continue;
+        g.beginBatch();
+        for (const QByteArray &f : files) {
+            const auto d = g.record("read_file", "{\"path\":\"" + f + ".py\"}",
+                                    true, "contenido " + f, false);
+            worst = qMax(worst, d.action);
+            stagnant = d.stagnant;
+        }
+        return stagnant;
+    };
+    AgentProgressGovernor::Action worst;
+    QCOMPARE(readAll(worst), 0);                       // primera lectura: evidencia
+    QCOMPARE(readAll(worst), 1);
+    QCOMPARE(worst, AgentProgressGovernor::Continue);  // antes ya replanteaba acá
+    readAll(worst);
+    QCOMPARE(worst, AgentProgressGovernor::Continue);
+    readAll(worst);
+    QCOMPARE(worst, AgentProgressGovernor::Replan);
+    for (int i = 0; i < 3; ++i) {
+        readAll(worst);
+        QCOMPARE(worst, AgentProgressGovernor::Continue);
+    }
+    readAll(worst);
+    QCOMPARE(worst, AgentProgressGovernor::Stop);
+
+    // Los fallos y las escrituras repetidas siguen contando uno por uno.
+    AgentProgressGovernor w({8, 16, 3, 4});
+    w.beginBatch();
+    w.record("list_dir", R"({"path":".."})", false, "[fuera del proyecto]", false);
+    QCOMPARE(w.record("list_dir", R"({"path":".."})", false, "[fuera del proyecto]", false).stagnant, 2);
 }
 
 QTEST_MAIN(AgentProgressTests)

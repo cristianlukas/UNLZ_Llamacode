@@ -30,6 +30,8 @@ void AgentProgressGovernor::reset(const QString &objective)
     m_credits = m_policy.initialCredits;
     m_stagnant = 0;
     m_replans = 0;
+    m_inBatch = false;
+    m_batchReadCounted = false;
     m_evidence.clear();
     m_semanticSuccess.clear();
     m_exactWriteSuccess.clear();
@@ -164,7 +166,16 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         m_credits -= 2;
         d.repeatedFailure = true;
         d.reason = QStringLiteral("acción fallida ya intentada (bucle)");
+    } else if (ok && !isWrite && m_inBatch && m_batchReadCounted) {
+        // Otra lectura repetida de la misma tanda: ya se contó.
+        d.credits = m_credits;
+        d.stagnant = m_stagnant;
+        d.reason = QStringLiteral("lectura repetida de la misma tanda");
+        d.objectiveSatisfied = !m_expectedArtifacts.isEmpty()
+            && m_completedArtifacts.size() == m_expectedArtifacts.size();
+        return d;
     } else {
+        if (ok && !isWrite) m_batchReadCounted = true;
         ++m_stagnant;
         --m_credits;
         if (!ok) m_failedSignatures.insert(evidence);

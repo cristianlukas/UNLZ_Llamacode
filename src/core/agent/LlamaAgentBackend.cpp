@@ -5013,6 +5013,7 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             {QStringLiteral("tool_calls"), toolCalls}});
     }
     m_pendingCalls = toolCalls;
+    m_progressGovernor.beginBatch();
     resetPendingBatchReplan();
     // Lecturas primero: el corte de replanificación cae antes de cualquier
     // acción. El mensaje del asistente conserva el orden original; los

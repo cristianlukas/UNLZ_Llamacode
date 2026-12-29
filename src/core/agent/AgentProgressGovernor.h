@@ -39,6 +39,10 @@ public:
     explicit AgentProgressGovernor(const Policy &policy);
     void setPolicy(const Policy &policy);
     void reset(const QString &objective = QString());
+    // Empieza una respuesta nueva del modelo. Las lecturas repetidas que trae en una
+    // misma tanda cuentan como UN paso sin avance: releer cuatro archivos juntos
+    // antes de editar no son cuatro vueltas del bucle.
+    void beginBatch() { m_inBatch = true; m_batchReadCounted = false; }
     Decision record(const QString &tool, const QString &arguments,
                     bool ok, const QString &result, bool isWrite);
 
@@ -49,6 +53,8 @@ private:
     int m_credits = 0;
     int m_stagnant = 0;
     int m_replans = 0;
+    bool m_inBatch = false;
+    bool m_batchReadCounted = false;
     QSet<QString> m_evidence;
     QSet<QString> m_semanticSuccess;
     QSet<QString> m_exactWriteSuccess;
