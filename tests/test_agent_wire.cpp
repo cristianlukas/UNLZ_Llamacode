@@ -188,6 +188,7 @@ private slots:
     void promptOverflow400CompactsInsteadOfDroppingTools();
     void compactionSummaryDisablesThinkingAndRetriesWhenCut();
     void compactionSummaryDropsUnsupportedFieldsOnReject();
+    void compactionSummaryAsksAgainWhenModelKeepsWorking();
     void outputTokenReservation_expandsOnlyForExtendedReasoning();
     void reasoningBudget_reservesRoomForExtendedAnswer();
     void reasoningBudget_usesVllmThinkingTokenBudgetOnlyWhenSupported();
@@ -2041,6 +2042,32 @@ void AgentWireTests::compactionSummaryDropsUnsupportedFieldsOnReject()
     QVERIFY(compactions >= 1);
     QCOMPARE(run.summaryBodies.size(), 2 * compactions);   // un solo reintento cada vez
     QVERIFY(!run.summaryBodies.at(1).contains(QStringLiteral("reasoning_budget_tokens")));
+    QVERIFY(run.lastPrompt.contains(QStringLiteral("RESUMEN_ENTERO")));
+    QCOMPARE(run.efficiency.value(QStringLiteral("compactionFallbacks")).toInt(), 0);
+}
+
+// El modelo sigue el historial y escribe un tool call en vez del resumen: el server
+// contesta 500. La consigna va después del historial y se reintenta exigiendo JSON.
+void AgentWireTests::compactionSummaryAsksAgainWhenModelKeepsWorking()
+{
+    const CompactionRun run = runWithCompaction([](const QJsonObject &body, int) {
+        if (!body.contains(QStringLiteral("response_format")))
+            return qMakePair(QByteArray("500 Internal Server Error"), QByteArray(
+                "{\"error\":{\"code\":500,\"message\":\"The model produced output that does not match "
+                "the expected peg-native format\",\"type\":\"server_error\"}}"));
+        return qMakePair(QByteArray("200 OK"), QByteArray(
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+            "\"{\\\"goal\\\":\\\"RESUMEN_ENTERO\\\"}\"}}]}"));
+    });
+    QVERIFY(run.finished);
+    const int compactions = run.efficiency.value(QStringLiteral("compactions")).toInt();
+    QVERIFY(compactions >= 1);
+    QCOMPARE(run.summaryBodies.size(), 2 * compactions);
+    const QString asked = run.summaryBodies.at(0).value(QStringLiteral("messages")).toArray()
+                              .last().toObject().value(QStringLiteral("content")).toString();
+    QVERIFY(asked.startsWith(QStringLiteral("<historial>")));
+    QVERIFY(asked.indexOf(QStringLiteral("devolvé ahora el objeto JSON"))
+            > asked.indexOf(QStringLiteral("</historial>")));
     QVERIFY(run.lastPrompt.contains(QStringLiteral("RESUMEN_ENTERO")));
     QCOMPARE(run.efficiency.value(QStringLiteral("compactionFallbacks")).toInt(), 0);
 }

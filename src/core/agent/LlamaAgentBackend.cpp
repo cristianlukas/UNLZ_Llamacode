@@ -1468,6 +1468,12 @@ void LlamaAgentBackend::startCompaction(int head, int keepFrom)
     QString convo;
     for (int i = head; i < keepFrom; ++i)
         convo += serializeMsgForSummary(m_apiMessages[i].toObject());
+    // La consigna va también al final: con el historial suelto, y sobre todo desde la
+    // segunda compactación, el modelo seguía trabajando (escribía el próximo tool call)
+    // en vez de resumir y el server devolvía 500 (T52 v2: 5 de 8 resúmenes perdidos).
+    convo = QStringLiteral("<historial>\n") + convo + QStringLiteral(
+        "</historial>\n\nEl historial terminó. No lo continúes ni llames herramientas: "
+        "devolvé ahora el objeto JSON con el resumen, y nada más.");
 
     const QString sys = QStringLiteral(
         "Sos un compactador de memoria de trabajo. Convertí el tramo en UN objeto JSON "
@@ -1514,8 +1520,9 @@ int LlamaAgentBackend::compactionSummaryTokens(int contextLimit)
     return contextLimit > 0 ? qBound(256, contextLimit / 8, 4096) : 2048;
 }
 
-// Un solo reintento: con el doble de salida si el resumen se cortó, o sin los campos de
-// razonamiento si el endpoint los rechaza. `partial` guarda lo mejor del primer intento.
+// Un solo reintento: con el doble de salida si el resumen se cortó, sin los campos de
+// razonamiento si el endpoint los rechaza, o exigiendo JSON si el modelo contestó con otra
+// cosa (5xx del parser o vacío). `partial` guarda lo mejor del primer intento.
 void LlamaAgentBackend::postCompactionRequest(const QJsonObject &payload, int head, int keepFrom,
                                               bool isRetry, const QString &partial)
 {
@@ -1542,7 +1549,9 @@ void LlamaAgentBackend::postCompactionRequest(const QJsonObject &payload, int he
                                                .value(QStringLiteral("content")).toString());
         }
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (m_running && !isRetry && (cut || status == 400 || status == 422)) {
+        const bool rejected = status == 400 || status == 422;
+        const bool notSummary = status >= 500 || (status == 200 && summary.trimmed().isEmpty());
+        if (m_running && !isRetry && (cut || rejected || notSummary)) {
             QJsonObject retry = payload;
             if (cut) {
                 const int maxTokens = payload.value(QStringLiteral("max_tokens")).toInt();
@@ -1550,6 +1559,11 @@ void LlamaAgentBackend::postCompactionRequest(const QJsonObject &payload, int he
                 emit logAppended(QStringLiteral(
                     "[compactación: el resumen se cortó en %1 tokens; reintento con %2]\n")
                                      .arg(maxTokens).arg(maxTokens * 2));
+            } else if (notSummary) {
+                retry.insert(QStringLiteral("response_format"),
+                             QJsonObject{{QStringLiteral("type"), QStringLiteral("json_object")}});
+                emit logAppended(QStringLiteral(
+                    "[compactación: el modelo no devolvió un resumen; reintento exigiendo JSON]\n"));
             } else {
                 retry.remove(QStringLiteral("chat_template_kwargs"));
                 retry.remove(QStringLiteral("reasoning_budget"));
