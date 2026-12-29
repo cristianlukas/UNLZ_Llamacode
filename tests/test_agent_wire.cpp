@@ -157,8 +157,6 @@ private slots:
     void compactionCarryMergesPreviousRequirementsAndPending();
     void compactionRejectsUnverifiedClosures();
     void compactionWithoutCarryKeepsSummaryUnchanged();
-    void compactionSummaryDoesNotGrowWithRewordedRequirements();
-    void compactionKeepsRequirementsThatOnlyLookAlike();
     void deterministicPruningDeduplicatesOnlyWorkingContext();
     void phaseMarker_onlyOnPlanChangeAndNeverMidToolCall();
     void failureSpiralDetectsEquivalentErrorsAndResetsOnProgress();
@@ -4254,95 +4252,6 @@ void AgentWireTests::compactionRejectsUnverifiedClosures()
     QCOMPARE(merged.value("completed").toArray(),
              (QJsonArray{QStringLiteral("TASK-3: docs/part3.md"),
                          QStringLiteral("TASK-1: revisar calc.py")}));
-}
-
-// T52 v2: el modelo reescribía los requisitos en cada compactación, se acumulaban las
-// versiones y el resumen crecía hasta cortarse. Cinco compactaciones seguidas no crecen.
-void AgentWireTests::compactionSummaryDoesNotGrowWithRewordedRequirements()
-{
-    const QStringList rewordings{
-        QStringLiteral("Descuento por volumen por línea: desde 10 unidades 5 %"),
-        QStringLiteral("Descuento por volumen, por línea: desde 10 unidades, 5 %."),
-        QStringLiteral("Por línea, descuento por volumen desde 10 unidades (5 %)"),
-        QStringLiteral("Aplicar descuento por volumen por línea: desde 10 unidades 5 %"),
-        QStringLiteral("descuento por volumen por línea desde 10 unidades: 5 %")};
-    QString body = QStringLiteral("{\"goal\":\"g\"}");
-    qsizetype firstSize = 0;
-    for (int i = 0; i < rewordings.size(); ++i) {
-        const QJsonArray range{
-            QJsonObject{{"role", "user"}, {"_lc_protected", true},
-                        {"content", QStringLiteral("[Resumen del contexto previo (4 mensajes "
-                                                   "compactados para no exceder n_ctx=8192)]:\n") + body}},
-            QJsonObject{{"role", "user"}, {"content", "seguí"}, {"_lc_user_turn", true}}};
-        const QJsonObject summary{{"goal", "g"},
-                                  {"requirements", QJsonArray{rewordings.at(i), "Guardar en JSON"}}};
-        body = LlamaAgentBackend::mergeCompactionCarry(
-            QString::fromUtf8(QJsonDocument(summary).toJson(QJsonDocument::Compact)), range, 2);
-        const QJsonArray kept = QJsonDocument::fromJson(body.toUtf8()).object()
-                                    .value("requirements").toArray();
-        QCOMPARE(kept.size(), 2);
-        if (i == 0) firstSize = body.size();
-        QVERIFY2(body.size() <= firstSize + 20, qPrintable(body));
-    }
-
-    // Al modelo se le piden sólo los nuevos, con un largo máximo según el contexto.
-    const QString prompt = LlamaAgentBackend::compactionSystemPrompt(36864);
-    QVERIFY(prompt.contains(QStringLiteral("sólo los nuevos o los que cambiaron")));
-    QVERIFY(prompt.contains(QStringLiteral("no puede pasar de 682 palabras")));
-
-    // De los guardados ve un índice recortado, no el texto: si lo ve, lo copia entero.
-    const QString longRule = QStringLiteral("Regla larga ") + QString(100, QLatin1Char('x'))
-        + QStringLiteral(" COLA_DE_LA_REGLA");
-    const QJsonObject note{{"goal", "META"}, {"pending", QJsonArray{"PENDIENTE_ABIERTA"}},
-                           {"requirements", QJsonArray{longRule}},
-                           {"user_requests", QJsonArray{"PEDIDO_TEXTUAL"}}};
-    const QJsonObject noteMessage{
-        {"role", "user"}, {"_lc_protected", true},
-        {"content", QStringLiteral("[Resumen del contexto previo (4 mensajes compactados para no "
-                                   "exceder n_ctx=8192)]:\n")
-                        + QString::fromUtf8(QJsonDocument(note).toJson(QJsonDocument::Compact))}};
-    const QString asked = LlamaAgentBackend::compactionUserPrompt({noteMessage});
-    QVERIFY(asked.contains(QStringLiteral("META")));
-    QVERIFY(asked.contains(QStringLiteral("PENDIENTE_ABIERTA")));
-    QVERIFY(!asked.contains(QStringLiteral("COLA_DE_LA_REGLA")));
-    QVERIFY(!asked.contains(QStringLiteral("PEDIDO_TEXTUAL")));
-    const QString indexed = longRule.left(80) + QChar(0x2026);
-    QVERIFY(asked.indexOf(indexed) > asked.indexOf(QStringLiteral("</historial>")));
-
-    // Si igual copia el índice, queda el texto entero y no el recorte.
-    const QJsonObject copied{{"goal", "g"}, {"requirements", QJsonArray{indexed}}};
-    const QJsonObject merged = QJsonDocument::fromJson(LlamaAgentBackend::mergeCompactionCarry(
-        QString::fromUtf8(QJsonDocument(copied).toJson(QJsonDocument::Compact)),
-        {noteMessage}, 1).toUtf8()).object();
-    QCOMPARE(merged.value("requirements").toArray(), QJsonArray{longRule});
-}
-
-// Parecidos pero distintos: ninguno se puede perder al unificar.
-void AgentWireTests::compactionKeepsRequirementsThatOnlyLookAlike()
-{
-    const QList<QPair<QString, QString>> pairs{
-        {QStringLiteral("Descuento por volumen por línea desde 10 unidades"),
-         QStringLiteral("Descuento por volumen por línea desde 50 unidades")},
-        {QStringLiteral("Permitir escribir archivos fuera del workspace"),
-         QStringLiteral("No permitir escribir archivos fuera del workspace")},
-        {QStringLiteral("Cantidad máximo permitida por pedido cliente: 5"),
-         QStringLiteral("Cantidad mínimo permitida por pedido cliente: 5")},
-        {QStringLiteral("Actualizar la documentación pública en docs/a.md"),
-         QStringLiteral("Actualizar la documentación pública en docs/b.md")},
-        {QStringLiteral("usar sqlite"), QStringLiteral("usar sqlite con WAL")}};
-    for (const auto &pair : pairs) {
-        const QJsonObject previous{{"goal", "g"}, {"requirements", QJsonArray{pair.first}}};
-        const QJsonArray range{QJsonObject{
-            {"role", "user"}, {"_lc_protected", true},
-            {"content", QStringLiteral("[Resumen del contexto previo (4 mensajes compactados para "
-                                       "no exceder n_ctx=8192)]:\n")
-                            + QString::fromUtf8(QJsonDocument(previous).toJson(QJsonDocument::Compact))}}};
-        const QJsonObject summary{{"goal", "g"}, {"requirements", QJsonArray{pair.second}}};
-        const QJsonObject merged = QJsonDocument::fromJson(LlamaAgentBackend::mergeCompactionCarry(
-            QString::fromUtf8(QJsonDocument(summary).toJson(QJsonDocument::Compact)),
-            range, 1).toUtf8()).object();
-        QCOMPARE(merged.value("requirements").toArray(), (QJsonArray{pair.first, pair.second}));
-    }
 }
 
 void AgentWireTests::compactionWithoutCarryKeepsSummaryUnchanged()

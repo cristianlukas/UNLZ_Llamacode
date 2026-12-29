@@ -1080,21 +1080,6 @@ QJsonObject compactionNoteState(const QJsonObject &m)
                                                                        : QJsonObject{};
 }
 
-// La nota anterior tal como la ve el compactador: sin lo que mergeCompactionCarry conserva
-// solo. Si lo ve, lo copia entero aunque la consigna diga que no (medido).
-QJsonObject compactionNoteForSummary(const QJsonObject &m)
-{
-    QJsonObject state = compactionNoteState(m);
-    if (state.isEmpty()) return m;
-    state.remove(QStringLiteral("requirements"));
-    state.remove(QStringLiteral("user_requests"));
-    const QString content = m.value(QStringLiteral("content")).toString();
-    QJsonObject out = m;
-    out[QStringLiteral("content")] = content.left(content.indexOf(QStringLiteral("]:\n")) + 3)
-        + QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact));
-    return out;
-}
-
 void appendUnique(QJsonArray &dst, QSet<QString> &seen, const QString &value)
 {
     const QString t = value.trimmed();
@@ -1160,70 +1145,6 @@ bool pendingCovered(const QString &item, const QStringList &entries)
         if (uni > 0 && inter * 10 >= uni * 6) return true;
     }
     return false;
-}
-
-struct RequirementParts
-{
-    QSet<QString> qualifiers;   // no, sin, máximo, antes...: cambian el sentido
-    QSet<QString> exact;        // números, ids y rutas
-    QSet<QString> words;
-};
-
-RequirementParts requirementParts(const QString &text)
-{
-    static const QSet<QString> kQualifiers = [] {
-        const QStringList list = QStringLiteral(
-            "no ni sin nunca jamás nada ningún ninguna ninguno nadie sólo solo solamente "
-            "únicamente siempre salvo excepto tampoco máximo mínimo más menos mayor menor "
-            "antes después hasta desde not never without only always except unless max min "
-            "maximum minimum more less before after until").split(QLatin1Char(' '));
-        return QSet<QString>(list.cbegin(), list.cend());
-    }();
-    static const QRegularExpression split(QStringLiteral("[^\\w]+"),
-                                          QRegularExpression::UseUnicodePropertiesOption);
-    static const QRegularExpression digit(QStringLiteral("\\d"));
-    RequirementParts parts;
-    for (const QString &w : text.toLower().split(split, Qt::SkipEmptyParts)) {
-        if (kQualifiers.contains(w)) parts.qualifiers.insert(w);
-        else if (w.contains(digit)) parts.exact.insert(w);
-        else if (w.size() > 3) parts.words.insert(w);
-    }
-    for (const QString &k : pendingKeys(text)) parts.exact.insert(k);
-    return parts;
-}
-
-// ¿`other` ya dice todo lo que dice el requisito `item`, con otras palabras? A propósito
-// conservador: mismas negaciones y límites, todos sus números/rutas y 80% de sus
-// palabras. Ante la duda quedan los dos: un duplicado cuesta tokens; perder uno, la tarea.
-bool requirementCovered(const QString &item, const QString &other)
-{
-    const QString text = item.trimmed();
-    if (text.endsWith(QChar(0x2026)) && text.size() > 20
-        && other.trimmed().startsWith(text.chopped(1).trimmed()))
-        return true;                              // copia recortada del índice
-    const RequirementParts a = requirementParts(item);
-    const RequirementParts b = requirementParts(other);
-    if (a.qualifiers != b.qualifiers || !b.exact.contains(a.exact) || a.words.size() < 3)
-        return false;
-    return QSet<QString>(a.words).intersect(b.words).size() * 5 >= a.words.size() * 4;
-}
-
-// Une los requisitos arrastrados con los del resumen nuevo sin acumular reescrituras.
-QJsonArray mergeRequirements(const QJsonArray &previous, const QJsonValue &freshValues)
-{
-    QJsonArray fresh, out;
-    QSet<QString> seenFresh, seenOut;
-    appendUniqueAll(fresh, seenFresh, freshValues);
-    const auto coveredBy = [](const QString &item, const QJsonArray &list) {
-        return std::any_of(list.cbegin(), list.cend(), [&item](const QJsonValue &v) {
-            return v.toString() != item && requirementCovered(item, v.toString());
-        });
-    };
-    for (const QJsonValue &v : previous)
-        if (!coveredBy(v.toString(), fresh)) appendUnique(out, seenOut, v.toString());
-    for (const QJsonValue &v : std::as_const(fresh))
-        if (!coveredBy(v.toString(), out)) appendUnique(out, seenOut, v.toString());
-    return out;
 }
 
 QStringList stringsOf(const QJsonValue &values)
@@ -1304,7 +1225,7 @@ QString LlamaAgentBackend::mergeCompactionCarry(const QString &normalizedSummary
                                   "contexto (resumen no disponible).]").arg(dropped));
     }
 
-    requirements = mergeRequirements(requirements, out.value(QStringLiteral("requirements")));
+    appendUniqueAll(requirements, seenRequirements, out.value(QStringLiteral("requirements")));
     if (!requirements.isEmpty()) out.insert(QStringLiteral("requirements"), requirements);
     if (havePrevPending) {
         QJsonArray pending = out.value(QStringLiteral("pending")).toArray();
@@ -1540,43 +1461,39 @@ void LlamaAgentBackend::applyCompaction(int head, int keepFrom, const QString &s
                         m_contextPrunedTokens, m_contextPrunedMessages);
 }
 
-// Mensaje para el compactador: historial delimitado, índice de requisitos ya guardados y
-// la consigna al final.
-QString LlamaAgentBackend::compactionUserPrompt(const QJsonArray &range)
-{
-    QString convo, saved;
-    for (const QJsonValue &v : range) {
-        const QJsonObject m = v.toObject();
-        // Índice recortado: alcanza para que el modelo sepa cuáles existen, no para copiarlos.
-        for (const QString &r : stringsOf(compactionNoteState(m).value(QStringLiteral("requirements"))))
-            saved += QStringLiteral("- ") + (r.size() <= 80 ? r : r.left(80) + QChar(0x2026))
-                + QLatin1Char('\n');
-        convo += serializeMsgForSummary(compactionNoteForSummary(m));
-    }
-    if (!saved.isEmpty())
-        saved = QStringLiteral("Requisitos ya guardados (índice recortado; no los devuelvas ni con "
-                               "otras palabras, sólo agregá los que falten):\n") + saved
-            + QLatin1Char('\n');
-    // La consigna va también al final: con el historial suelto, y sobre todo desde la
-    // segunda compactación, el modelo seguía trabajando (escribía el próximo tool call)
-    // en vez de resumir y el server devolvía 500 (T52 v2: 5 de 8 resúmenes perdidos).
-    return QStringLiteral("<historial>\n") + convo + QStringLiteral("</historial>\n\n") + saved
-        + QStringLiteral("El historial terminó. No lo continúes ni llames herramientas: "
-        "devolvé ahora el objeto JSON con el resumen, y nada más.");
-}
-
 // Dispara el request de resumen del tramo [head, keepFrom). Al completar,
 // aplica la compactación y reanuda el turno (runCompletion).
 void LlamaAgentBackend::startCompaction(int head, int keepFrom)
 {
-    QJsonArray range;
-    for (int i = head; i < keepFrom; ++i) range.append(m_apiMessages.at(i));
-    const QString convo = compactionUserPrompt(range);
+    QString convo;
+    for (int i = head; i < keepFrom; ++i)
+        convo += serializeMsgForSummary(m_apiMessages[i].toObject());
+    // La consigna va también al final: con el historial suelto, y sobre todo desde la
+    // segunda compactación, el modelo seguía trabajando (escribía el próximo tool call)
+    // en vez de resumir y el server devolvía 500 (T52 v2: 5 de 8 resúmenes perdidos).
+    convo = QStringLiteral("<historial>\n") + convo + QStringLiteral(
+        "</historial>\n\nEl historial terminó. No lo continúes ni llames herramientas: "
+        "devolvé ahora el objeto JSON con el resumen, y nada más.");
+
+    const QString sys = QStringLiteral(
+        "Sos un compactador de memoria de trabajo. Convertí el tramo en UN objeto JSON "
+        "válido y compacto con estas claves: goal:string, requirements:string[], "
+        "pending:string[], completed:string[], "
+        "decisions:string[], artifacts:[{path:string,change:string,verified:bool}], "
+        "failed_approaches:string[], open_questions:string[], next_action:string, "
+        "evidence:string[]. requirements = TODOS los requisitos y restricciones que "
+        "pidió el usuario, con sus palabras, también los que agregó después del "
+        "pedido inicial. pending = TODAS las subtareas pedidas que todavía no están "
+        "hechas y verificadas; no omitas ninguna aunque parezca menor y no la pases a "
+        "completed sin evidencia. Si el tramo trae un resumen anterior, conservá sus "
+        "requirements y sus pending abiertos. Preservá rutas, cambios no "
+        "verificados, resultados de tests/build y errores todavía relevantes. Omití "
+        "salidas repetidas y detalles ya cerrados. No inventes. Respondé sólo JSON.");
 
     QJsonObject payload{
         {QStringLiteral("model"), m_ctx.modelId.isEmpty() ? QStringLiteral("local") : m_ctx.modelId},
         {QStringLiteral("messages"), QJsonArray{
-            QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), compactionSystemPrompt(m_ctxLimit)}},
+            QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), sys}},
             QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), convo}}}},
         {QStringLiteral("stream"), false},
         {QStringLiteral("temperature"), 0.2},
@@ -1594,35 +1511,6 @@ void LlamaAgentBackend::startCompaction(int head, int keepFrom)
     emit logAppended(QStringLiteral("[compactando contexto vía modelo: resumiendo %1 mensajes…]\n")
                          .arg(keepFrom - head));
     postCompactionRequest(payload, head, keepFrom, false, QString());
-}
-
-// Los requirements y user_requests anteriores los arrastra mergeCompactionCarry: pedirle al
-// modelo que los reescriba hacía crecer el resumen en cada compactación hasta cortarse
-// (T52 v2 a 36.864: de 1.900 a 4.000 tokens). Gemelo: contrato v3 de
-// tools/compaction_quality_matrix.py; cambiar los dos juntos y medir.
-QString LlamaAgentBackend::compactionSystemPrompt(int contextLimit)
-{
-    return QStringLiteral(
-        "Sos un compactador de memoria de trabajo. Convertí el tramo en UN objeto JSON "
-        "válido y compacto con estas claves: goal:string, requirements:string[], "
-        "pending:string[], completed:string[], "
-        "decisions:string[], artifacts:[{path:string,change:string,verified:bool}], "
-        "failed_approaches:string[], open_questions:string[], next_action:string, "
-        "evidence:string[]. requirements = TODOS los requisitos y restricciones que "
-        "pidió el usuario, con sus palabras, también los que agregó después del "
-        "pedido inicial. pending = TODAS las subtareas pedidas que todavía no están "
-        "hechas y verificadas; no omitas ninguna aunque parezca menor y no la pases a "
-        "completed sin evidencia. Si el tramo trae un resumen anterior, actualizalo en vez "
-        "de sumarle: sus requirements ya están guardados aparte, así que poné sólo los "
-        "nuevos o los que cambiaron; de sus pending dejá los que siguen abiertos y pasá a "
-        "completed los que este tramo muestra hechos. Resumí lo terminado de etapas "
-        "anteriores en una frase por etapa: completed, decisions, artifacts, "
-        "failed_approaches y evidence llevan como mucho 8 ítems cada una, de una frase "
-        "corta. Preservá rutas, "
-        "cambios no verificados, resultados de tests/build y errores todavía relevantes. "
-        "Omití salidas repetidas y detalles ya cerrados. El JSON no puede pasar de %1 "
-        "palabras. No inventes. Respondé sólo JSON.")
-        .arg(qMax(120, compactionSummaryTokens(contextLimit) / 6));
 }
 
 // Tope de salida del resumen: 1/8 del contexto, hasta 4096. Con 2048 un tramo de ~12k
