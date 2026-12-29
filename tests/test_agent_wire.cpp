@@ -106,6 +106,8 @@ private slots:
     void streamRepetitionDetectsLongTripleBlockOnly();
     void reasoningTextReadsBothFieldNames();
     void reasoningRepetitionNeedsMoreEvidence();
+    void rereadNeverLosesFileContent();
+    void toolResultVisibilityNeedsExactContent();
     void reasoningLoopRetriesInsteadOfEndingTurn_data();
     void reasoningLoopRetriesInsteadOfEndingTurn();
     void textToolPayloadCapsGenerationAndStopsAtToolCall();
@@ -359,6 +361,100 @@ void AgentWireTests::reasoningTextReadsBothFieldNames()
     QCOMPARE(ReasoningWire::textOf(QJsonObject{{oldName, QJsonValue::Null}, {newName, "b"}}),
              QStringLiteral("b"));
     QVERIFY(ReasoningWire::textOf(QJsonObject{{"content", "x"}}).isEmpty());
+}
+
+void AgentWireTests::toolResultVisibilityNeedsExactContent()
+{
+    const QJsonArray native{
+        QJsonObject{{"role", "tool"}, {"tool_call_id", "a"}, {"content", "[sha]\ncuerpo\n[nota]"}},
+        QJsonObject{{"role", "tool"}, {"tool_call_id", "b"}, {"content", "[resultado repetido podado]"}}};
+    QVERIFY(LlamaAgentBackend::toolResultStillVisible(native, "a", "[sha]\ncuerpo"));
+    QVERIFY(!LlamaAgentBackend::toolResultStillVisible(native, "b", "[sha]\ncuerpo"));
+    QVERIFY(!LlamaAgentBackend::toolResultStillVisible(native, "c", "[sha]\ncuerpo"));
+    QVERIFY(!LlamaAgentBackend::toolResultStillVisible(native, "", "[sha]\ncuerpo"));
+    const QJsonArray text{QJsonObject{{"role", "user"},
+                                      {"content", "TOOL_RESULT a read_file:\n[sha]\ncuerpo"}}};
+    QVERIFY(LlamaAgentBackend::toolResultStillVisible(text, "a", "[sha]\ncuerpo"));
+}
+
+// Al releer un archivo sin cambios, el aviso remitía a la lectura vieja y la poda
+// reemplazaba la vieja remitiendo a la nueva: el contenido desaparecía del pedido.
+void AgentWireTests::rereadNeverLosesFileContent()
+{
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    for (const QString &n : {QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}) {
+        QFile f(cwd.path() + QLatin1Char('/') + n + QStringLiteral(".txt"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("CONTENIDO-" + n.toUtf8() + "\n");
+    }
+    // Primer pedido: a, b, c, a (relectura) y fin. Segundo pedido: a y fin.
+    const QList<QByteArray> script{"a", "b", "c", "a", "", "a", ""};
+    QList<QByteArray> bodies;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    connect(&server, &QTcpServer::newConnection, this, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &h : buf->left(headerEnd).split('\n'))
+                if (h.trimmed().toLower().startsWith("content-length:"))
+                    length = h.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QByteArray body = buf->mid(headerEnd + 4, length);
+            buf->clear();
+            if (!QJsonDocument::fromJson(body).object().value(QStringLiteral("stream")).toBool()) {
+                sock->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock->disconnectFromHost();
+                return;
+            }
+            const QByteArray n = QByteArray::number(bodies.size());
+            const QByteArray file = script.value(bodies.size());
+            bodies.append(body);
+            QByteArray data = "data: {\"choices\":[{\"delta\":{\"content\":\"Listo.\"},"
+                              "\"finish_reason\":\"stop\"}]}\n\n";
+            if (!file.isEmpty())
+                data = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c" + n
+                       + "\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":"
+                         "\"{\\\"path\\\":\\\"" + file
+                       + ".txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n";
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                        + data + "data: [DONE]\n\n");
+            sock->disconnectFromHost();
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 65536;
+    ctx.externalEndpoint = true;
+
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Leé los archivos."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1 && !backend.isBusy(), 10000);
+    QCOMPARE(bodies.size(), 5);
+    QVERIFY(bodies.at(4).contains("relectura sin cambios"));
+    for (const char *text : {"CONTENIDO-a", "CONTENIDO-b", "CONTENIDO-c"})
+        QCOMPARE(bodies.at(4).count(text), 1);
+
+    // Un pedido nuevo recibe el archivo completo, no el aviso.
+    backend.sendMessage(QStringLiteral("Leelo otra vez."));
+    QTRY_VERIFY_WITH_TIMEOUT(bodies.size() >= 7 && !backend.isBusy(), 10000);
+    const QJsonArray messages = QJsonDocument::fromJson(bodies.at(6)).object()
+                                    .value(QStringLiteral("messages")).toArray();
+    QVERIFY(messages.last().toObject().value(QStringLiteral("content")).toString()
+                .contains(QStringLiteral("CONTENIDO-a")));
+    backend.stop();
 }
 
 void AgentWireTests::reasoningLoopRetriesInsteadOfEndingTurn_data()

@@ -918,6 +918,26 @@ bool LlamaAgentBackend::isProtectedContextMessage(const QJsonObject &message) co
     return false;
 }
 
+// Aviso que reemplaza a una relectura idéntica (ver onToolExecuted).
+static const QString kReadDedupPrefix = QStringLiteral("[read_file: relectura sin cambios de ");
+
+// ¿Sigue entero en la conversación el resultado que se entregó para callId?
+// Con herramientas nativas es un mensaje tool; en modo texto, "TOOL_RESULT <id>".
+bool LlamaAgentBackend::toolResultStillVisible(const QJsonArray &messages,
+                                               const QString &callId, const QString &content)
+{
+    if (callId.isEmpty() || content.isEmpty()) return false;
+    const QString textHeader = QStringLiteral("TOOL_RESULT %1 ").arg(callId);
+    for (int i = messages.size() - 1; i >= 0; --i) {
+        const QJsonObject m = messages.at(i).toObject();
+        const QString body = m.value(QStringLiteral("content")).toString();
+        if (m.value(QStringLiteral("tool_call_id")).toString() == callId
+            || body.startsWith(textHeader))
+            return body.contains(content);
+    }
+    return false;
+}
+
 // Poda barata y determinista. Mantiene la estructura assistant.tool_calls → tool,
 // pero reemplaza resultados repetidos y argumentos fallidos antiguos por recibos.
 // Nunca toca el transcript persistido.
@@ -964,6 +984,11 @@ int LlamaAgentBackend::pruneWorkingContext()
                 rewrittenCalls.replace(ci, call);
                 assistantChanged = true;
                 ++changed;
+            } else if (content.startsWith(kReadDedupPrefix)) {
+                // El aviso remite a la lectura anterior: no cuenta como la más
+                // reciente. Si contara, la original se podaría apuntando al aviso y
+                // el aviso apuntando a la original, y el archivo desaparecería.
+                continue;
             } else if (newestSignature.contains(signature)) {
                 result[QStringLiteral("content")] =
                     QStringLiteral("[resultado repetido podado; usar la llamada equivalente más reciente]");
@@ -1744,7 +1769,7 @@ void LlamaAgentBackend::ensureSession()
     m_compactionFallbacks = 0;
     m_compactionMs = 0;
     m_messages.clear();
-    m_readFingerprints.clear();
+    m_deliveredReads.clear();
     m_checkpoints.clear();
     if (!m_msgQueue.isEmpty()) { m_msgQueue.clear(); emit queueChanged(); }
     if (!m_ephemeralSessions) {
@@ -3213,6 +3238,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_turnHadDifficulty = false;
     m_turnRecovered = false;
     m_progressGovernor.reset(visibleTrimmed);
+    m_deliveredReads.clear();  // un pedido nuevo vuelve a recibir los archivos completos
     m_escalatedSigs.clear();
     if (!m_taskAutoApprove) {
         m_desktopLaunchApps.clear();
@@ -6485,18 +6511,29 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
 
     // Read-dedup: si el modelo re-lee un archivo que ya leyó y NO cambió, no
     // reenviamos el contenido (el server reprocesa todo el prompt cada iter por
-    // SWA → re-leer 300 líneas idénticas es puro desperdicio). Devolvemos un stub.
+    // SWA → re-leer 300 líneas idénticas es puro desperdicio). Devolvemos un aviso,
+    // pero SÓLO si lo entregado sigue entero en la conversación y es del turno
+    // actual: tras una poda, una compactación o un pedido nuevo va de nuevo completo.
     bool dedup = false;
+    QString deliveredReadKey;
     if (m_contextPolicy.readDedup && name == QLatin1String("read_file") && ok) {
         const QString rel = result.value(QStringLiteral("readRel")).toString();
         const QString fp  = result.value(QStringLiteral("readFp")).toString();
         if (!rel.isEmpty() && !fp.isEmpty()) {
-            if (m_readFingerprints.value(rel) == fp) {
-                res = QStringLiteral("[read_file: '%1' ya leído antes y sin cambios; "
-                                     "contenido omitido para ahorrar contexto]").arg(rel);
+            // La vista compacta y la completa comparten huella de archivo pero no texto.
+            const QString key = fp + QLatin1Char('\n') + res.section(QLatin1Char('\n'), 0, 1);
+            const DeliveredRead prior = m_deliveredReads.value(rel);
+            if (prior.key == key
+                && toolResultStillVisible(m_apiMessages, prior.callId, prior.content)) {
+                res = kReadDedupPrefix
+                      + QStringLiteral("'%1'. El contenido completo está más arriba, en tu lectura "
+                                       "anterior de este mismo pedido, y sigue vigente: usá ese. "
+                                       "Volver a leerlo no agrega nada; seguí con el próximo paso.]")
+                            .arg(rel);
                 dedup = true;
             } else {
-                m_readFingerprints.insert(rel, fp);
+                m_deliveredReads.remove(rel);
+                deliveredReadKey = key;
             }
         }
     }
@@ -6578,6 +6615,11 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
 
     // Al contexto va la versión acotada (salvo que ya sea un stub de dedup).
     QString contextResult = dedup ? res : budgetToolOutput(name, res);
+    if (!deliveredReadKey.isEmpty())
+        m_deliveredReads.insert(result.value(QStringLiteral("readRel")).toString(),
+                                {deliveredReadKey, callId,
+                                 m_textToolFallback ? budgetTextToolOutput(name, contextResult)
+                                                    : contextResult});
     const AgentProgressGovernor::Decision progress = m_progressGovernor.record(
         name, executedArgs, ok, res, isWrite || externalWrite);
     if (progress.progress) ++m_progressEvents; else ++m_stagnationEvents;
@@ -10136,7 +10178,7 @@ void LlamaAgentBackend::endTaskSession()
     m_desktopLaunchApps.clear();
     m_desktopLaunchTargets.clear();
     m_pendingDesktopLaunchTargets.clear();
-    m_readFingerprints.clear();
+    m_deliveredReads.clear();
     m_checkpoints.clear();
     if (!prev.isEmpty())
         setCurrentSession(prev);
@@ -10754,7 +10796,7 @@ void LlamaAgentBackend::setCurrentSession(const QString &sessionId)
     m_messages.clear();
     m_apiMessages = {};
     m_transcriptMessages = {};
-    m_readFingerprints.clear();
+    m_deliveredReads.clear();
     m_checkpoints.clear();
     if (!m_msgQueue.isEmpty()) { m_msgQueue.clear(); emit queueChanged(); }
 

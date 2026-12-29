@@ -412,6 +412,8 @@ public:
     static bool reasoningExhaustedOutput(const QString &finishReason, const QString &content);
     // Inicio de la cola reciente que se conserva al compactar de urgencia: hasta
     // tailTokens, al menos el último mensaje y sin un `tool` huérfano al principio.
+    static bool toolResultStillVisible(const QJsonArray &messages, const QString &callId,
+                                       const QString &content);
     static int recentTailStart(const QJsonArray &messages, int head, int tailTokens);
     static QString reasoningExhaustedPrompt(const QString &reasoning);
     bool recordToolOutcomeForTest(const QString &tool, bool ok, bool isWrite,
@@ -1056,10 +1058,11 @@ private:
     struct EditSnapshot { bool existed = false; QByteArray oldContent; };
     QHash<QString, EditSnapshot> m_editSnapshots;
 
-    // Read-dedup: ruta relativa → huella (md5) del último contenido leído en la
-    // sesión. Re-lectura con la misma huella → stub en el contexto. Se limpia al
-    // cambiar/crear sesión.
-    QHash<QString, QString> m_readFingerprints;
+    // Read-dedup: ruta relativa → última lectura entregada en el turno (huella, id
+    // de la llamada y texto exacto). Una relectura idéntica recibe un aviso sólo si
+    // ese texto sigue en la conversación. Se limpia por pedido y al cambiar sesión.
+    struct DeliveredRead { QString key; QString callId; QString content; };
+    QHash<QString, DeliveredRead> m_deliveredReads;
 
     // Mensajes encolados (modo "encolar"): se envían uno por uno al terminar cada
     // turno. Se limpia al cambiar/crear sesión.
