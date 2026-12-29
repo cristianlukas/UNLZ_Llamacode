@@ -185,6 +185,9 @@ public slots:
     void micTest();        // captura solo para ver nivel (sin STT/chat); probar micrófono
     void stopMicTest();
     void speak(const QString &text);   // habla un texto (lo invoca AppController al cerrar turno)
+    // Aviso proactivo aislado: sólo si Charla está idle; nunca abre ni monitoriza
+    // el micrófono, aunque la configuración normal use barge-in.
+    bool announceProactively(const QString &text);
     // Streaming incremental: habla las oraciones ya cerradas del texto acumulado
     // del agente (bubbleId identifica la burbuja; al cambiar, resetea el puntero).
     // Arranca a hablar apenas hay una oración, en paralelo a la generación/tools.
@@ -335,6 +338,8 @@ private:
     // del turno": el agente puede seguir con tools y hablar después.
     bool m_turnOpen = false;
     int m_streamConsumed = 0;
+    bool m_proactiveAnnouncement = false;
+    bool m_proactiveOriginalBargeIn = false;
 
     // Timers de diagnóstico (logs [charla]): duración de cada estado, del request
     // STT en vuelo, de la síntesis TTS en vuelo, y del gap fin-de-habla→primer audio.

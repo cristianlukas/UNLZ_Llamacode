@@ -7,6 +7,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QRegularExpression>
+#include <QSet>
 
 namespace {
 QString cleanText(const QVariantMap &values, const QString &key, int max = 512)
@@ -16,7 +17,8 @@ QString cleanText(const QVariantMap &values, const QString &key, int max = 512)
 
 QVariantMap makeRole(const QString &id, const QString &jobClass,
                      const QString &resourceKey, int priority,
-                     int maxConcurrency)
+                     int maxConcurrency,
+                     const QString &preferredDevice = QStringLiteral("auto"))
 {
     return {
         {QStringLiteral("id"), id},
@@ -25,6 +27,10 @@ QVariantMap makeRole(const QString &id, const QString &jobClass,
         {QStringLiteral("endpoint"), QString()},
         {QStringLiteral("jobClass"), jobClass},
         {QStringLiteral("resourceKey"), resourceKey},
+        {QStringLiteral("preferredDevice"), preferredDevice},
+        {QStringLiteral("minFreeVramMb"), 2048},
+        {QStringLiteral("maxGpuUtilPct"), 95},
+        {QStringLiteral("maxGpuTempC"), 85},
         {QStringLiteral("priority"), priority},
         {QStringLiteral("maxConcurrency"), maxConcurrency},
         {QStringLiteral("enabled"), true},
@@ -47,6 +53,10 @@ QVariantList ModelRoleRegistry::defaultRoles()
     return {
         makeRole(QStringLiteral("primary_agent"), QStringLiteral("interactive_text"),
                  QStringLiteral("primary"), 100, 1),
+        makeRole(QStringLiteral("proactive_analysis"), QStringLiteral("background_analysis"),
+                 QStringLiteral("proactive_analysis"), 25, 1),
+        makeRole(QStringLiteral("memory_consolidation"), QStringLiteral("background_maintenance"),
+                 QStringLiteral("memory_consolidation"), -100, 1, QStringLiteral("cpu")),
         makeRole(QStringLiteral("fast_agent"), QStringLiteral("interactive_text"),
                  QStringLiteral("fast"), 95, 1),
         makeRole(QStringLiteral("planner"), QStringLiteral("agent_tool"),
@@ -91,8 +101,21 @@ QVariantMap ModelRoleRegistry::normalizeRole(const QVariantMap &role)
     out[QStringLiteral("endpoint")] = cleanText(role, QStringLiteral("endpoint"), 2048);
     out[QStringLiteral("jobClass")] = cleanText(role, QStringLiteral("jobClass"), 64);
     out[QStringLiteral("resourceKey")] = cleanText(role, QStringLiteral("resourceKey"), 128);
+    const QString preferredDevice = role.value(QStringLiteral("preferredDevice"),
+                                                QStringLiteral("auto")).toString().trimmed().toLower();
+    static const QSet<QString> validDevices{
+        QStringLiteral("auto"), QStringLiteral("cpu"), QStringLiteral("gpu0"),
+        QStringLiteral("gpu1"), QStringLiteral("split")};
+    out[QStringLiteral("preferredDevice")] = validDevices.contains(preferredDevice)
+        ? preferredDevice : QStringLiteral("unknown");
     out[QStringLiteral("priority")] = qBound(-1000, role.value(QStringLiteral("priority"), 0).toInt(), 1000);
     out[QStringLiteral("maxConcurrency")] = qBound(0, role.value(QStringLiteral("maxConcurrency"), 1).toInt(), 128);
+    out[QStringLiteral("minFreeVramMb")] = qBound(0,
+        role.value(QStringLiteral("minFreeVramMb"), 2048).toInt(), 200000);
+    out[QStringLiteral("maxGpuUtilPct")] = qBound(0,
+        role.value(QStringLiteral("maxGpuUtilPct"), 95).toInt(), 100);
+    out[QStringLiteral("maxGpuTempC")] = qBound(20,
+        role.value(QStringLiteral("maxGpuTempC"), 85).toInt(), 120);
     out[QStringLiteral("enabled")] = role.value(QStringLiteral("enabled"), true).toBool();
     return out;
 }
@@ -114,6 +137,29 @@ bool ModelRoleRegistry::setRole(const QString &roleId, const QVariantMap &values
 {
     const QString id = normalizeRoleId(roleId);
     if (id.isEmpty() || !m_roles.contains(id)) return false;
+    if (values.contains(QStringLiteral("preferredDevice"))) {
+        const QString device = values.value(QStringLiteral("preferredDevice")).toString()
+                                   .trimmed().toLower();
+        if (device != QLatin1String("auto") && device != QLatin1String("cpu")
+            && device != QLatin1String("gpu0") && device != QLatin1String("gpu1")
+            && device != QLatin1String("split"))
+            return false;
+    }
+    if (values.contains(QStringLiteral("minFreeVramMb"))) {
+        bool ok = false;
+        const int minFreeVramMb = values.value(QStringLiteral("minFreeVramMb")).toInt(&ok);
+        if (!ok || minFreeVramMb < 0 || minFreeVramMb > 200000) return false;
+    }
+    if (values.contains(QStringLiteral("maxGpuUtilPct"))) {
+        bool ok = false;
+        const int maxGpuUtilPct = values.value(QStringLiteral("maxGpuUtilPct")).toInt(&ok);
+        if (!ok || maxGpuUtilPct < 0 || maxGpuUtilPct > 100) return false;
+    }
+    if (values.contains(QStringLiteral("maxGpuTempC"))) {
+        bool ok = false;
+        const int maxGpuTempC = values.value(QStringLiteral("maxGpuTempC")).toInt(&ok);
+        if (!ok || maxGpuTempC < 20 || maxGpuTempC > 120) return false;
+    }
     QVariantMap next = m_roles.value(id).toMap();
     for (auto it = values.cbegin(); it != values.cend(); ++it)
         if (it.key() != QStringLiteral("id")) next[it.key()] = it.value();
@@ -156,8 +202,12 @@ QVariantMap ModelRoleRegistry::schedulingHint(const QString &roleId) const
     return {
         {QStringLiteral("class"), item.value(QStringLiteral("jobClass"))},
         {QStringLiteral("resourceKey"), item.value(QStringLiteral("resourceKey"))},
+        {QStringLiteral("preferredDevice"), item.value(QStringLiteral("preferredDevice"))},
         {QStringLiteral("priority"), item.value(QStringLiteral("priority"))},
         {QStringLiteral("maxConcurrency"), item.value(QStringLiteral("maxConcurrency"))},
+        {QStringLiteral("minFreeVramMb"), item.value(QStringLiteral("minFreeVramMb"))},
+        {QStringLiteral("maxGpuUtilPct"), item.value(QStringLiteral("maxGpuUtilPct"))},
+        {QStringLiteral("maxGpuTempC"), item.value(QStringLiteral("maxGpuTempC"))},
         {QStringLiteral("model"), resolveModel(roleId)},
     };
 }

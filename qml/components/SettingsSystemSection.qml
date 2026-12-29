@@ -158,6 +158,466 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 3
                     Text {
+                        text: "Resumen diario proactivo"
+                        color: Theme.textPrimary
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+                    Text {
+                        text: "Una vez al día prepara un resumen de recordatorios, hasta ocho hechos personales relevantes y agenda disponible. Corre en modo de solo lectura; el apagado proactivo global y Modo privacidad lo suspenden y cancelan lo que sigue en cola. El resultado queda en Actividad y la bandeja avisa sin mostrar contenido. Requiere el agente en segundo plano y el switch proactivo global. Usa el perfil seleccionado, que puede enviar datos a un proveedor remoto si está configurado así."
+                        color: Theme.textMuted
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+
+                LcTextField {
+                    id: backgroundBriefingTime
+                    Layout.preferredWidth: 86
+                    text: App.backgroundDailyBriefingTime
+                    inputMask: "00:00;_"
+                    enabled: App.backgroundDailyBriefingEnabled
+                    onEditingFinished: {
+                        if (text.length !== 5 || text.indexOf("_") >= 0) {
+                            text = App.backgroundDailyBriefingTime
+                            return
+                        }
+                        App.backgroundDailyBriefingTime = text
+                        text = App.backgroundDailyBriefingTime
+                    }
+                }
+
+                LcSwitch {
+                    checked: App.backgroundDailyBriefingEnabled
+                    onToggled: App.backgroundDailyBriefingEnabled = checked
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Text {
+                    Layout.fillWidth: true
+                    text: "Leer el resumen en voz alta cuando termine. Usa la voz configurada; no activa el micrófono ni interrumpe Charla."
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+                LcSwitch {
+                    enabled: App.backgroundDailyBriefingEnabled
+                    checked: App.backgroundVoiceAnnouncementsEnabled
+                    onToggled: App.backgroundVoiceAnnouncementsEnabled = checked
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: "Silencio horario sólo para la voz del resumen; el aviso y el resultado mantienen su configuración independiente."
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+                LcSwitch {
+                    checked: App.backgroundVoiceQuietHoursEnabled
+                    enabled: App.backgroundDailyBriefingEnabled && App.backgroundVoiceAnnouncementsEnabled
+                    Accessible.name: "Pausa horaria de la voz del resumen"
+                    onToggled: App.backgroundVoiceQuietHoursEnabled = checked
+                }
+                Text { text: "desde"; color: Theme.textMuted; font.pixelSize: 10 }
+                LcTextField {
+                    id: backgroundVoiceQuietStart
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundDailyBriefingEnabled
+                             && App.backgroundVoiceAnnouncementsEnabled
+                             && App.backgroundVoiceQuietHoursEnabled
+                    text: App.backgroundVoiceQuietHoursStart
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Inicio del silencio de voz, hora local HH:mm"
+                    onEditingFinished: {
+                        App.backgroundVoiceQuietHoursStart = text
+                        text = App.backgroundVoiceQuietHoursStart
+                    }
+                }
+                Text { text: "hasta"; color: Theme.textMuted; font.pixelSize: 10 }
+                LcTextField {
+                    id: backgroundVoiceQuietEnd
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundDailyBriefingEnabled
+                             && App.backgroundVoiceAnnouncementsEnabled
+                             && App.backgroundVoiceQuietHoursEnabled
+                    text: App.backgroundVoiceQuietHoursEnd
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Fin del silencio de voz, hora local HH:mm"
+                    onEditingFinished: {
+                        App.backgroundVoiceQuietHoursEnd = text
+                        text = App.backgroundVoiceQuietHoursEnd
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: "Frecuencia máxima de avisos proactivos por 24 h y pausa mínima entre ellos. Al limitar un resumen, permanece disponible en Actividad."
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    text: "máx/24 h"
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                }
+                LcTextField {
+                    id: proactiveNotificationMaxPer24h
+                    Layout.preferredWidth: 62
+                    enabled: App.backgroundAgentEnabled
+                    text: App.proactiveNotificationMaxPer24h.toString()
+                    validator: IntValidator { bottom: 0; top: 100 }
+                    Accessible.name: "Máximo de avisos proactivos por 24 horas"
+                    onEditingFinished: {
+                        const parsed = parseInt(text, 10)
+                        if (isNaN(parsed)) {
+                            text = App.proactiveNotificationMaxPer24h.toString()
+                            return
+                        }
+                        App.proactiveNotificationMaxPer24h = parsed
+                        text = App.proactiveNotificationMaxPer24h.toString()
+                    }
+                }
+                Text {
+                    text: "min"
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                }
+                LcTextField {
+                    id: proactiveNotificationCooldown
+                    Layout.preferredWidth: 62
+                    enabled: App.backgroundAgentEnabled
+                    text: App.proactiveNotificationCooldownMinutes.toString()
+                    validator: IntValidator { bottom: 0; top: 1440 }
+                    Accessible.name: "Pausa mínima entre avisos proactivos, en minutos"
+                    onEditingFinished: {
+                        const parsed = parseInt(text, 10)
+                        if (isNaN(parsed)) {
+                            text = App.proactiveNotificationCooldownMinutes.toString()
+                            return
+                        }
+                        App.proactiveNotificationCooldownMinutes = parsed
+                        text = App.proactiveNotificationCooldownMinutes.toString()
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: "Pausa local del análisis proactivo"
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
+                LcSwitch {
+                    checked: App.proactiveAnalysisQuietHoursEnabled
+                    enabled: App.backgroundAgentEnabled
+                    Accessible.name: "Activar pausa horaria para análisis proactivo"
+                    onToggled: App.proactiveAnalysisQuietHoursEnabled = checked
+                }
+                Text { text: "desde"; color: Theme.textMuted; font.pixelSize: 10 }
+                LcTextField {
+                    id: proactiveAnalysisQuietStart
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundAgentEnabled && App.proactiveAnalysisQuietHoursEnabled
+                    text: App.proactiveAnalysisQuietHoursStart
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Inicio de pausa de análisis, hora local HH:mm"
+                    onEditingFinished: {
+                        App.proactiveAnalysisQuietHoursStart = text
+                        text = App.proactiveAnalysisQuietHoursStart
+                    }
+                }
+                Text { text: "hasta"; color: Theme.textMuted; font.pixelSize: 10 }
+                LcTextField {
+                    id: proactiveAnalysisQuietEnd
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundAgentEnabled && App.proactiveAnalysisQuietHoursEnabled
+                    text: App.proactiveAnalysisQuietHoursEnd
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Fin de pausa de análisis, hora local HH:mm"
+                    onEditingFinished: {
+                        App.proactiveAnalysisQuietHoursEnd = text
+                        text = App.proactiveAnalysisQuietHoursEnd
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: "Pausa local del resumen diario"
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
+                LcSwitch {
+                    checked: App.backgroundBriefingQuietHoursEnabled
+                    enabled: App.backgroundAgentEnabled
+                    Accessible.name: "Activar pausa horaria para el resumen diario"
+                    onToggled: App.backgroundBriefingQuietHoursEnabled = checked
+                }
+                Text { text: "desde"; color: Theme.textMuted; font.pixelSize: 10 }
+                LcTextField {
+                    id: backgroundBriefingQuietStart
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundAgentEnabled && App.backgroundBriefingQuietHoursEnabled
+                    text: App.backgroundBriefingQuietHoursStart
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Inicio de pausa del resumen, hora local HH:mm"
+                    onEditingFinished: {
+                        App.backgroundBriefingQuietHoursStart = text
+                        text = App.backgroundBriefingQuietHoursStart
+                    }
+                }
+                Text { text: "hasta"; color: Theme.textMuted; font.pixelSize: 10 }
+                LcTextField {
+                    id: backgroundBriefingQuietEnd
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundAgentEnabled && App.backgroundBriefingQuietHoursEnabled
+                    text: App.backgroundBriefingQuietHoursEnd
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Fin de pausa del resumen, hora local HH:mm"
+                    onEditingFinished: {
+                        App.backgroundBriefingQuietHoursEnd = text
+                        text = App.backgroundBriefingQuietHoursEnd
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: "Pausa avisos proactivos dentro de esta franja horaria local. Lo generado sigue disponible en Actividad."
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+                LcSwitch {
+                    checked: App.proactiveQuietHoursEnabled
+                    enabled: App.backgroundAgentEnabled
+                    Accessible.name: "Pausa horaria de avisos proactivos"
+                    onToggled: App.proactiveQuietHoursEnabled = checked
+                }
+                Text {
+                    text: "desde"
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                }
+                LcTextField {
+                    id: proactiveQuietHoursStart
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundAgentEnabled && App.proactiveQuietHoursEnabled
+                    text: App.proactiveQuietHoursStart
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Inicio de pausa horaria, hora local HH:mm"
+                    onEditingFinished: {
+                        App.proactiveQuietHoursStart = text
+                        text = App.proactiveQuietHoursStart
+                    }
+                }
+                Text {
+                    text: "hasta"
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                }
+                LcTextField {
+                    id: proactiveQuietHoursEnd
+                    Layout.preferredWidth: 68
+                    enabled: App.backgroundAgentEnabled && App.proactiveQuietHoursEnabled
+                    text: App.proactiveQuietHoursEnd
+                    validator: RegularExpressionValidator { regularExpression: /^(?:[01]\d|2[0-3]):[0-5]\d$/ }
+                    Accessible.name: "Fin de pausa horaria, hora local HH:mm"
+                    onEditingFinished: {
+                        App.proactiveQuietHoursEnd = text
+                        text = App.proactiveQuietHoursEnd
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: "Notificaciones de análisis proactivo"
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
+                LcSwitch {
+                    checked: App.proactiveAnalysisNotificationsEnabled
+                    enabled: App.backgroundAgentEnabled
+                    Accessible.name: "Notificar análisis proactivo"
+                    onToggled: App.proactiveAnalysisNotificationsEnabled = checked
+                }
+                Text {
+                    text: "Resumen diario"
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
+                LcSwitch {
+                    checked: App.backgroundBriefingNotificationsEnabled
+                    enabled: App.backgroundAgentEnabled
+                    Accessible.name: "Notificar resumen diario"
+                    onToggled: App.backgroundBriefingNotificationsEnabled = checked
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderColor }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Text {
+                        text: "Agente en segundo plano"
+                        color: Theme.textPrimary
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+                    Text {
+                        text: "Lo inicia al iniciar sesión con el perfil seleccionado y entrega recordatorios aunque la ventana esté cerrada. Puede cargar un modelo y consumir memoria GPU y energía. Las integraciones remotas siguen dependiendo de la configuración."
+                        color: Theme.textMuted
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+
+                LcSwitch {
+                    checked: App.backgroundAgentEnabled
+                    onToggled: App.backgroundAgentEnabled = checked
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderColor }
+
+            Rectangle {
+                Layout.fillWidth: true
+                color: Theme.surfaceBg
+                border.color: Theme.borderColor
+                radius: 10
+                implicitHeight: barkPushSettings.implicitHeight + 32
+
+                ColumnLayout {
+                    id: barkPushSettings
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: "Notificaciones móviles Bark"
+                            color: Theme.textPrimary
+                            font.pixelSize: 14
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                        LcSwitch {
+                            checked: App.barkPushEnabled
+                            onToggled: App.barkPushEnabled = checked
+                        }
+                    }
+
+                    Text {
+                        text: "Opcional para la app Bark de iOS y tu servidor Bark. Se envían sólo avisos de recordatorios y del resumen diario. Endpoint HTTPS terminado en /push; HTTP sólo se admite para localhost. La clave queda en SecretStore."
+                        color: Theme.textMuted
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        LcTextField {
+                            id: barkEndpointField
+                            Layout.fillWidth: true
+                            text: App.barkPushEndpoint
+                            placeholderText: "https://tu-servidor-bark/push"
+                            onEditingFinished: {
+                                App.barkPushEndpoint = text
+                                text = App.barkPushEndpoint
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        LcTextField {
+                            id: barkDeviceKeyField
+                            Layout.fillWidth: true
+                            echoMode: TextInput.Password
+                            placeholderText: App.barkPushConfigured
+                                            ? "Clave Bark guardada; ingresá otra para reemplazarla"
+                                            : "Clave del dispositivo Bark"
+                        }
+                        Button {
+                            text: "Guardar clave"
+                            enabled: barkDeviceKeyField.text.length > 0
+                            onClicked: {
+                                if (App.setBarkPushDeviceKey(barkDeviceKeyField.text))
+                                    barkDeviceKeyField.text = ""
+                            }
+                        }
+                        Button {
+                            text: "Borrar"
+                            visible: App.barkPushConfigured
+                            onClicked: App.clearBarkPushDeviceKey()
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: App.barkPushStatus
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: "Incluir título y detalle"
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                        }
+                        LcSwitch {
+                            checked: App.barkPushIncludeContent
+                            onToggled: App.barkPushIncludeContent = checked
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderColor }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Text {
                         text: "Iniciar el agente al abrir la app"
                         color: Theme.textPrimary
                         font.pixelSize: 14

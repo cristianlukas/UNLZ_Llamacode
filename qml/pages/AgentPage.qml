@@ -15,6 +15,7 @@ Item {
     }
 
     property string selectedLaunchId: ""
+    property string responsibilityLocalWatchPath: ""
     property string resolvedAdapter: ""
     property string resolvedAdapterLabel: ""
     property int currentView: 0   // 0 = Vista Agente, 1 = Vista terminal
@@ -39,6 +40,38 @@ Item {
     property string restoredSessionModesId: ""
     property string nativeSaveRunId: ""
     property string nativeSaveRelativePath: ""
+    property string responsibilityContextGraphId: ""
+    property int responsibilityContextGraphVersion: 0
+
+    function parseResponsibilityContextGraphLines(raw) {
+        const relations = []
+        const lines = String(raw ?? "").split(/\r?\n/)
+        for (let i = 0; i < lines.length; ++i) {
+            const line = lines[i].trim()
+            if (line.length === 0) continue
+            const fields = line.split("|").map(function(field) { return field.trim() })
+            if (fields.length !== 5 || fields.some(function(field) { return field.length === 0 }))
+                return {ok: false, error: "Cada relación necesita cinco campos separados por |."}
+            relations.push({
+                subjectScope: fields[0],
+                subject: fields[1],
+                predicate: fields[2],
+                objectScope: fields[3],
+                object: fields[4]
+            })
+            if (relations.length > 12)
+                return {ok: false, error: "Podés guardar hasta 12 relaciones por responsabilidad."}
+        }
+        return {ok: true, graph: {relations: relations}}
+    }
+
+    function formatResponsibilityContextGraph(graph) {
+        const relations = graph && Array.isArray(graph.relations) ? graph.relations : []
+        return relations.map(function(relation) {
+            return [relation.subjectScope, relation.subject, relation.predicate,
+                    relation.objectScope, relation.object].join(" | ")
+        }).join("\n")
+    }
 
     function sessionModeKey(sessionId, field) {
         return "agent/sessionModes/" + sessionId + "/" + field
@@ -81,6 +114,11 @@ Item {
     ListModel {
         id: agentMessageUiModel
         dynamicRoles: true
+    }
+
+    ListModel {
+        id: responsibilityCronScheduleModel
+        ListElement { expression: "0 8 * * 1-5" }
     }
 
     function sameAgentMessage(a, b) {
@@ -227,6 +265,7 @@ Item {
     // Confirmación para activar el modo "Super Agente" (acceso total al disco).
     // Perfil cloud sin API key resoluble → pedirla y reintentar el arranque.
     property string _pendingCloudProfile: ""
+    property string _pendingAssistantRetryId: ""
     Connections {
         target: App
         function onCloudSecretRequired(launchProfileId, keyRef) {
@@ -234,6 +273,2188 @@ Item {
             cloudKeyPrompt.keyRef = keyRef
             cloudKeyInput.text = ""
             cloudKeyPrompt.open()
+        }
+    }
+    Dialog {
+        id: assistantActivityDialog
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(760, parent.width - 32)
+        height: Math.min(640, parent.height - 48)
+        leftPadding: 18
+        rightPadding: 18
+        topPadding: 14
+        bottomPadding: 14
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { color: Theme.popupBg; radius: 12; border.color: Theme.popupBorderColor }
+        Overlay.modal: Rectangle { color: Theme.overlayColor }
+        header: Rectangle {
+            color: Theme.popupHeaderBg
+            height: 48
+            radius: 12
+            border.color: Theme.popupBorderColor
+            Text {
+                anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
+                text: "Actividad de Ingi"
+                color: Theme.textPrimary
+                font.pixelSize: 14
+                font.bold: true
+            }
+            LcButton {
+                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                text: "Responsabilidades"
+                secondary: true
+                onClicked: responsibilitiesDialog.open()
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: "Trabajos"
+                color: Theme.textPrimary
+                font.pixelSize: 12
+                font.bold: true
+            }
+            ListView {
+                id: assistantMessageList
+                Layout.fillWidth: true
+                Layout.preferredHeight: 260
+                clip: true
+                spacing: 8
+                model: App.assistantRuntime.messages
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    required property var modelData
+                    width: assistantMessageList.width
+                    height: assistantMessageContent.implicitHeight + 20
+                    radius: 8
+                    color: Theme.surfaceBg
+                    border.color: Theme.borderColor
+                    ColumnLayout {
+                        id: assistantMessageContent
+                        anchors { fill: parent; margins: 10 }
+                        spacing: 5
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Trabajo " + String(modelData.id ?? "").slice(0, 12)
+                                color: Theme.textPrimary
+                                font.pixelSize: 12
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: String(modelData.status ?? "")
+                                color: modelData.status === "uncertain" || modelData.status === "failed"
+                                    ? Theme.warnText : Theme.textMuted
+                                font.pixelSize: 11
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.text ?? "")
+                            color: Theme.textSecondary
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            visible: String(modelData.response ?? "").length > 0
+                            Layout.fillWidth: true
+                            text: String(modelData.response ?? "")
+                            color: Theme.textPrimary
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            visible: String(modelData.detail ?? "").length > 0
+                            Layout.fillWidth: true
+                            text: String(modelData.detail ?? "")
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            LcButton {
+                                visible: modelData.status === "queued"
+                                secondary: true
+                                text: "Cancelar"
+                                onClicked: App.assistantRuntime.cancelQueuedMessage(String(modelData.id))
+                            }
+                            LcButton {
+                                visible: modelData.status === "uncertain" || modelData.status === "failed"
+                                secondary: true
+                                text: "Revisar y reintentar"
+                                onClicked: {
+                                    root._pendingAssistantRetryId = String(modelData.id)
+                                    assistantRetryConfirm.open()
+                                }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: assistantMessageList.count === 0
+                    text: "Todavía no hay trabajos del agente."
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "Avisos"
+                color: Theme.textPrimary
+                font.pixelSize: 12
+                font.bold: true
+            }
+            ListView {
+                id: assistantNotificationList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 8
+                model: App.assistantRuntime.notifications
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    required property var modelData
+                    width: assistantNotificationList.width
+                    height: notificationContent.implicitHeight + 20
+                    radius: 8
+                    color: Theme.surfaceBg
+                    border.color: Theme.borderColor
+                    ColumnLayout {
+                        id: notificationContent
+                        anchors { fill: parent; margins: 10 }
+                        spacing: 5
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.title ?? modelData.type ?? "Aviso")
+                            color: Theme.textPrimary
+                            font.pixelSize: 12
+                            font.bold: true
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.text ?? "")
+                            color: Theme.textSecondary
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: assistantNotificationList.count === 0
+                    text: "No hay avisos guardados."
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                }
+            }
+        }
+        footer: Rectangle {
+            color: Theme.popupHeaderBg
+            height: 48
+            radius: 12
+            border.color: Theme.popupBorderColor
+            LcButton {
+                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                text: "Cerrar"
+                secondary: true
+                onClicked: assistantActivityDialog.close()
+            }
+        }
+    }
+    Dialog {
+        id: responsibilitiesDialog
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(820, parent.width - 32)
+        height: Math.min(680, parent.height - 48)
+        leftPadding: 18
+        rightPadding: 18
+        topPadding: 14
+        bottomPadding: 14
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { color: Theme.popupBg; radius: 12; border.color: Theme.popupBorderColor }
+        Overlay.modal: Rectangle { color: Theme.overlayColor }
+        header: Rectangle {
+            color: Theme.popupHeaderBg
+            height: 50
+            radius: 12
+            border.color: Theme.popupBorderColor
+            Text {
+                anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
+                text: "Responsabilidades persistentes"
+                color: Theme.textPrimary
+                font.pixelSize: 14
+                font.bold: true
+            }
+            LcButton {
+                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                text: "Nueva"
+                Accessible.name: "Crear una responsabilidad proactiva"
+                onClicked: responsibilityCreateDialog.open()
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: "Objetivos y alcance quedan guardados localmente. Las fuentes requieren autorización explícita; las escrituras siguen pidiendo la aprobación existente."
+                color: Theme.textSecondary
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+            LcButton {
+                text: "Catálogo de fuentes autorizadas"
+                secondary: true
+                Accessible.name: "Abrir catálogo de fuentes, cuentas y recursos autorizados"
+                onClicked: sourceGrantCatalogDialog.open()
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: "Activar seguimiento proactivo"
+                    color: Theme.textPrimary
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+                Switch {
+                    id: proactiveGlobalSwitch
+                    Accessible.name: "Activar o pausar el seguimiento proactivo global"
+                    checked: App.proactiveCoordinator.globallyEnabled
+                    enabled: App.proactiveCoordinator.ready
+                    onToggled: {
+                        if (!App.proactiveCoordinator.setGloballyEnabled(checked))
+                            checked = App.proactiveCoordinator.globallyEnabled
+                    }
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: App.proactiveCoordinator.ready
+                      ? "Apagado por defecto. La pausa global bloquea responsabilidades, resúmenes diarios y el digest automático de Charla. Modo privacidad también cancela trabajo proactivo en curso y lo marca para revisión."
+                      : "El ledger local no está disponible: " + App.proactiveCoordinator.storageError
+                color: App.proactiveCoordinator.ready ? Theme.textMuted : Theme.warnText
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: App.proactiveActivity.length > 0
+                Layout.preferredHeight: visible ? 194 : 0
+                spacing: 6
+                Text {
+                    text: "Actividad proactiva reciente"
+                    color: Theme.textPrimary
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+                ListView {
+                    id: proactiveActivityList
+                    Accessible.name: "Actividad proactiva reciente"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 5
+                    model: App.proactiveActivity
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Rectangle {
+                        required property var modelData
+                        Accessible.name: "Análisis proactivo: "
+                            + String(modelData.responsibilityTitle ?? modelData.evidenceTitle ?? "Evento")
+                            + ". Estado: " + String(modelData.state ?? "desconocido")
+                        Accessible.description: "Alcance: "
+                            + String(modelData.scopeSummary ?? "Fuente autorizada")
+                            + ". Riesgo: " + String(modelData.riskSummary ?? "no clasificado")
+                            + ". Prioridad: " + String(modelData.priorityExplanation ?? "sin explicación")
+                            + ". " + String(modelData.tokenBudgetSummary ?? "")
+                        width: proactiveActivityList.width
+                        height: activityCardContent.implicitHeight + 12
+                        radius: 6
+                        color: Theme.surfaceBg
+                        border.color: Theme.borderColor
+                        ColumnLayout {
+                            id: activityCardContent
+                            anchors { fill: parent; margins: 7 }
+                            spacing: 3
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: String(modelData.responsibilityTitle ?? "") + " · "
+                                          + String(modelData.evidenceTitle ?? modelData.eventKind ?? "Evento")
+                                    color: Theme.textPrimary
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: String(modelData.state ?? "") === "quarantined"
+                                          ? "En cuarentena" : String(modelData.state ?? "")
+                                    color: modelData.state === "uncertain"
+                                           || modelData.state === "awaiting_approval"
+                                           || modelData.state === "quarantined"
+                                        ? Theme.warnText : Theme.textMuted
+                                    font.pixelSize: 9
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.evidenceSummary ?? "").length > 0
+                                text: "Alcance: " + String(modelData.scopeSummary ?? "Fuente autorizada")
+                                      + " · " + String(modelData.riskSummary ?? "Acción no clasificada")
+                                      + " · " + String(modelData.evidenceReference ?? "E1")
+                                      + ": " + String(modelData.evidenceSummary ?? "")
+                                color: Theme.textSecondary
+                                font.pixelSize: 9
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.evidenceSummary ?? "").length > 0
+                                    && String(modelData.provenanceSummary ?? "").length > 0
+                                text: "Procedencia registrada: "
+                                      + String(modelData.provenanceSummary)
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.contentTrustSummary ?? "").length > 0
+                                text: "Advertencia de contenido externo: "
+                                      + String(modelData.contentTrustSummary)
+                                color: Theme.warnText
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.computeRouteSummary ?? "").length > 0
+                                text: String(modelData.computeRouteSummary)
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.tokenBudgetSummary ?? "").length > 0
+                                text: String(modelData.tokenBudgetSummary)
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.dateEvidenceState ?? "") === "explicit_source_date"
+                                    && String(modelData.explicitDateUtc ?? "").length > 0
+                                text: "Fecha explícita de origen: " + String(modelData.explicitDateUtc)
+                                      + " · " + String(modelData.dateProvenance ?? "Fuente autorizada")
+                                color: Theme.textSecondary
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.actionSummary ?? "").length > 0
+                                text: String(modelData.actionSummary ?? "")
+                                color: Theme.textSecondary
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: (modelData.suggestedSlots ?? []).length > 0
+                                text: "Opciones tentativas (sin aplicar): "
+                                      + (modelData.suggestedSlots ?? []).join(" · ")
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: Number(modelData.priorityScore ?? 0) > 0
+                                text: String(modelData.priorityExplanation ?? "")
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.sourceHealthState ?? "").length > 0
+                                readonly property string healthState: String(modelData.sourceHealthState ?? "unknown")
+                                readonly property double successAgeMs: Number(modelData.lastSuccessAgeMs ?? -1)
+                                readonly property double freshnessThresholdMs: Number(modelData.freshnessThresholdMs ?? 0)
+                                text: {
+                                    if (healthState === "fresh")
+                                        return "Fuente actualizada hace " + Math.max(0, Math.floor(successAgeMs / 60000)) + " min."
+                                    if (healthState === "stale")
+                                        return "Fuente desactualizada (límite " + Math.floor(freshnessThresholdMs / 60000)
+                                            + " min); última consulta exitosa hace " + Math.max(0, Math.floor(successAgeMs / 60000)) + " min."
+                                    if (healthState === "error")
+                                        return "Falló la última consulta de la fuente; los datos pueden estar desactualizados."
+                                    if (healthState === "expired")
+                                        return "La autorización de la fuente venció."
+                                    if (healthState === "revoked")
+                                        return "La autorización de la fuente fue revocada."
+                                    if (healthState === "never_checked")
+                                        return "La fuente todavía no tiene una consulta exitosa."
+                                    if (healthState === "not_monitored")
+                                        return "Fuente local sin sondeo automático."
+                                    return "No se pudo determinar la frescura de la fuente."
+                                }
+                                color: healthState === "fresh" || healthState === "not_monitored"
+                                    ? Theme.textMuted : Theme.warnText
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            Button {
+                                visible: String(modelData.eventUri ?? "").indexOf("https://") === 0
+                                text: "Abrir fuente"
+                                Accessible.name: "Abrir fuente de evidencia"
+                                onClicked: {
+                                    const sourceUrl = String(modelData.eventUri ?? "")
+                                    if (sourceUrl.indexOf("https://") === 0)
+                                        Qt.openUrlExternally(sourceUrl)
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.response ?? "").length > 0
+                                text: String(modelData.response ?? "")
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.assistantDetail ?? "")
+                                    .indexOf("proactive_evidence_citations_unverified:") === 0
+                                text: "Citas no verificadas; el resultado queda en Actividad y se suprimen los avisos externos."
+                                color: Theme.warnText
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: String(modelData.state ?? "") === "running"
+                                Button {
+                                    text: "Detener análisis"
+                                    Accessible.name: "Detener este análisis proactivo en curso"
+                                    onClicked: App.cancelProactiveAnalysis(String(modelData.id ?? ""))
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Se cancelará la inferencia y quedará para revisión manual."
+                                    color: Theme.warnText
+                                    font.pixelSize: 9
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.state ?? "") === "quarantined"
+                                text: "La cola rechazó este análisis antes de ejecutarlo en tres intentos. "
+                                      + "Revisá la disponibilidad de Charla; no se reintentará solo."
+                                color: Theme.warnText
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                            Button {
+                                visible: String(modelData.state ?? "") === "quarantined"
+                                text: "Reintentar análisis de lectura"
+                                Accessible.name: "Reintentar manualmente análisis proactivo en cuarentena"
+                                onClicked: App.proactiveCoordinator.retryQuarantinedJob(
+                                    String(modelData.id ?? ""))
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: String(modelData.state ?? "") === "completed"
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.feedbackRating === "helpful"
+                                          ? "Marcado como útil"
+                                          : modelData.feedbackRating === "not_helpful"
+                                            ? "Marcado como no útil" : "¿Te resultó útil?"
+                                    color: Theme.textMuted
+                                    font.pixelSize: 9
+                                }
+                                Button {
+                                    text: modelData.feedbackRating === "helpful" ? "✓ Útil" : "Útil"
+                                    Accessible.name: "Marcar análisis proactivo como útil"
+                                    onClicked: App.proactiveCoordinator.recordJobFeedback(
+                                        String(modelData.id ?? ""), "helpful")
+                                }
+                                Button {
+                                    text: modelData.feedbackRating === "not_helpful"
+                                          ? "✓ No útil" : "No útil"
+                                    Accessible.name: "Marcar análisis proactivo como no útil"
+                                    onClicked: App.proactiveCoordinator.recordJobFeedback(
+                                        String(modelData.id ?? ""), "not_helpful")
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: String(modelData.state ?? "") === "completed"
+                                    && String(modelData.evidenceSummary ?? "").length > 0
+                                Button {
+                                    enabled: App.proactiveCoordinator.globallyEnabled
+                                        && !App.privacyModeEnabled
+                                    text: "Guardar evidencia en memoria personal"
+                                    Accessible.name: "Guardar evidencia original con retención de responsabilidad"
+                                    onClicked: {
+                                        const result = App.saveProactiveEvidenceToPersonalMemory(
+                                            String(modelData.id ?? ""))
+                                        activityMemorySaveStatus.text = result.ok
+                                            ? result.message : "No se pudo guardar: " + result.error
+                                    }
+                                }
+                                Text {
+                                    id: activityMemorySaveStatus
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0
+                                    text: ""
+                                    color: Theme.textMuted
+                                    font.pixelSize: 9
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: String(modelData.state ?? "") === "completed"
+                                    && String(modelData.evidenceSummary ?? "").length > 0
+                                text: "La acción es manual: sólo se guarda evidencia original, nunca la respuesta del modelo, y se aplica la retención de la responsabilidad."
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                wrapMode: Text.WordWrap
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: ["queued", "proposed", "deferred", "awaiting_approval"]
+                                    .indexOf(String(modelData.state ?? "")) >= 0
+                                Button {
+                                    text: "Posponer 1 h"
+                                    Accessible.name: "Posponer una hora el análisis proactivo de "
+                                        + String(modelData.evidenceTitle ?? "este evento")
+                                    onClicked: App.proactiveCoordinator.deferPendingJob(
+                                        String(modelData.id ?? ""), 3600)
+                                }
+                                Button {
+                                    text: "Cancelar"
+                                    Accessible.name: "Cancelar el análisis proactivo pendiente de "
+                                        + String(modelData.evidenceTitle ?? "este evento")
+                                    onClicked: App.proactiveCoordinator.cancelPendingJob(
+                                        String(modelData.id ?? ""))
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                        }
+                    }
+                }
+            }
+            ListView {
+                id: responsibilityList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 8
+                model: App.proactiveCoordinator.responsibilities
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    id: responsibilityCard
+                    required property var modelData
+                    readonly property var responsePreferences: modelData.responsePreferences
+                        ?? ({language: "app", detailLevel: "standard", includeNextSteps: true})
+                    width: responsibilityList.width
+                    height: responsibilityContent.implicitHeight + 20
+                    radius: 8
+                    color: Theme.surfaceBg
+                    border.color: Theme.borderColor
+                    ColumnLayout {
+                        id: responsibilityContent
+                        anchors { fill: parent; margins: 10 }
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(modelData.title ?? "")
+                                color: Theme.textPrimary
+                                font.pixelSize: 13
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: String(modelData.state ?? "")
+                                color: modelData.state === "revoked" ? Theme.textMuted : Theme.accent
+                                font.pixelSize: 11
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.objective ?? "")
+                            color: Theme.textSecondary
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            visible: Number(modelData.budgets?.memoryTokens ?? 0) > 0
+                            Layout.fillWidth: true
+                            text: visible ? "Memoria previa aislada por responsabilidad: "
+                                  + String(modelData.budgets.memoryTokens)
+                                  + " tokens por análisis" : ""
+                            color: Theme.textMuted
+                            font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            visible: (modelData.triggers ?? []).length > 0
+                            Layout.fillWidth: true
+                            text: visible ? "Revisión diaria: "
+                                  + String(modelData.triggers[0].time ?? "")
+                                  + " · " + String(modelData.timeZone ?? "") : ""
+                            color: Theme.textMuted
+                            font.pixelSize: 10
+                        }
+                        Text {
+                            visible: String(modelData.progress ?? "").length > 0
+                            Layout.fillWidth: true
+                            text: "Avance: " + String(modelData.progress ?? "")
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            visible: (modelData.planStages ?? []).length > 0
+                            Layout.fillWidth: true
+                            text: {
+                                var stages = modelData.planStages ?? []
+                                var completed = 0
+                                for (var i = 0; i < stages.length; ++i)
+                                    if (String(stages[i].state ?? "") === "completed") completed++
+                                return "Plan: " + completed + " de " + stages.length + " etapas completas"
+                            }
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                        }
+                        Text {
+                            visible: (modelData.contextGraph?.relations ?? []).length > 0
+                            Layout.fillWidth: true
+                            text: "Contexto declarado: "
+                                  + String((modelData.contextGraph?.relations ?? []).length)
+                                  + " relaciones · contexto del usuario, no evidencia"
+                            color: Theme.textMuted
+                            font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                        }
+                        LcButton {
+                            visible: modelData.state !== "revoked"
+                            Layout.fillWidth: true
+                            secondary: true
+                            text: "Editar entidades y relaciones"
+                            Accessible.name: "Editar entidades y relaciones de "
+                                + String(modelData.title ?? "esta responsabilidad")
+                            onClicked: {
+                                root.responsibilityContextGraphId = String(modelData.id ?? "")
+                                root.responsibilityContextGraphVersion = Number(modelData.version ?? 0)
+                                responsibilityContextGraphSaveStatus.text = ""
+                                responsibilityContextGraphEditor.text =
+                                    root.formatResponsibilityContextGraph(modelData.contextGraph ?? ({}))
+                                responsibilityContextGraphDialog.open()
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Preferencias de respuesta (no cambian permisos ni herramientas)"
+                            color: Theme.textMuted
+                            font.pixelSize: 10
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            ComboBox {
+                                id: responsibilityResponseLanguageEditor
+                                Layout.fillWidth: true
+                                enabled: responsibilityCard.modelData.state !== "revoked"
+                                Accessible.name: "Idioma de la respuesta de esta responsabilidad"
+                                model: ["Idioma de INGI", "Español", "English"]
+                                currentIndex: Math.max(0, ["app", "es", "en"].indexOf(
+                                    String(responsibilityCard.responsePreferences.language ?? "app")))
+                            }
+                            ComboBox {
+                                id: responsibilityResponseDetailEditor
+                                Layout.fillWidth: true
+                                enabled: responsibilityCard.modelData.state !== "revoked"
+                                Accessible.name: "Nivel de detalle de esta responsabilidad"
+                                model: ["Conciso", "Equilibrado", "Detallado"]
+                                currentIndex: Math.max(0, ["concise", "standard", "detailed"].indexOf(
+                                    String(responsibilityCard.responsePreferences.detailLevel ?? "standard")))
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            CheckBox {
+                                id: responsibilityIncludeNextStepsEditor
+                                Layout.fillWidth: true
+                                enabled: responsibilityCard.modelData.state !== "revoked"
+                                Accessible.name: "Incluir próximos pasos sustentados para esta responsabilidad"
+                                text: "Incluir próximos pasos sustentados"
+                                checked: Boolean(responsibilityCard.responsePreferences.includeNextSteps ?? true)
+                            }
+                            LcButton {
+                                secondary: true
+                                enabled: responsibilityCard.modelData.state !== "revoked"
+                                text: "Guardar preferencias"
+                                Accessible.name: "Guardar preferencias de respuesta de "
+                                    + String(responsibilityCard.modelData.title ?? "esta responsabilidad")
+                                onClicked: {
+                                    preferenceSaveStatus.text = ""
+                                    const preferences = {
+                                        language: ["app", "es", "en"][responsibilityResponseLanguageEditor.currentIndex],
+                                        detailLevel: ["concise", "standard", "detailed"][responsibilityResponseDetailEditor.currentIndex],
+                                        includeNextSteps: responsibilityIncludeNextStepsEditor.checked
+                                    }
+                                    if (!App.proactiveCoordinator.setResponsibilityResponsePreferences(
+                                            String(responsibilityCard.modelData.id), preferences,
+                                            Number(responsibilityCard.modelData.version)))
+                                        preferenceSaveStatus.text = "No se guardó: la responsabilidad cambió; revisá y guardá de nuevo."
+                                }
+                            }
+                        }
+                        Text {
+                            id: preferenceSaveStatus
+                            Layout.fillWidth: true
+                            visible: text.length > 0
+                            color: Theme.warnText
+                            font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                        }
+                        Repeater {
+                            model: modelData.sources ?? []
+                            delegate: RowLayout {
+                                required property var modelData
+                                readonly property string sourceId: String(modelData.sourceId ?? "")
+                                readonly property string sourceError: String(modelData.lastError ?? "")
+                                readonly property string lastSuccess: String(modelData.lastSuccessUtc ?? "")
+                                readonly property string healthState: String(modelData.sourceHealthState ?? "unknown")
+                                visible: sourceId.indexOf("google-") === 0
+                                    || sourceId.indexOf("github-release:") === 0
+                                Layout.fillWidth: true
+                                readonly property string statusText: {
+                                    var label = sourceId === "google-gmail-inbox"
+                                            ? "Gmail · bandeja de entrada"
+                                            : sourceId === "google-calendar-events"
+                                              ? "Google Calendar · " + String(modelData.resourceId ?? "")
+                                              : sourceId === "google-tasks-default"
+                                                ? "Google Tasks · tareas pendientes"
+                                                : "GitHub Releases · " + String(modelData.resourceId ?? "")
+                                    if (healthState === "expired")
+                                        return label + " · autorización vencida"
+                                    if (!Boolean(modelData.enabled) || !Boolean(modelData.authorized))
+                                        return label + " · autorización revocada"
+                                    var errorLabels = {
+                                        scope_missing: "falta autorizar lectura",
+                                        authorization_expired: "hay que reconectar la cuenta",
+                                        permission_denied: "Google denegó el acceso",
+                                        resource_not_found: "no se encontró el recurso",
+                                        service_unavailable: "servicio temporalmente no disponible",
+                                        rate_limited: "límite de consultas de GitHub alcanzado",
+                                        resource_not_found: "repositorio público no disponible",
+                                        request_timeout: "la consulta venció por tiempo",
+                                        network_unavailable: "sin conexión con Google",
+                                        invalid_response: "respuesta inválida de Google",
+                                        source_unavailable: "fuente no disponible",
+                                        request_failed: "falló la consulta"
+                                    }
+                                    if (sourceError.length > 0)
+                                        return label + " · Error: " + String(errorLabels[sourceError] ?? "falló la consulta")
+                                    if (healthState === "stale")
+                                        return label + " · datos desactualizados"
+                                    if (lastSuccess.length === 0)
+                                        return label + " · todavía sin una consulta exitosa"
+                                    var date = new Date(lastSuccess)
+                                    return label + " · última consulta exitosa: " + date.toLocaleString()
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: parent.statusText
+                                    color: parent.sourceError.length > 0 || parent.healthState === "stale"
+                                        || parent.healthState === "expired" || parent.healthState === "revoked"
+                                        || parent.healthState === "never_checked"
+                                        ? Theme.warnText : Theme.textMuted
+                                    font.pixelSize: 10
+                                    wrapMode: Text.WordWrap
+                                }
+                                LcButton {
+                                    visible: Boolean(modelData.enabled) && Boolean(modelData.authorized)
+                                    secondary: true
+                                    text: "Revocar"
+                                    onClicked: App.proactiveCoordinator.revokeSourceGrant(
+                                        String(responsibilityCard.modelData.id), parent.sourceId,
+                                        String(parent.modelData.accountId ?? ""),
+                                        String(parent.modelData.resourceId ?? ""))
+                                }
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Canales autorizados para esta responsabilidad"
+                            color: Theme.textMuted
+                            font.pixelSize: 10
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            CheckBox {
+                                text: "Actividad"
+                                Accessible.name: "Permitir avisos en Actividad para esta responsabilidad"
+                                checked: Boolean(responsibilityCard.modelData.deliveryChannels?.inApp ?? true)
+                                onClicked: {
+                                    var channels = Object.assign({inApp: true, push: false, voice: false},
+                                        responsibilityCard.modelData.deliveryChannels ?? {})
+                                    channels.inApp = checked
+                                    if (!App.proactiveCoordinator.setResponsibilityDeliveryChannels(
+                                            String(responsibilityCard.modelData.id), channels))
+                                        checked = !checked
+                                }
+                            }
+                            CheckBox {
+                                text: "Push Bark"
+                                Accessible.name: "Permitir push Bark para esta responsabilidad"
+                                checked: Boolean(responsibilityCard.modelData.deliveryChannels?.push ?? false)
+                                onClicked: {
+                                    var channels = Object.assign({inApp: true, push: false, voice: false},
+                                        responsibilityCard.modelData.deliveryChannels ?? {})
+                                    channels.push = checked
+                                    if (!App.proactiveCoordinator.setResponsibilityDeliveryChannels(
+                                            String(responsibilityCard.modelData.id), channels))
+                                        checked = !checked
+                                }
+                            }
+                            CheckBox {
+                                text: "Voz"
+                                Accessible.name: "Permitir voz proactiva para esta responsabilidad"
+                                checked: Boolean(responsibilityCard.modelData.deliveryChannels?.voice ?? false)
+                                onClicked: {
+                                    var channels = Object.assign({inApp: true, push: false, voice: false},
+                                        responsibilityCard.modelData.deliveryChannels ?? {})
+                                    channels.voice = checked
+                                    if (!App.proactiveCoordinator.setResponsibilityDeliveryChannels(
+                                            String(responsibilityCard.modelData.id), channels))
+                                        checked = !checked
+                                }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text { text: "Modo"; color: Theme.textMuted; font.pixelSize: 11 }
+                            ComboBox {
+                                id: responsibilityMode
+                                Layout.preferredWidth: 190
+                                Accessible.name: "Modo de autonomía de " + String(modelData.title ?? "esta responsabilidad")
+                                model: ["off", "observe", "propose", "bounded"]
+                                currentIndex: Math.max(0, model.indexOf(String(modelData.mode ?? "observe")))
+                                onActivated: App.proactiveCoordinator.setResponsibilityMode(
+                                    String(modelData.id), model[currentIndex])
+                            }
+                            LcButton {
+                                visible: modelData.state !== "revoked"
+                                secondary: true
+                                text: modelData.state === "paused" ? "Reanudar" : "Pausar"
+                                Accessible.name: (modelData.state === "paused" ? "Reanudar " : "Pausar ")
+                                    + String(modelData.title ?? "esta responsabilidad")
+                                onClicked: App.proactiveCoordinator.setResponsibilityPaused(
+                                    String(modelData.id), modelData.state !== "paused")
+                            }
+                            LcButton {
+                                visible: modelData.state !== "revoked"
+                                secondary: true
+                                text: "Revocar"
+                                Accessible.name: "Revocar la responsabilidad " + String(modelData.title ?? "")
+                                onClicked: {
+                                    responsibilityRevokeDialog.responsibilityRevokeId = String(modelData.id)
+                                    responsibilityRevokeDialog.open()
+                                }
+                            }
+                        }
+                        LcButton {
+                            visible: modelData.state === "active"
+                            secondary: true
+                            text: "Actualizar avance"
+                            Accessible.name: "Actualizar el avance de " + String(modelData.title ?? "esta responsabilidad")
+                            onClicked: {
+                                responsibilityProgressDialog.responsibilityProgressId = String(modelData.id)
+                                responsibilityProgress.text = String(modelData.progress ?? "")
+                                responsibilityNextAction.text = String(modelData.nextAction ?? "")
+                                responsibilityProgressDialog.open()
+                            }
+                        }
+                        LcButton {
+                            visible: modelData.state !== "revoked"
+                            secondary: true
+                            text: "Editar plan por etapas"
+                            Accessible.name: "Editar plan por etapas de "
+                                + String(modelData.title ?? "esta responsabilidad")
+                            onClicked: {
+                                responsibilityPlanDialog.responsibilityPlanId = String(modelData.id ?? "")
+                                responsibilityPlanDialog.responsibilityPlanVersion = Number(modelData.version ?? 0)
+                                responsibilityPlanSaveStatus.text = ""
+                                responsibilityPlanDraftModel.clear()
+                                var stages = modelData.planStages ?? []
+                                for (var i = 0; i < stages.length; ++i) {
+                                    responsibilityPlanDraftModel.append({
+                                        stageId: String(stages[i].id ?? ""),
+                                        title: String(stages[i].title ?? ""),
+                                        state: String(stages[i].state ?? "pending"),
+                                        preconditions: String(stages[i].preconditions ?? ""),
+                                        verificationCriteria: String(stages[i].verificationCriteria ?? ""),
+                                        preconditionEvidence: String(stages[i].preconditionEvidence ?? ""),
+                                        verificationEvidence: String(stages[i].verificationEvidence ?? ""),
+                                        checkpointNote: String(stages[i].checkpointNote ?? ""),
+                                        checkpointAtUtc: String(stages[i].checkpointAtUtc ?? ""),
+                                        verifiedAtUtc: String(stages[i].verifiedAtUtc ?? "")
+                                    })
+                                }
+                                responsibilityPlanDialog.open()
+                            }
+                        }
+                    }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: responsibilityList.count === 0
+                    text: "Todavía no hay responsabilidades guardadas."
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "`bounded` sólo puede encolar lectura y análisis local; no envía mensajes ni modifica fuentes sin pasar por sus approvals."
+                color: Theme.textMuted
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+        }
+        footer: Rectangle {
+            color: Theme.popupHeaderBg
+            height: 48
+            radius: 12
+            LcButton {
+                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                text: "Cerrar"
+                secondary: true
+                onClicked: responsibilitiesDialog.close()
+            }
+        }
+    }
+    Dialog {
+        id: sourceGrantCatalogDialog
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(760, parent.width - 32)
+        height: Math.min(580, parent.height - 48)
+        title: "Catálogo de fuentes autorizadas"
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { color: Theme.popupBg; radius: 12; border.color: Theme.popupBorderColor }
+        Overlay.modal: Rectangle { color: Theme.overlayColor }
+        onOpened: sourceGrantCatalogList.model = App.proactiveCoordinator.sourceGrantCatalog()
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: "Cada entrada identifica responsabilidad, fuente, cuenta y recurso. Revocar cancela trabajos pendientes de ese grant y marca los que ya corren para revisión. Estos identificadores sólo aparecen en este catálogo local."
+                color: Theme.textSecondary
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+            ListView {
+                id: sourceGrantCatalogList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 6
+                model: []
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    required property var modelData
+                    width: sourceGrantCatalogList.width
+                    height: grantEntryContent.implicitHeight + 16
+                    radius: 7
+                    color: Theme.surfaceBg
+                    border.color: Theme.borderColor
+                    ColumnLayout {
+                        id: grantEntryContent
+                        anchors { fill: parent; margins: 8 }
+                        spacing: 3
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.responsibilityTitle ?? "Responsabilidad")
+                                  + " · " + String(modelData.sourceId ?? "Fuente")
+                            color: Theme.textPrimary
+                            font.pixelSize: 11
+                            font.bold: true
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Cuenta: " + String(modelData.accountId ?? "")
+                                  + " · Recurso: " + String(modelData.resourceId ?? "(predeterminado)")
+                            color: Theme.textSecondary
+                            font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                readonly property string expiry: String(modelData.expiresAtUtc ?? "")
+                                readonly property string health: String(modelData.sourceHealthState ?? "unknown")
+                                text: modelData.responsibilityState !== "active"
+                                      ? "Responsabilidad revocada"
+                                      : !Boolean(modelData.enabled) || !Boolean(modelData.authorized)
+                                        ? "Grant revocado"
+                                        : expiry.length > 0 && Date.parse(expiry) <= Date.now()
+                                          ? "Autorización vencida"
+                                          : "Autorizado · estado de fuente: " + health
+                                color: text.indexOf("Autorizado") === 0 ? Theme.textMuted : Theme.warnText
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                            Button {
+                                visible: modelData.responsibilityState === "active"
+                                    && Boolean(modelData.enabled) && Boolean(modelData.authorized)
+                                text: "Revocar"
+                                Accessible.name: "Revocar grant de " + String(modelData.sourceId ?? "fuente")
+                                    + " para " + String(modelData.resourceId ?? "recurso predeterminado")
+                                onClicked: {
+                                    App.proactiveCoordinator.revokeSourceGrant(
+                                        String(modelData.responsibilityId ?? ""),
+                                        String(modelData.sourceId ?? ""),
+                                        String(modelData.accountId ?? ""),
+                                        String(modelData.resourceId ?? ""))
+                                    sourceGrantCatalogList.model = App.proactiveCoordinator.sourceGrantCatalog()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        footer: Rectangle {
+            color: Theme.popupHeaderBg
+            height: 48
+            radius: 12
+            LcButton {
+                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                text: "Cerrar"
+                secondary: true
+                onClicked: sourceGrantCatalogDialog.close()
+            }
+        }
+    }
+    FolderDialog {
+        id: responsibilityLocalFolderDialog
+        title: "Elegir carpeta local para observar"
+        onAccepted: {
+            var result = App.proactiveCoordinator.localFileGrantForPath(selectedFolder.toLocalFile())
+            if (result.ok) {
+                root.responsibilityLocalWatchPath = String(result.grant.resourceId ?? "")
+                responsibilityCreateError.text = ""
+            } else {
+                root.responsibilityLocalWatchPath = ""
+                responsibilityCreateError.text = "Elegí una carpeta local legible que no sea la raíz."
+            }
+        }
+    }
+    Dialog {
+        id: responsibilityCreateDialog
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(540, parent.width - 32)
+        height: Math.min(760, parent.height - 48)
+        title: "Nueva responsabilidad"
+        standardButtons: Dialog.NoButton
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { color: Theme.popupBg; radius: 12; border.color: Theme.popupBorderColor }
+        contentItem: ScrollView {
+            id: responsibilityCreateScroll
+            clip: true
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+            ColumnLayout {
+                width: responsibilityCreateScroll.availableWidth
+                spacing: 10
+                TextField {
+                    id: responsibilityTitle
+                    Layout.fillWidth: true
+                    placeholderText: "Título"
+                    color: Theme.textPrimary
+                    selectByMouse: true
+                }
+                TextArea {
+                    id: responsibilityObjective
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 130
+                    placeholderText: "Qué objetivo querés que Ingi siga"
+                    color: Theme.textPrimary
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                }
+                TextField {
+                    id: responsibilityCriteria
+                    Layout.fillWidth: true
+                    placeholderText: "Criterio de éxito (opcional)"
+                    color: Theme.textPrimary
+                    selectByMouse: true
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Entidades y relaciones declaradas por vos (opcional)"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Una relación por línea: alcance | entidad | relación | alcance | entidad. Alcances: personal o project. Máximo 12; el contexto no es evidencia verificada."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                TextArea {
+                    id: responsibilityContextGraphCreateEditor
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 90
+                    Accessible.name: "Entidades y relaciones declaradas para la responsabilidad"
+                    placeholderText: "personal | Cristian | representa | project | Expediente 2026-123"
+                    color: Theme.textPrimary
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Preferencias de respuesta para esta responsabilidad"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "Idioma"; color: Theme.textMuted; font.pixelSize: 10 }
+                    LcComboBox {
+                        id: responsibilityResponseLanguage
+                        Layout.fillWidth: true
+                        model: ["Idioma de INGI", "Español", "English"]
+                        currentIndex: 0
+                    }
+                    Text { text: "Detalle"; color: Theme.textMuted; font.pixelSize: 10 }
+                    LcComboBox {
+                        id: responsibilityResponseDetail
+                        Layout.fillWidth: true
+                        model: ["Conciso", "Equilibrado", "Detallado"]
+                        currentIndex: 1
+                    }
+                }
+                LcCheckBox {
+                    id: responsibilityIncludeNextSteps
+                    Layout.fillWidth: true
+                    text: "Incluir próximos pasos cuando la evidencia los sustente"
+                    checked: true
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Estas preferencias sólo ajustan el formato de respuesta; no conceden permisos ni habilitan herramientas."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                LcCheckBox {
+                    id: responsibilityLocalReminders
+                    Layout.fillWidth: true
+                    text: "Autorizar títulos y fechas de recordatorios locales"
+                    checked: false
+                }
+                LcCheckBox {
+                    id: responsibilityLocalFiles
+                    Layout.fillWidth: true
+                    text: "Detectar cambios en metadatos de una carpeta local"
+                    checked: false
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: responsibilityLocalFiles.checked
+                    LcButton {
+                        secondary: true
+                        text: "Elegir carpeta"
+                        onClicked: responsibilityLocalFolderDialog.open()
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.responsibilityLocalWatchPath.length > 0
+                              ? root.responsibilityLocalWatchPath : "Sin carpeta seleccionada"
+                        color: Theme.textMuted
+                        font.pixelSize: 10
+                        elide: Text.ElideMiddle
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: responsibilityLocalFiles.checked
+                    text: "Revisa cada 5 minutos hasta 5.000 archivos, omite enlaces simbólicos y carpetas generadas, y compara sólo nombre/tamaño/fecha. No lee ni envía el contenido. El primer sondeo fija una línea base sin avisos retrospectivos."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                LcCheckBox {
+                    id: responsibilityGmailInbox
+                    Layout.fillWidth: true
+                    visible: App.googleWorkspaceConnected && App.googleWorkspaceCanReadGmail
+                    text: "Autorizar novedades de correos no leídos de la bandeja de entrada"
+                    checked: false
+                }
+                LcCheckBox {
+                    id: responsibilityCalendarPrimary
+                    Layout.fillWidth: true
+                    visible: App.googleWorkspaceConnected && App.googleWorkspaceCanReadCalendar
+                    text: "Autorizar cambios, próximos eventos y conflictos de Calendar principal"
+                    checked: false
+                }
+                LcCheckBox {
+                    id: responsibilityTasksDefault
+                    Layout.fillWidth: true
+                    visible: App.googleWorkspaceConnected && App.googleWorkspaceCanReadTasks
+                    text: "Autorizar tareas pendientes con vencimiento de la lista predeterminada"
+                    checked: false
+                }
+                LcCheckBox {
+                    id: responsibilityGithubReleases
+                    Layout.fillWidth: true
+                    text: "Vigilar nuevas versiones públicas de modelos y software (GitHub)"
+                    checked: false
+                }
+                TextField {
+                    id: responsibilityGithubRepositories
+                    Layout.fillWidth: true
+                    visible: responsibilityGithubReleases.checked
+                    placeholderText: "owner/repo, owner/repo · máximo 10 repositorios"
+                    color: Theme.textPrimary
+                    selectByMouse: true
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: responsibilityGithubReleases.checked
+                    text: "Consulta GitHub cada 6 horas. Sólo registra nuevas releases; no descarga ni ejecuta código. Las notas de release son contenido externo no confiable."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                LcCheckBox {
+                    id: responsibilityDailySchedule
+                    Layout.fillWidth: true
+                    text: "Programar revisión diaria"
+                    checked: false
+                }
+                TextField {
+                    id: responsibilityDailyTime
+                    Layout.fillWidth: true
+                    visible: responsibilityDailySchedule.checked
+                    text: "08:00"
+                    placeholderText: "Hora local HH:mm"
+                    color: Theme.textPrimary
+                    horizontalAlignment: TextInput.AlignHCenter
+                    selectByMouse: true
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: responsibilityDailySchedule.checked
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Recuperar revisión diaria atrasada durante"
+                        color: Theme.textSecondary
+                        font.pixelSize: 11
+                    }
+                    LcComboBox {
+                        id: responsibilityDailyCatchUp
+                        model: ["1 min", "5 min", "15 min", "1 hora", "6 horas", "24 horas"]
+                        currentIndex: 5
+                    }
+                }
+                LcCheckBox {
+                    id: responsibilityCronSchedule
+                    Layout.fillWidth: true
+                    text: "Programar revisión cron personalizada"
+                    checked: false
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: responsibilityCronSchedule.checked
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Horarios cron"
+                        color: Theme.textSecondary
+                        font.pixelSize: 11
+                    }
+                    LcButton {
+                        secondary: true
+                        text: "Agregar horario"
+                        enabled: responsibilityCronScheduleModel.count < 8
+                        onClicked: responsibilityCronScheduleModel.append({expression: "0 8 * * 1-5"})
+                    }
+                }
+                Repeater {
+                    model: responsibilityCronScheduleModel
+                    visible: responsibilityCronSchedule.checked
+                    delegate: RowLayout {
+                        Layout.fillWidth: true
+                        visible: responsibilityCronSchedule.checked
+                        required property int index
+                        required property string expression
+                        TextField {
+                            Layout.fillWidth: true
+                            text: parent.expression
+                            placeholderText: "min hora díaMes mes díaSemana"
+                            color: Theme.textPrimary
+                            selectByMouse: true
+                            onTextEdited: responsibilityCronScheduleModel.setProperty(
+                                parent.index, "expression", text)
+                        }
+                        LcButton {
+                            secondary: true
+                            text: "−"
+                            enabled: responsibilityCronScheduleModel.count > 1
+                            onClicked: responsibilityCronScheduleModel.remove(parent.index)
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: responsibilityCronSchedule.checked
+                    text: "Cron de cinco campos; ejemplo 0 8 * * 1-5 = 08:00 de lunes a viernes."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: responsibilityCronSchedule.checked
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Recuperar cron atrasado durante"
+                        color: Theme.textSecondary
+                        font.pixelSize: 11
+                    }
+                    LcComboBox {
+                        id: responsibilityCronCatchUp
+                        model: ["1 min", "5 min", "15 min", "1 hora", "6 horas", "24 horas"]
+                        currentIndex: 1
+                    }
+                }
+                TextField {
+                    id: responsibilityTimeZone
+                    Layout.fillWidth: true
+                    visible: responsibilityDailySchedule.checked || responsibilityCronSchedule.checked
+                    placeholderText: "Zona IANA (vacío: zona del sistema), p. ej. America/Argentina/Buenos_Aires"
+                    color: Theme.textPrimary
+                    selectByMouse: true
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Vencimiento de las autorizaciones de fuentes"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityGrantExpiry
+                    Layout.fillWidth: true
+                    model: ["Sin vencimiento", "1 día", "7 días", "30 días"]
+                    currentIndex: 0
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Ubicación para el análisis local"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityComputePlacement
+                    Layout.fillWidth: true
+                    model: ["Automática", "CPU", "GPU 0", "GPU 1", "GPU 0 + GPU 1"]
+                    currentIndex: 0
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Un destino explícito espera a que haya un servidor local compatible activo. Guardar esta preferencia no cambia perfiles ni mueve el modelo entre GPU."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Tiempo máximo de cada análisis"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityWallBudget
+                    Layout.fillWidth: true
+                    model: ["1 minuto", "5 minutos", "15 minutos", "60 minutos"]
+                    currentIndex: 1
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Límite de tokens de salida por análisis"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityTokenBudget
+                    Layout.fillWidth: true
+                    model: ["512 tokens", "1.024 tokens", "2.048 tokens", "4.096 tokens"]
+                    currentIndex: 1
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Tope total estimado por análisis (entrada + salida)"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityTotalTokenBudget
+                    Layout.fillWidth: true
+                    model: ["4.096 tokens", "8.192 tokens", "16.384 tokens", "32.768 tokens", "65.536 tokens"]
+                    currentIndex: 4
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Estimación conservadora de UTF-8; la salida se reduce para caber en el total. No sustituye el contador del servidor."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "El análisis proactivo no ofrece herramientas al modelo; su presupuesto de tools queda en cero hasta conectar acciones con aprobación."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Recuperación de episodios guardados para esta responsabilidad"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityMemoryTokenBudget
+                    Layout.fillWidth: true
+                    model: ["Desactivada", "128 tokens", "256 tokens", "512 tokens", "1.024 tokens"]
+                    currentIndex: 0
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Sólo busca hechos personales que guardaste desde esta misma responsabilidad. El límite es aproximado; esos episodios sirven como contexto histórico, nunca como evidencia del evento actual."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Límite de evidencia y estado del ledger"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityStorageBudget
+                    Layout.fillWidth: true
+                    model: ["Sin límite", "1 MB", "10 MB", "50 MB"]
+                    currentIndex: 0
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Conservar el detalle de eventos"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityRetention
+                    Layout.fillWidth: true
+                    model: ["30 días", "90 días", "1 año"]
+                    currentIndex: 1
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Al vencer el plazo se descartan trabajos en espera y se redactan evidencias de trabajos cerrados o inciertos; los trabajos en ejecución conservan sus datos hasta finalizar. Se retienen estados mínimos y claves hash para deduplicar."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Descartar eventos con más de"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                LcComboBox {
+                    id: responsibilityEventMaxAge
+                    Layout.fillWidth: true
+                    model: ["1 día", "7 días", "30 días", "90 días"]
+                    currentIndex: 2
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Los eventos anteriores se guardan como descartados y no inician un análisis. Los horarios diarios y cron conservan además su ventana de recuperación propia."
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    id: responsibilityCreateError
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: ""
+                    color: Theme.warnText
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Se guarda en modo observación. La autorización es opcional; analizar recordatorios requiere activar también el agente en segundo plano y seguimiento proactivo."
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    LcButton {
+                        secondary: true
+                        text: "Cancelar"
+                        onClicked: responsibilityCreateDialog.close()
+                    }
+                    LcButton {
+                        text: "Guardar"
+                        enabled: responsibilityTitle.text.trim().length > 0
+                        onClicked: {
+                            var parsedContextGraph = root.parseResponsibilityContextGraphLines(
+                                responsibilityContextGraphCreateEditor.text)
+                            if (!parsedContextGraph.ok) {
+                                responsibilityCreateError.text = parsedContextGraph.error
+                                return
+                            }
+                            var sources = []
+                            if (responsibilityLocalReminders.checked) {
+                                sources.push({
+                                    sourceId: "local-reminders",
+                                    type: "local",
+                                    accountId: "local",
+                                    resourceId: "",
+                                    enabled: true,
+                                    authorized: true
+                                })
+                            }
+                            if (responsibilityLocalFiles.checked) {
+                                if (root.responsibilityLocalWatchPath.length === 0) {
+                                    responsibilityCreateError.text = "Elegí la carpeta local que querés observar."
+                                    return
+                                }
+                                var localFilesGrant = App.proactiveCoordinator.localFileGrantForPath(
+                                    root.responsibilityLocalWatchPath)
+                                if (!localFilesGrant.ok) {
+                                    responsibilityCreateError.text = "La carpeta ya no está disponible o no es legible."
+                                    return
+                                }
+                                sources.push(localFilesGrant.grant)
+                            }
+                            if (responsibilityGmailInbox.checked) {
+                                sources.push({
+                                    sourceId: "google-gmail-inbox",
+                                    type: "gmail",
+                                    accountId: App.googleWorkspaceAccountId,
+                                    resourceId: "inbox",
+                                    enabled: true,
+                                    authorized: true
+                                })
+                            }
+                            if (responsibilityCalendarPrimary.checked) {
+                                sources.push({
+                                    sourceId: "google-calendar-events",
+                                    type: "calendar",
+                                    accountId: App.googleWorkspaceAccountId,
+                                    resourceId: "primary",
+                                    enabled: true,
+                                    authorized: true
+                                })
+                            }
+                            if (responsibilityTasksDefault.checked) {
+                                sources.push({
+                                    sourceId: "google-tasks-default",
+                                    type: "google_tasks",
+                                    accountId: App.googleWorkspaceAccountId,
+                                    resourceId: "@default",
+                                    enabled: true,
+                                    authorized: true
+                                })
+                            }
+                            if (responsibilityGithubReleases.checked) {
+                                var repositories = responsibilityGithubRepositories.text.trim().split(/[\s,;]+/)
+                                var seenRepositories = ({})
+                                var repositoryPattern = /^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/
+                                if (repositories.length < 1 || repositories.length > 10
+                                    || repositories.some(function(repo) { return !repositoryPattern.test(repo) })) {
+                                    responsibilityCreateError.text = "Ingresá entre 1 y 10 repositorios owner/repo válidos."
+                                    return
+                                }
+                                for (var repoIndex = 0; repoIndex < repositories.length; ++repoIndex) {
+                                    var repository = repositories[repoIndex].toLowerCase()
+                                    if (seenRepositories[repository]) {
+                                        responsibilityCreateError.text = "No repitas un repositorio en la lista."
+                                        return
+                                    }
+                                    seenRepositories[repository] = true
+                                    sources.push({
+                                        sourceId: "github-release:" + repository,
+                                        type: "public_readonly",
+                                        accountId: "public-github",
+                                        resourceId: repository,
+                                        enabled: true,
+                                        authorized: true
+                                    })
+                                }
+                            }
+                            var triggers = []
+                            if (responsibilityDailySchedule.checked) {
+                                sources.push({
+                                    sourceId: "local-schedule",
+                                    type: "local",
+                                    accountId: "local",
+                                    resourceId: "daily-review",
+                                    enabled: true,
+                                    authorized: true
+                                })
+                                triggers.push({
+                                    triggerId: "daily-review",
+                                    type: "daily",
+                                    time: responsibilityDailyTime.text,
+                                    maxCatchUpMinutes: [1, 5, 15, 60, 360, 1440][responsibilityDailyCatchUp.currentIndex],
+                                    enabled: true
+                                })
+                            }
+                            if (responsibilityCronSchedule.checked) {
+                                for (var cronIndex = 0;
+                                     cronIndex < responsibilityCronScheduleModel.count; ++cronIndex) {
+                                    var cronId = "cron-review-" + cronIndex
+                                    sources.push({
+                                        sourceId: "local-schedule",
+                                        type: "local",
+                                        accountId: "local",
+                                        resourceId: cronId,
+                                        enabled: true,
+                                        authorized: true
+                                    })
+                                    triggers.push({
+                                        triggerId: cronId,
+                                        type: "cron",
+                                        expression: String(responsibilityCronScheduleModel.get(cronIndex).expression),
+                                        maxCatchUpMinutes: [1, 5, 15, 60, 360, 1440][responsibilityCronCatchUp.currentIndex],
+                                        enabled: true
+                                    })
+                                }
+                            }
+                            var grantExpiryDays = [0, 1, 7, 30][responsibilityGrantExpiry.currentIndex] ?? 0
+                            if (grantExpiryDays > 0) {
+                                var grantExpiresAtUtc = new Date(Date.now()
+                                    + grantExpiryDays * 24 * 60 * 60 * 1000).toISOString()
+                                for (var sourceIndex = 0; sourceIndex < sources.length; ++sourceIndex)
+                                    sources[sourceIndex].expiresAtUtc = grantExpiresAtUtc
+                            }
+                            var responsibilitySpec = {
+                                title: responsibilityTitle.text,
+                                objective: responsibilityObjective.text,
+                                successCriteria: responsibilityCriteria.text,
+                                mode: "observe",
+                                contextGraph: parsedContextGraph.graph,
+                                responsePreferences: {
+                                    language: ["app", "es", "en"][responsibilityResponseLanguage.currentIndex],
+                                    detailLevel: ["concise", "standard", "detailed"][responsibilityResponseDetail.currentIndex],
+                                    includeNextSteps: responsibilityIncludeNextSteps.checked
+                                },
+                                computePolicy: { preferred: ["auto", "cpu", "gpu0", "gpu1", "split"][responsibilityComputePlacement.currentIndex] },
+                                budgets: {
+                                    wallSeconds: [60, 300, 900, 3600][responsibilityWallBudget.currentIndex],
+                                    tokens: [512, 1024, 2048, 4096][responsibilityTokenBudget.currentIndex],
+                                    totalTokens: [4096, 8192, 16384, 32768, 65536][responsibilityTotalTokenBudget.currentIndex],
+                                    tools: 0,
+                                    storageMb: [0, 1, 10, 50][responsibilityStorageBudget.currentIndex],
+                                    memoryTokens: [0, 128, 256, 512, 1024][responsibilityMemoryTokenBudget.currentIndex]
+                                },
+                                retentionDays: [30, 90, 365][responsibilityRetention.currentIndex],
+                                maxEventAgeDays: [1, 7, 30, 90][responsibilityEventMaxAge.currentIndex],
+                                sources: sources,
+                                triggers: triggers
+                            }
+                            if ((responsibilityDailySchedule.checked || responsibilityCronSchedule.checked)
+                                && responsibilityTimeZone.text.trim().length > 0)
+                                responsibilitySpec.timeZone = responsibilityTimeZone.text.trim()
+                            var result = App.proactiveCoordinator.createResponsibility(responsibilitySpec)
+                            if (result.ok) {
+                                responsibilityTitle.text = ""
+                                responsibilityObjective.text = ""
+                                responsibilityCriteria.text = ""
+                                responsibilityContextGraphCreateEditor.text = ""
+                                responsibilityResponseLanguage.currentIndex = 0
+                                responsibilityResponseDetail.currentIndex = 1
+                                responsibilityIncludeNextSteps.checked = true
+                                responsibilityLocalReminders.checked = false
+                                responsibilityLocalFiles.checked = false
+                                root.responsibilityLocalWatchPath = ""
+                                responsibilityGmailInbox.checked = false
+                                responsibilityCalendarPrimary.checked = false
+                                responsibilityTasksDefault.checked = false
+                                responsibilityGithubReleases.checked = false
+                                responsibilityGithubRepositories.text = ""
+                                responsibilityDailySchedule.checked = false
+                                responsibilityCronSchedule.checked = false
+                                responsibilityDailyTime.text = "08:00"
+                                responsibilityDailyCatchUp.currentIndex = 5
+                                responsibilityCronCatchUp.currentIndex = 1
+                                responsibilityCronScheduleModel.clear()
+                                responsibilityCronScheduleModel.append({expression: "0 8 * * 1-5"})
+                                responsibilityTimeZone.text = ""
+                                responsibilityGrantExpiry.currentIndex = 0
+                                responsibilityComputePlacement.currentIndex = 0
+                                responsibilityWallBudget.currentIndex = 1
+                                responsibilityTokenBudget.currentIndex = 0
+                                responsibilityTotalTokenBudget.currentIndex = 4
+                                responsibilityMemoryTokenBudget.currentIndex = 0
+                                responsibilityStorageBudget.currentIndex = 0
+                                responsibilityRetention.currentIndex = 1
+                                responsibilityEventMaxAge.currentIndex = 2
+                                responsibilityCreateError.text = ""
+                                responsibilityCreateDialog.close()
+                            } else {
+                                responsibilityCreateError.text = result.error === "context_graph_invalid"
+                                    ? "Revisá el contexto: usá alcances personal/project, evitá relaciones repetidas y respetá los límites indicados."
+                                    : String(result.error ?? "No se pudo guardar.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: responsibilityContextGraphDialog
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(560, parent.width - 32)
+        height: Math.min(440, parent.height - 48)
+        title: "Entidades y relaciones declaradas"
+        standardButtons: Dialog.NoButton
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { color: Theme.popupBg; radius: 12; border.color: Theme.popupBorderColor }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true
+                text: "Una relación por línea: alcance | entidad | relación | alcance | entidad. Usá personal o project. Se guarda como contexto declarado por vos y no cuenta como evidencia."
+                color: Theme.textMuted
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+            TextArea {
+                id: responsibilityContextGraphEditor
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Accessible.name: "Relaciones declaradas por el usuario"
+                placeholderText: "personal | Cristian | representa | project | Expediente 2026-123"
+                color: Theme.textPrimary
+                wrapMode: TextEdit.Wrap
+                selectByMouse: true
+            }
+            Text {
+                id: responsibilityContextGraphSaveStatus
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: ""
+                color: Theme.warnText
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                LcButton {
+                    secondary: true
+                    text: "Cancelar"
+                    onClicked: responsibilityContextGraphDialog.close()
+                }
+                LcButton {
+                    text: "Guardar relaciones"
+                    onClicked: {
+                        const parsed = root.parseResponsibilityContextGraphLines(
+                            responsibilityContextGraphEditor.text)
+                        if (!parsed.ok) {
+                            responsibilityContextGraphSaveStatus.text = parsed.error
+                            return
+                        }
+                        if (App.proactiveCoordinator.setResponsibilityContextGraph(
+                                root.responsibilityContextGraphId, parsed.graph,
+                                root.responsibilityContextGraphVersion)) {
+                            responsibilityContextGraphDialog.close()
+                        } else {
+                            responsibilityContextGraphSaveStatus.text =
+                                "No se guardó: revisá los alcances y límites; la responsabilidad puede haber cambiado."
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: responsibilityRevokeDialog
+        property string responsibilityRevokeId: ""
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: 430
+        title: "Revocar responsabilidad"
+        standardButtons: Dialog.Yes | Dialog.No
+        onAccepted: App.proactiveCoordinator.revokeResponsibility(
+            responsibilityRevokeDialog.responsibilityRevokeId, "Revocada por el usuario.")
+        contentItem: Text {
+            padding: 16
+            text: "Se detendrán nuevos trabajos. Una ejecución en curso quedará incierta para revisión y no se reintentará automáticamente."
+            color: Theme.textSecondary
+            font.pixelSize: 12
+            wrapMode: Text.WordWrap
+        }
+    }
+    Dialog {
+        id: responsibilityProgressDialog
+        property string responsibilityProgressId: ""
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(500, parent.width - 32)
+        title: "Actualizar avance"
+        standardButtons: Dialog.NoButton
+        background: Rectangle { color: Theme.popupBg; radius: 12; border.color: Theme.popupBorderColor }
+        contentItem: ColumnLayout {
+            spacing: 8
+            TextArea {
+                id: responsibilityProgress
+                Layout.fillWidth: true
+                Layout.preferredHeight: 110
+                placeholderText: "Avance confirmado"
+                color: Theme.textPrimary
+                wrapMode: TextEdit.Wrap
+            }
+            TextField {
+                id: responsibilityNextAction
+                Layout.fillWidth: true
+                placeholderText: "Próximo paso"
+                color: Theme.textPrimary
+                selectByMouse: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                LcButton {
+                    secondary: true
+                    text: "Cancelar"
+                    onClicked: responsibilityProgressDialog.close()
+                }
+                LcButton {
+                    text: "Guardar avance"
+                    onClicked: {
+                        if (App.proactiveCoordinator.updateProgress(
+                                responsibilityProgressDialog.responsibilityProgressId,
+                                responsibilityProgress.text, responsibilityNextAction.text))
+                            responsibilityProgressDialog.close()
+                    }
+                }
+            }
+        }
+    }
+    ListModel { id: responsibilityPlanDraftModel }
+    Dialog {
+        id: responsibilityPlanDialog
+        property string responsibilityPlanId: ""
+        property int responsibilityPlanVersion: 0
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(620, parent.width - 32)
+        height: Math.min(650, parent.height - 40)
+        title: "Plan por etapas"
+        standardButtons: Dialog.NoButton
+        background: Rectangle { color: Theme.popupBg; radius: 12; border.color: Theme.popupBorderColor }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: "Definí etapas y marcá su avance. El plan se guarda localmente y sus estados no ejecutan herramientas."
+                color: Theme.textSecondary
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Text { Layout.fillWidth: true; text: "Etapas"; color: Theme.textPrimary; font.bold: true }
+                LcButton {
+                    text: "Agregar etapa"
+                    secondary: true
+                    enabled: responsibilityPlanDraftModel.count < 32
+                    Accessible.name: "Agregar etapa al plan"
+                    onClicked: responsibilityPlanDraftModel.append({
+                        stageId: "", title: "", state: "pending", preconditions: "",
+                        verificationCriteria: "", preconditionEvidence: "", verificationEvidence: "",
+                        checkpointNote: "", checkpointAtUtc: "", verifiedAtUtc: ""})
+                }
+            }
+            ListView {
+                id: responsibilityPlanStageList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 6
+                model: responsibilityPlanDraftModel
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    id: planStageCard
+                    required property int index
+                    required property string stageId
+                    required property string title
+                    required property string state
+                    required property string preconditions
+                    required property string verificationCriteria
+                    required property string preconditionEvidence
+                    required property string verificationEvidence
+                    required property string checkpointNote
+                    required property string checkpointAtUtc
+                    required property string verifiedAtUtc
+                    readonly property bool legacyCompletion: state === "completed"
+                        && verifiedAtUtc.length === 0 && preconditions.length === 0
+                        && preconditionEvidence.length === 0 && verificationCriteria.length === 0
+                        && verificationEvidence.length === 0
+                    width: responsibilityPlanStageList.width
+                    height: stageFields.implicitHeight + 16
+                    radius: 7
+                    color: Theme.surfaceBg
+                    border.color: Theme.borderColor
+                    ColumnLayout {
+                        id: stageFields
+                        anchors { fill: parent; margins: 8 }
+                        spacing: 5
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Etapa " + (planStageCard.index + 1)
+                                color: Theme.textMuted
+                                font.pixelSize: 10
+                            }
+                            ComboBox {
+                                Layout.preferredWidth: 155
+                                Accessible.name: "Estado de la etapa " + (planStageCard.index + 1)
+                                model: ["Pendiente", "En curso", "Completa", "Bloqueada"]
+                                currentIndex: Math.max(0, ["pending", "in_progress", "completed", "blocked"]
+                                    .indexOf(planStageCard.state))
+                                enabled: planStageCard.state !== "completed" || planStageCard.legacyCompletion
+                                onActivated: {
+                                    var states = ["pending", "in_progress", "completed", "blocked"]
+                                    responsibilityPlanDraftModel.setProperty(
+                                        planStageCard.index, "state", states[currentIndex])
+                                    if (states[currentIndex] === "pending") {
+                                        responsibilityPlanDraftModel.setProperty(
+                                            planStageCard.index, "preconditionEvidence", "")
+                                        responsibilityPlanDraftModel.setProperty(
+                                            planStageCard.index, "verificationEvidence", "")
+                                    }
+                                }
+                            }
+                            Button {
+                                text: "Quitar"
+                                Accessible.name: "Quitar etapa " + (planStageCard.index + 1)
+                                enabled: planStageCard.state === "pending"
+                                onClicked: responsibilityPlanDraftModel.remove(planStageCard.index)
+                            }
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            Accessible.name: "Título de la etapa " + (planStageCard.index + 1)
+                            placeholderText: "Título de la etapa (obligatorio)"
+                            maximumLength: 160
+                            text: planStageCard.title
+                            enabled: planStageCard.state !== "completed" || planStageCard.legacyCompletion
+                            color: Theme.textPrimary
+                            selectByMouse: true
+                            onTextEdited: responsibilityPlanDraftModel.setProperty(
+                                planStageCard.index, "title", text)
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            Accessible.name: "Precondiciones de la etapa " + (planStageCard.index + 1)
+                            placeholderText: "Precondiciones que deben cumplirse antes de iniciar"
+                            maximumLength: 1000
+                            text: planStageCard.preconditions
+                            enabled: planStageCard.state !== "completed" || planStageCard.legacyCompletion
+                            color: Theme.textPrimary
+                            selectByMouse: true
+                            onTextEdited: responsibilityPlanDraftModel.setProperty(
+                                planStageCard.index, "preconditions", text)
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            Accessible.name: "Criterio de verificación de la etapa " + (planStageCard.index + 1)
+                            placeholderText: "Qué se comprobará para darla por completa"
+                            maximumLength: 1000
+                            text: planStageCard.verificationCriteria
+                            color: Theme.textPrimary
+                            selectByMouse: true
+                            onTextEdited: responsibilityPlanDraftModel.setProperty(
+                                planStageCard.index, "verificationCriteria", text)
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            visible: planStageCard.state !== "pending"
+                            Accessible.name: "Evidencia de revisión de precondiciones para etapa "
+                                + (planStageCard.index + 1)
+                            placeholderText: "Revisión de precondiciones: evidencia o motivo del bloqueo"
+                            maximumLength: 2048
+                            text: planStageCard.preconditionEvidence
+                            color: Theme.textPrimary
+                            selectByMouse: true
+                            onTextEdited: responsibilityPlanDraftModel.setProperty(
+                                planStageCard.index, "preconditionEvidence", text)
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            visible: planStageCard.state === "completed"
+                            Accessible.name: "Evidencia de verificación para etapa "
+                                + (planStageCard.index + 1)
+                            placeholderText: "Resultado comprobado (obligatorio para completar)"
+                            maximumLength: 2048
+                            text: planStageCard.verificationEvidence
+                            color: Theme.textPrimary
+                            selectByMouse: true
+                            onTextEdited: responsibilityPlanDraftModel.setProperty(
+                                planStageCard.index, "verificationEvidence", text)
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            visible: planStageCard.state !== "pending"
+                            Accessible.name: "Checkpoint o traspaso de la etapa "
+                                + (planStageCard.index + 1)
+                            placeholderText: "Checkpoint para retomar el trabajo (opcional)"
+                            maximumLength: 2048
+                            text: planStageCard.checkpointNote
+                            color: Theme.textPrimary
+                            selectByMouse: true
+                            onTextEdited: responsibilityPlanDraftModel.setProperty(
+                                planStageCard.index, "checkpointNote", text)
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: planStageCard.checkpointAtUtc.length > 0
+                            text: "Checkpoint guardado: "
+                                + new Date(planStageCard.checkpointAtUtc).toLocaleString()
+                            color: Theme.textMuted
+                            font.pixelSize: 10
+                        }
+                    }
+                }
+            }
+            Text {
+                id: responsibilityPlanSaveStatus
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: ""
+                color: Theme.warnText
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                LcButton {
+                    secondary: true
+                    text: "Cancelar"
+                    onClicked: responsibilityPlanDialog.close()
+                }
+                LcButton {
+                    text: "Guardar plan"
+                    onClicked: {
+                        var stages = []
+                        for (var i = 0; i < responsibilityPlanDraftModel.count; ++i) {
+                            var stage = responsibilityPlanDraftModel.get(i)
+                            stages.push({id: String(stage.stageId),
+                                         title: String(stage.title),
+                                         state: String(stage.state),
+                                         preconditions: String(stage.preconditions),
+                                         verificationCriteria: String(stage.verificationCriteria),
+                                         preconditionEvidence: String(stage.preconditionEvidence),
+                                         verificationEvidence: String(stage.verificationEvidence),
+                                         checkpointNote: String(stage.checkpointNote),
+                                         verifiedAtUtc: String(stage.verifiedAtUtc)})
+                        }
+                        if (App.proactiveCoordinator.setResponsibilityPlanStages(
+                                responsibilityPlanDialog.responsibilityPlanId, stages,
+                                responsibilityPlanDialog.responsibilityPlanVersion)) {
+                            responsibilityPlanDialog.close()
+                        } else {
+                            responsibilityPlanSaveStatus.text =
+                                "No se guardó: revisá títulos, precondiciones y evidencia de revisión/verificación. Para completar, iniciá antes la etapa y reabrí el plan si cambió su versión."
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: assistantRetryConfirm
+        title: "Confirmar reintento"
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: 430
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            App.assistantRuntime.requeueMessage(root._pendingAssistantRetryId, true)
+            root._pendingAssistantRetryId = ""
+        }
+        onRejected: root._pendingAssistantRetryId = ""
+        contentItem: Text {
+            padding: 16
+            text: "El intento anterior pudo haber completado parte de la tarea. Revisá su estado antes de continuar; el reintento puede repetir cambios."
+            color: Theme.textSecondary
+            font.pixelSize: 12
+            wrapMode: Text.WordWrap
         }
     }
     Dialog {
@@ -1206,6 +3427,14 @@ Item {
                     text: (App.langV, App.l("agent.title"))
                     color: Theme.textPrimary
                     font { pixelSize: 15; bold: true }
+                }
+
+                LcButton {
+                    width: 94
+                    height: parent.parent.headerRowH
+                    text: "Actividad"
+                    secondary: true
+                    onClicked: assistantActivityDialog.open()
                 }
 
                 LcComboBox {

@@ -75,6 +75,7 @@ private slots:
     void charlaMultitaskPolicy();
     void charlaTuningKeepsMultitaskSlots();
     void announceWaitsForTheUserToFinish();
+    void proactiveAnnouncementStartsWithoutCapture();
     void ttsSentenceSplit();
     void ttsStreamingSentences();
     void ttsSanitizeForSpeech();
@@ -977,6 +978,26 @@ void TestVoice::announceWaitsForTheUserToFinish()
     QVERIFY(quiet.announce(QStringLiteral("Listo lo del clima.")));
     QCOMPARE(quiet.state(), VoiceController::Speaking);
     quiet.stop();
+}
+
+void TestVoice::proactiveAnnouncementStartsWithoutCapture()
+{
+    VoiceConfig cfg;
+    cfg.ttsMode = QStringLiteral("http");
+    cfg.ttsBaseUrl = QStringLiteral("http://127.0.0.1:1"); // request is cancelled before it can complete
+    cfg.ttsFallbackMode = QStringLiteral("none");
+    cfg.autoListen = true;
+    cfg.bargeIn = true;
+    VoiceController voice;
+    voice.setConfig(cfg, QString(), QString());
+
+    QVERIFY(!voice.announceProactively(QStringLiteral("   ")));
+    QVERIFY(voice.announceProactively(QStringLiteral("Tu resumen diario está listo.")));
+    QCOMPARE(voice.state(), VoiceController::Speaking);
+    QVERIFY(!voice.userIsSpeaking());
+    QVERIFY(!voice.monitorOnlyForTest());
+    voice.stop();
+    QCOMPARE(voice.state(), VoiceController::Idle);
 }
 
 void TestVoice::ttsSentenceSplit()

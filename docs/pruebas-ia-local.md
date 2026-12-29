@@ -1736,3 +1736,20 @@ OXR gana esta muestra en extracción de tablas, pero una fixture por tipo no alc
 **Decisión:** conservar el snapshot de evaluación para una prueba posterior con tablas/escaneos complejos, por su resultado único de 12/12; no integrarlo ni promocionarlo todavía. La licencia OXR agrega condiciones comerciales/atribución y debe revisarse antes de cualquier uso comercial. Snapshot: 26 archivos; manifiesto 3.163.651.293 B, directorio 3.163.696.458 B; pesos `model.safetensors` 3.068.857.520 B, SHA-256 `795bb2f1faac579f58829913f2c606202531a96c1203e19ef7a70b103fb7ea51`. Sin consumidor productivo o PeritoSoft. Una vez detenidos los servicios, retiré el entorno y cachés aislados T48 (10.665.981.577 B aparentes); freezes, logs de instalación, código, fixtures y resultados se conservan. El espacio disponible en C pasó de 113.800.548.352 a 124.729.876.480 B (aumento neto medido 10.929.328.128 B); D no se modificó. GPU1 quedó en 96 MiB sin cómputo. La hoja `IA local!I209`, inventario, checklist y handoff se actualizaron.
 
 Recibos: `/media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/vision/oxr-1.0-screen-20261214/receipts/analysis.json`, `cleanup-manifest.json`, `runtime-audit.json`, `preregistration.json` y `run-oxr-screen.log`; respuestas crudas bajo `.../runs/oxr/{text_card,table,scene}/`. El intento `llama.cpp --cpu-moe` (~29 tok/s) está cancelado por pedido y no vuelve a ejecutarse.
+
+## T47 parcial — Luna W4A16 vs TERRA Flash-Next · seed34
+
+Suite t41_portfolio_replan_v3_2 (35 criterios, SHA-256 ead022158c67663cf2317e40bb7310372a13a1be0e9eaca4f2632d833c453ba7), contexto 36.864, semilla34, harness real LlamaCode 0.1.135 --agent-daemon/ControlApi; sin proxy. La aplicación Release actual y el runner están identificados en el prerregistro; el intento antiguo con Debug 02/12 se excluye.
+
+| Modelo / modo | Puntaje final | Reparaciones | Tools | Gates | Tiempo E2E | Estado |
+|---|---:|---:|---:|---:|---:|---|
+| Luna W4A16 + DFlash2 · MÁXIMO | 0/35 (0 inicial) | 3 | 0 | 0/3 | 129,874 s | Válido con Release |
+| Luna W4A16 + DFlash2 · APAGADO | 22/35 (22 inicial) | 3 | 2 | 3/3 | 11,643 s | Válido con Release |
+| TERRA Flash-Next IQ3_S · MÁXIMO | — | — | — | — | — | No llegó al harness |
+| TERRA Flash-Next IQ3_S · APAGADO | — | — | — | — | — | No llegó al harness |
+
+En MAX, LlamaCode emitió 38.797 tokens en dos respuestas, pero no invocó herramientas ni dejó answer.json; el score 0/35 describe el recibo final de esta corrida, no prueba que el pensamiento máximo sea generalmente peor. En OFF, el primer y final score quedaron en 22/35. Una semilla, por lo que no cambia el modelo productivo Luna.
+
+TERRA se intentó con Strata 0.1.41 y la receta de dos RTX 3090 registrada en el prerregistro, después de la evacuación de caché verificada. La unidad lc-ia-b-t47-terra-seed34.service estuvo activa de 15:56:25 a 16:26:25; el endpoint no abrió /health ni /v1/models en 30 minutos. Aunque el proceso consumió CPU/RAM y tuvo actividad GPU intermitente durante la carga, LlamaCode --agent-daemon no se lanzó, no hubo prompts ni resultado. Se detuvo únicamente esa unidad: VRAM postflight 643/96 MiB, sin compute apps; una lectura transitoria de GPU1 fue atribuida a Xorg por pmon. No es un puntaje, una medición de velocidad ni evidencia de calidad de TERRA. T47 queda pausada hasta cambiar el camino de arranque/runtime; no repetir la misma carga sin cambio.
+
+No hubo descargas, movimientos, borrados ni cambios en perfiles productivos. La ruta llama.cpp --cpu-moe (~29 tok/s) queda cancelada por pedido del usuario y no se repetirá. Recibos de Luna: /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/runs/lch-w4a16-t40-{max,off}-t41_portfolio_replan_v3_2-s34-release1412/; fallo de arranque TERRA: /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/receipts/t47-terra-seed34-startup-failure.json; monitor de 5 min: /media/cristian/7CFE1E0FFE1DC1F6/Users/cristian/llamacode-pruebas/lcharness/t41-portfolio-replan-v3_2/receipts/t47-terra-monitor.log.

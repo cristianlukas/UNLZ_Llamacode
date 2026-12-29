@@ -122,6 +122,10 @@ void VoiceController::fail(const QString &err)
     emit errorChanged();
     endCapture();
     teardownPlayback();
+    if (m_proactiveAnnouncement) {
+        m_cfg.bargeIn = m_proactiveOriginalBargeIn;
+        m_proactiveAnnouncement = false;
+    }
     setState(Error);
 }
 
@@ -184,6 +188,9 @@ void VoiceController::stop()
     m_forceVad = false;
     m_streamingTurn = false;
     m_turnOpen = false;
+    if (m_proactiveAnnouncement)
+        m_cfg.bargeIn = m_proactiveOriginalBargeIn;
+    m_proactiveAnnouncement = false;
     setState(Idle);
 }
 
@@ -1122,6 +1129,11 @@ void VoiceController::onClipFinished()
         // speakStreaming descartara la respuesta final: el usuario oía el aviso
         // y nunca el resultado.
         if (m_turnOpen) { setState(Thinking); armWorkMonitor(); }
+        else if (m_proactiveAnnouncement) {
+            m_cfg.bargeIn = m_proactiveOriginalBargeIn;
+            m_proactiveAnnouncement = false;
+            setState(Idle);
+        }
         else if (m_cfg.autoListen) startListening();
         else setState(Idle);
     }
@@ -1147,6 +1159,25 @@ bool VoiceController::announce(const QString &text)
         return true;
     }
     speakCue(t);
+    return true;
+}
+
+bool VoiceController::announceProactively(const QString &text)
+{
+    const QString safeText = sanitizeForSpeech(text).left(600).trimmed();
+    if (safeText.isEmpty() || m_state != Idle || m_tts.busy()
+        || m_playing || !m_ttsQueue.isEmpty() || !m_audioQueue.isEmpty())
+        return false;
+
+    m_proactiveOriginalBargeIn = m_cfg.bargeIn;
+    m_cfg.bargeIn = false; // un aviso de fondo no habilita el micrófono
+    m_proactiveAnnouncement = true;
+    m_turnOpen = false;
+    m_streamBubble = -1;
+    m_streamConsumed = 0;
+    m_ttsQueue = splitSentences(safeText);
+    setState(Speaking);
+    pumpTts();
     return true;
 }
 

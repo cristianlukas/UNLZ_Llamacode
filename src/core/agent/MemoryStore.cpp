@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QJsonParseError>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QCryptographicHash>
@@ -13,6 +14,7 @@
 #include <QSet>
 #include <QPair>
 #include <QStandardPaths>
+#include <QUuid>
 #include <algorithm>
 #include <cmath>
 
@@ -46,6 +48,26 @@ QStringList terms(const QString &s)
     for (const QString &t : parts)
         if (t.size() >= 2 && !out.contains(t)) out << t;
     return out;
+}
+
+int estimatedTokens(const QByteArray &utf8)
+{
+    return qMax(1, (utf8.size() + 1) / 2);
+}
+
+int boundedRecallTokenBudget(int requested)
+{
+    return requested <= 0 ? 4096 : qBound(1, requested, 4096);
+}
+
+QString truncateToRecallBudget(const QString &text, int tokenBudget)
+{
+    const int maxBytes = boundedRecallTokenBudget(tokenBudget) * 2;
+    const QByteArray utf8 = text.toUtf8();
+    if (utf8.size() <= maxBytes) return text;
+    QString result = QString::fromUtf8(utf8.left(maxBytes));
+    while (result.toUtf8().size() > maxBytes && !result.isEmpty()) result.chop(1);
+    return result;
 }
 
 // id corto y estable a partir de content+ts (suficiente para 'forget'/dedupe).
@@ -111,20 +133,104 @@ QString personalJsonlPath()
     return QDir::cleanPath(root + QStringLiteral("/memory/personal.jsonl"));
 }
 
+QString episodeKeyForSession(const QString &sessionId)
+{
+    const QString id = sessionId.trimmed();
+    if (id.isEmpty() || id.size() > 128) return {};
+    return QString::fromLatin1(QCryptographicHash::hash(
+        id.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+}
+
 static QString pathForScope(const QString &cwd, const QString &scope)
 {
     return normScope(scope) == QLatin1String("personal")
         ? personalJsonlPath() : jsonlPath(cwd);
 }
 
+static QString legacyPathForProject(const QString &cwd)
+{
+    return QDir::cleanPath(cwd + QStringLiteral("/.llamacode/memory.md"));
+}
+
+int redactExpired(const QString &cwd, qint64 nowMs, const QString &scope)
+{
+    if (cwd.trimmed().isEmpty()) return -1;
+    const QString path = pathForScope(cwd, scope);
+    if (!QFile::exists(path)) return 0;
+    QLockFile lock(path + QStringLiteral(".lock"));
+    lock.setStaleLockTime(10 * 60 * 1000);
+    if (!lock.tryLock(5000)) return -1;
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return -1;
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    const QString scopeFilter = scope.trimmed().toLower();
+    QVector<QJsonObject> rows;
+    int redacted = 0;
+    while (!file.atEnd()) {
+        const QByteArray line = file.readLine().trimmed();
+        if (line.isEmpty()) continue;
+        QJsonParseError parseError{};
+        const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject()) return -1;
+        QJsonObject row = document.object();
+        const qint64 expiresAt = static_cast<qint64>(
+            row.value(QStringLiteral("expiresAt")).toDouble(0));
+        const bool inScope = scopeFilter.isEmpty()
+            || row.value(QStringLiteral("scope")).toString() == scopeFilter;
+        if (inScope && expiresAt > 0 && expiresAt <= now
+            && !row.contains(QStringLiteral("retentionExpiredAt"))) {
+            const QString oldId = row.value(QStringLiteral("id")).toString();
+            row = QJsonObject{
+                {QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                {QStringLiteral("scope"), row.value(QStringLiteral("scope"))},
+                {QStringLiteral("content"), QStringLiteral("[Contenido redactado por retención]")},
+                {QStringLiteral("stale"), true},
+                {QStringLiteral("retentionExpiredAt"), static_cast<double>(now)},
+                {QStringLiteral("retentionExpiredIdHash"), QString::fromLatin1(
+                    QCryptographicHash::hash(oldId.toUtf8(), QCryptographicHash::Sha256)
+                        .toHex().left(16))}};
+            ++redacted;
+        }
+        rows.append(row);
+    }
+    file.close();
+    if (redacted == 0) return 0;
+
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) return -1;
+    for (const QJsonObject &row : std::as_const(rows)) {
+        out.write(QJsonDocument(row).toJson(QJsonDocument::Compact));
+        out.write("\n");
+    }
+    return out.commit() ? redacted : -1;
+}
+
 QString save(const QString &cwd, const QString &content, const QString &scope,
              const QString &type, double confidence, const QString &source,
              double importance, double surprise, const QString &verification,
-             const QString &supersedes)
+             const QString &supersedes, int retentionDays, bool mirrorLegacy,
+             bool *legacyMirrorFailed, const QString &idempotencyKey,
+             qint64 retentionExpiresAtMs, const QString &episodeSessionId)
 {
+    if (legacyMirrorFailed) *legacyMirrorFailed = false;
     if (cwd.trimmed().isEmpty()) return QStringLiteral("[memory save: cwd vacío]");
     const QString text = content.trimmed();
     if (text.isEmpty()) return QStringLiteral("[memory save: 'content' vacío]");
+    if (retentionDays < 0 || retentionDays > 3650)
+        return QStringLiteral("[memory save: retention_days debe ser 0 o estar entre 1 y 3650]");
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (retentionExpiresAtMs > 0
+        && (retentionDays < 1 || retentionExpiresAtMs <= nowMs
+            || retentionExpiresAtMs > nowMs + retentionDays * 24LL * 60 * 60 * 1000))
+        return QStringLiteral("[memory save: fecha absoluta de retención inválida]");
+    const QString normalizedScope = normScope(scope);
+    const QString normalizedIdempotencyKey = idempotencyKey.trimmed();
+    if (normalizedIdempotencyKey.size() > 1024
+        || (!idempotencyKey.isEmpty() && normalizedIdempotencyKey.isEmpty()))
+        return QStringLiteral("[memory save: clave de idempotencia inválida]");
+    if (redactExpired(cwd, 0, normScope(scope)) < 0)
+        return QStringLiteral("[memory save: no se pudo aplicar la retención vencida]");
 
     const QString path = pathForScope(cwd, scope);
     QDir().mkpath(QFileInfo(path).absolutePath());
@@ -132,6 +238,32 @@ QString save(const QString &cwd, const QString &content, const QString &scope,
     lock.setStaleLockTime(10 * 60 * 1000);
     if (!lock.tryLock(5000))
         return QStringLiteral("[memory save: memoria ocupada por otra sesión]");
+
+    QString idempotencyHash;
+    if (!normalizedIdempotencyKey.isEmpty()) {
+        const QByteArray key = (normalizedScope + QLatin1Char('|')
+                                + normalizedIdempotencyKey).toUtf8();
+        idempotencyHash = QString::fromLatin1(
+            QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex());
+        QFile existing(path);
+        if (existing.exists() && !existing.open(QIODevice::ReadOnly | QIODevice::Text))
+            return QStringLiteral("[memory save: no se pudo revisar la clave de idempotencia]");
+        while (existing.isOpen() && !existing.atEnd()) {
+            const QByteArray line = existing.readLine().trimmed();
+            if (line.isEmpty()) continue;
+            QJsonParseError parseError{};
+            const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
+            if (parseError.error != QJsonParseError::NoError || !document.isObject())
+                return QStringLiteral("[memory save: JSONL inválido al revisar idempotencia]");
+            const QJsonObject row = document.object();
+            if (row.value(QStringLiteral("idempotencyKeyHash")).toString() == idempotencyHash
+                && !row.value(QStringLiteral("stale")).toBool()) {
+                const QString savedId = row.value(QStringLiteral("id")).toString();
+                return QStringLiteral("[memoria guardada · id=%1 scope=%2 type=%3]")
+                    .arg(savedId, normalizedScope, normType(type));
+            }
+        }
+    }
 
     const QString ts = QDateTime::currentDateTime().toString(Qt::ISODate);
     const QString id = makeId(text, ts);
@@ -149,8 +281,19 @@ QString save(const QString &cwd, const QString &content, const QString &scope,
              ? QStringLiteral("inferred") : verification.trimmed().toLower()},
         {QStringLiteral("useCount"), 0},
         {QStringLiteral("ts"), ts}};
+    if (retentionDays > 0) {
+        fact.insert(QStringLiteral("retentionDays"), retentionDays);
+        fact.insert(QStringLiteral("expiresAt"), static_cast<double>(retentionExpiresAtMs > 0
+            ? retentionExpiresAtMs : nowMs + retentionDays * 24LL * 60 * 60 * 1000));
+    }
+    if (!idempotencyHash.isEmpty())
+        fact.insert(QStringLiteral("idempotencyKeyHash"), idempotencyHash);
     if (!supersedes.trimmed().isEmpty())
         fact.insert(QStringLiteral("supersedes"), supersedes.trimmed());
+    if (normalizedScope == QLatin1String("project")) {
+        const QString episodeKey = episodeKeyForSession(episodeSessionId);
+        if (!episodeKey.isEmpty()) fact.insert(QStringLiteral("episodeKey"), episodeKey);
+    }
 
     QFile f(path);
     // Supersesión explícita: conservar audit trail, pero impedir que la versión
@@ -188,27 +331,97 @@ QString save(const QString &cwd, const QString &content, const QString &scope,
     f.write(QJsonDocument(fact).toJson(QJsonDocument::Compact));
     f.write("\n");
     f.close();
-    return QStringLiteral("[memoria guardada · id=%1 scope=%2 type=%3]")
+    const QString saved = QStringLiteral("[memoria guardada · id=%1 scope=%2 type=%3]")
         .arg(id, fact.value(QStringLiteral("scope")).toString(),
              fact.value(QStringLiteral("type")).toString());
+    if (mirrorLegacy && retentionDays == 0
+        && normScope(scope) == QLatin1String("project")
+        && !appendLegacy(cwd, text, QDateTime::currentDateTime().toString(Qt::ISODate), scope)) {
+        if (legacyMirrorFailed) *legacyMirrorFailed = true;
+        return saved + QStringLiteral(" [aviso: el espejo legacy no se pudo actualizar]");
+    }
+    return saved;
+}
+
+QJsonArray episodeFactsForGrouping(const QString &cwd, int maxRows)
+{
+    if (cwd.trimmed().isEmpty()) return {};
+    maxRows = qBound(1, maxRows, 256);
+    if (redactExpired(cwd, 0, QStringLiteral("project")) < 0) return {};
+    QFile file(jsonlPath(cwd));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)
+        || file.size() > 16 * 1024 * 1024)
+        return {};
+
+    static const QRegularExpression validEpisodeKey(QStringLiteral("^[a-f0-9]{16}$"));
+    static const QSet<QString> allowedTypes{
+        QStringLiteral("decision"), QStringLiteral("bug"),
+        QStringLiteral("skill"), QStringLiteral("preference")};
+    QJsonArray result;
+    while (!file.atEnd()) {
+        const QByteArray line = file.readLine(64 * 1024 + 1);
+        if (line.size() > 64 * 1024) return {};
+        if (line.trimmed().isEmpty()) continue;
+        QJsonParseError parseError{};
+        const QJsonDocument document = QJsonDocument::fromJson(line.trimmed(), &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject()) return {};
+        const QJsonObject row = document.object();
+        const QString content = row.value(QStringLiteral("content")).toString().trimmed();
+        const QString source = row.value(QStringLiteral("source")).toString();
+        const QString type = row.value(QStringLiteral("type")).toString();
+        const QString verification = row.value(QStringLiteral("verification")).toString();
+        const QString episodeKey = row.value(QStringLiteral("episodeKey")).toString();
+        if (row.value(QStringLiteral("stale")).toBool()
+            || row.value(QStringLiteral("scope")).toString() != QLatin1String("project")
+            || !source.startsWith(QLatin1String("consolidation+"))
+            || !allowedTypes.contains(type)
+            || (verification != QLatin1String("user") && verification != QLatin1String("tool"))
+            || !validEpisodeKey.match(episodeKey).hasMatch()
+            || !isSafeConsolidationText(content))
+            continue;
+        result.append(QJsonObject{{QStringLiteral("id"), row.value(QStringLiteral("id"))},
+                                  {QStringLiteral("content"), content},
+                                  {QStringLiteral("type"), type},
+                                  {QStringLiteral("episodeKey"), episodeKey}});
+        if (result.size() > maxRows) result.removeAt(0);
+    }
+    return result;
+}
+
+bool appendLegacy(const QString &cwd, const QString &content, const QString &timestamp,
+                  const QString &scope)
+{
+    if (cwd.trimmed().isEmpty() || content.trimmed().isEmpty()) return false;
+    // memory.md no representa scopes globales ni efímeros. Guardarlos ahí
+    // filtraría hechos personales o de sesión al contexto del proyecto.
+    if (normScope(scope) != QLatin1String("project")) return true;
+    const QString path = legacyPathForProject(cwd);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    QLockFile lock(path + QStringLiteral(".lock"));
+    lock.setStaleLockTime(10 * 60 * 1000);
+    if (!lock.tryLock(5000)) return false;
+    QFile file(path);
+    if (!file.open(QIODevice::Append | QIODevice::Text)) return false;
+    const QByteArray line = QStringLiteral("- (%1) %2\n")
+        .arg(timestamp.trimmed(), content.trimmed()).toUtf8();
+    return file.write(line) == line.size() && file.flush();
 }
 
 QJsonArray recallFacts(const QString &cwd, const QString &query,
-                       const QString &scope, int k)
+                       const QString &scope, int k, int tokenBudget,
+                       const QString &sourcePrefix)
 {
     if (cwd.trimmed().isEmpty()) return {};
     if (k <= 0) k = 8;
     k = qBound(1, k, 30);
-    // Mantenimiento conservador y amortizado: evita que el histórico stale o
-    // de muy bajo valor domine el contexto sin convertir cada recall en una
-    // reescritura del JSONL.
-    maintain(cwd, scope, 24);
+    if (redactExpired(cwd, 0, scope) < 0) return {};
     const QString path = pathForScope(cwd, scope);
 
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
 
     const QString scopeFilter = scope.trimmed().toLower();
+    const QString requiredSourcePrefix = sourcePrefix.trimmed();
     const QStringList qterms = terms(query);
 
     struct Row { QJsonObject obj; double score; };
@@ -221,6 +434,9 @@ QJsonArray recallFacts(const QString &cwd, const QString &query,
         if (o.value(QStringLiteral("stale")).toBool(false)) continue;   // olvidado
         if (!scopeFilter.isEmpty()
             && o.value(QStringLiteral("scope")).toString() != scopeFilter)
+            continue;
+        if (!requiredSourcePrefix.isEmpty()
+            && !o.value(QStringLiteral("source")).toString().startsWith(requiredSourcePrefix))
             continue;
 
         // Score: solapamiento de keywords + sesgo por confianza y recencia.
@@ -255,22 +471,34 @@ QJsonArray recallFacts(const QString &cwd, const QString &query,
                      [](const Row &a, const Row &b) { return a.score > b.score; });
 
     QJsonArray out;
+    const int budget = boundedRecallTokenBudget(tokenBudget);
+    int usedTokens = 0;
     for (int i = 0; i < rows.size() && i < k; ++i) {
         QJsonObject o = rows[i].obj;
+        o.remove(QStringLiteral("episodeKey"));
         o.insert(QStringLiteral("_score"), rows[i].score);
+        const int itemTokens = estimatedTokens(
+            QJsonDocument(o).toJson(QJsonDocument::Compact));
+        if (usedTokens + itemTokens > budget) continue;
+        usedTokens += itemTokens;
         out.append(o);
     }
     return out;
 }
 
-QString recall(const QString &cwd, const QString &query, const QString &scope, int k)
+QString recall(const QString &cwd, const QString &query, const QString &scope, int k,
+               int tokenBudget, const QString &sourcePrefix)
 {
-    const QJsonArray rows = recallFacts(cwd, query, scope, k);
-    if (rows.isEmpty())
-        return query.isEmpty() ? QStringLiteral("[memoria estructurada vacía]")
-                               : QStringLiteral("[sin hechos para: %1]").arg(query);
+    const QJsonArray rows = recallFacts(cwd, query, scope, k, tokenBudget, sourcePrefix);
+    const int budget = boundedRecallTokenBudget(tokenBudget);
+    if (rows.isEmpty()) {
+        const QString empty = query.isEmpty() ? QStringLiteral("[memoria estructurada vacía]")
+            : QStringLiteral("[sin hechos para: %1]").arg(query.left(160));
+        return truncateToRecallBudget(empty, budget);
+    }
 
     QStringList out;
+    int usedTokens = 0;
     for (const QJsonValue &value : rows) {
         const QJsonObject o = value.toObject();
         const QString src = o.value(QStringLiteral("source")).toString();
@@ -284,20 +512,27 @@ QString recall(const QString &cwd, const QString &query, const QString &scope, i
         if (!id.isEmpty()) meta << QStringLiteral("id=%1").arg(id);
         if (!src.isEmpty()) meta << QStringLiteral("src=%1").arg(src);
         if (!meta.isEmpty()) line += QStringLiteral("  (%1)").arg(meta.join(QLatin1String(", ")));
+        const int lineTokens = estimatedTokens(line.toUtf8() + QByteArray(1, '\n'));
+        if (usedTokens + lineTokens > budget) continue;
+        usedTokens += lineTokens;
         out << line;
     }
-    return out.join(QLatin1Char('\n'));
+    if (out.isEmpty()) return QStringLiteral("[recall limitado por presupuesto]");
+    return truncateToRecallBudget(out.join(QLatin1Char('\n')), budget);
 }
 
 QVector<ClaimEvidence> verifyClaims(const QString &cwd, const QStringList &claims,
-                                    const QString &root, int maxFiles)
+                                    const QString &root, int maxFiles,
+                                    bool includeMemory)
 {
     const QString rootAbs = root.trimmed().isEmpty() ? cwd : root;
     const QVector<QPair<QString, QString>> files = textCorpus(rootAbs, qBound(1, maxFiles, 20000));
     QVector<QPair<QString, QString>> corpus = files;
-    const QString memory = recall(cwd, QString(), QString(), 30);
-    if (!memory.isEmpty() && !memory.startsWith(QLatin1String("[memoria estructurada vacía]")))
-        corpus.prepend({QStringLiteral("memoria"), memory});
+    if (includeMemory) {
+        const QString memory = recall(cwd, QString(), QString(), 30);
+        if (!memory.isEmpty() && !memory.startsWith(QLatin1String("[memoria estructurada vacía]")))
+            corpus.prepend({QStringLiteral("memoria"), memory});
+    }
 
     QVector<ClaimEvidence> out;
     out.reserve(claims.size());
@@ -338,34 +573,78 @@ QVector<ClaimEvidence> verifyClaims(const QString &cwd, const QStringList &claim
     return out;
 }
 
-QString forget(const QString &cwd, const QString &query, const QString &scope,
-               const QString &mode)
+bool isSafeConsolidationText(const QString &text)
 {
+    const QString candidate = text.trimmed();
+    if (candidate.size() < 8 || candidate.size() > 512
+        || candidate.contains(QRegularExpression(QStringLiteral("[\\x00-\\x1F\\x7F]"))))
+        return false;
+
+    static const QRegularExpression secretMarker(
+        QStringLiteral("(?i)(?:\\b(password|passwd|secret|secreto|api[_ -]?key|authorization)\\b"
+                       "|contraseña|contrasena)(?:\\s+(?:is|es)\\b|\\s*[:=])"
+                       "|\\btoken\\b(?:\\s+(?:is|es)\\b|\\s*[:=])"));
+    static const QRegularExpression bearerToken(
+        QStringLiteral("(?i)\\bbearer\\s+[a-z0-9._~+/-]{12,}=?"));
+    if (candidate.contains(secretMarker) || candidate.contains(bearerToken)
+        || candidate.contains(QStringLiteral("-----BEGIN "), Qt::CaseInsensitive))
+        return false;
+    return true;
+}
+
+QString verifiedUserQuote(const QString &quote, const QStringList &userMessages)
+{
+    const QString candidate = quote.trimmed();
+    if (!isSafeConsolidationText(candidate)) return {};
+
+    for (const QString &message : userMessages) {
+        if (message.contains(candidate)) return candidate;
+    }
+    return {};
+}
+
+QString forget(const QString &cwd, const QString &query, const QString &scope,
+               const QString &mode, int *structuredChanged, int *legacyLinesChanged)
+{
+    if (structuredChanged) *structuredChanged = 0;
+    if (legacyLinesChanged) *legacyLinesChanged = 0;
     if (cwd.trimmed().isEmpty()) return QStringLiteral("[forget: cwd vacío]");
+    const QString normalizedMode = mode.trimmed().toLower();
+    if (!normalizedMode.isEmpty() && normalizedMode != QLatin1String("stale")
+        && normalizedMode != QLatin1String("delete"))
+        return QStringLiteral("[forget: modo inválido]");
     const QString path = pathForScope(cwd, scope);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+        return QStringLiteral("[forget: no se pudo preparar el almacén]");
     QLockFile lock(path + QStringLiteral(".lock"));
     lock.setStaleLockTime(10 * 60 * 1000);
     if (!lock.tryLock(5000))
         return QStringLiteral("[forget: memoria ocupada por otra sesión]");
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
-        return QStringLiteral("[memoria estructurada vacía]");
+    const bool hasStructuredStore = QFileInfo::exists(path);
+    if (hasStructuredStore && !f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return QStringLiteral("[forget: no se pudo leer la memoria estructurada]");
 
     const QString scopeFilter = scope.trimmed().toLower();
     const QStringList qterms = terms(query);
     if (qterms.isEmpty() && scopeFilter.isEmpty())
         return QStringLiteral("[forget: pasá 'query' y/o 'scope' para no borrar todo]");
 
-    const bool del = mode.trimmed().toLower() == QLatin1String("delete");
+    const bool del = normalizedMode == QLatin1String("delete");
 
     QVector<QJsonObject> kept;     // lo que sobrevive (para mode=delete)
     QVector<QJsonObject> all;      // todo (para mode=stale, reescribe con flag)
-    int matched = 0;
-    while (!f.atEnd()) {
+    int structuredRowsChanged = 0;
+    while (hasStructuredStore && !f.atEnd()) {
         const QByteArray l = f.readLine().trimmed();
         if (l.isEmpty()) continue;
-        QJsonObject o = QJsonDocument::fromJson(l).object();
-        if (o.isEmpty()) continue;
+        QJsonParseError parseError{};
+        const QJsonDocument document = QJsonDocument::fromJson(l, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject())
+            return QStringLiteral("[forget: memoria estructurada ilegible; operación cancelada]");
+        QJsonObject o = document.object();
+        if (o.isEmpty())
+            return QStringLiteral("[forget: memoria estructurada inválida; operación cancelada]");
 
         bool hit = true;
         if (!scopeFilter.isEmpty()
@@ -376,30 +655,85 @@ QString forget(const QString &cwd, const QString &query, const QString &scope,
             hit = std::any_of(qterms.cbegin(), qterms.cend(),
                               [&](const QString &t) { return hay.contains(t); });
         }
-        if (hit && !o.value(QStringLiteral("stale")).toBool(false)) ++matched;
         if (hit) {
-            if (del) continue;                              // delete: lo dropeamos
+            if (del) {
+                ++structuredRowsChanged;                  // delete también purga stale
+                continue;
+            }
+            if (o.value(QStringLiteral("stale")).toBool(false)) {
+                kept.append(o);
+                all.append(o);
+                continue;
+            }
+            ++structuredRowsChanged;
             o.insert(QStringLiteral("stale"), true);        // stale: lo marcamos
         }
         kept.append(o);
         all.append(o);
     }
-    f.close();
+    if (hasStructuredStore) f.close();
 
-    if (matched == 0) return QStringLiteral("[forget: nada coincide]");
-
-    const QVector<QJsonObject> &outRows = del ? kept : all;
-    QSaveFile outFile(path);
-    if (!outFile.open(QIODevice::WriteOnly | QIODevice::Text))
-        return QStringLiteral("[forget: no se pudo reescribir %1]").arg(path);
-    for (const QJsonObject &o : outRows) {
-        outFile.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
-        outFile.write("\n");
+    int legacyLinesDeleted = 0;
+    // memory.md sólo contiene memoria legacy del proyecto. No debe tocarse al
+    // borrar hechos session/personal ni al operar sobre el almacén personal.
+    const bool legacyScope = scopeFilter.isEmpty() || scopeFilter == QLatin1String("project");
+    if (del && legacyScope) {
+        const QString legacyPath = legacyPathForProject(cwd);
+        if (QFileInfo::exists(legacyPath)) {
+            QLockFile legacyLock(legacyPath + QStringLiteral(".lock"));
+            legacyLock.setStaleLockTime(10 * 60 * 1000);
+            if (!legacyLock.tryLock(5000))
+                return QStringLiteral("[forget: memory.md está ocupada; se conservó sin modificar]");
+            QFile legacy(legacyPath);
+            if (!legacy.open(QIODevice::ReadOnly | QIODevice::Text))
+                return QStringLiteral("[forget: no se pudo leer memory.md]");
+            QStringList keptLines;
+            while (!legacy.atEnd()) {
+                const QString line = QString::fromUtf8(legacy.readLine());
+                const QString lower = line.toLower();
+                const bool hit = qterms.isEmpty()
+                    || std::any_of(qterms.cbegin(), qterms.cend(),
+                                   [&](const QString &term) { return lower.contains(term); });
+                if (hit) ++legacyLinesDeleted;
+                else keptLines.append(line);
+            }
+            legacy.close();
+            if (legacyLinesDeleted > 0) {
+                QSaveFile rewritten(legacyPath);
+                if (!rewritten.open(QIODevice::WriteOnly | QIODevice::Text))
+                    return QStringLiteral("[forget: no se pudo preparar memory.md para reescritura]");
+                for (const QString &line : std::as_const(keptLines)) {
+                    if (rewritten.write(line.toUtf8()) != line.toUtf8().size())
+                        return QStringLiteral("[forget: escritura incompleta de memory.md]");
+                }
+                if (!rewritten.commit())
+                    return QStringLiteral("[forget: no se pudo confirmar el borrado de memory.md]");
+                if (legacyLinesChanged) *legacyLinesChanged = legacyLinesDeleted;
+            }
+        }
     }
-    if (!outFile.commit())
-        return QStringLiteral("[forget: no se pudo confirmar %1]").arg(path);
-    return QStringLiteral("[olvidados %1 hecho(s) · modo=%2]")
-        .arg(matched).arg(del ? QStringLiteral("delete") : QStringLiteral("stale"));
+
+    if (structuredRowsChanged == 0 && legacyLinesDeleted == 0)
+        return hasStructuredStore ? QStringLiteral("[forget: nada coincide]")
+                                  : QStringLiteral("[memoria estructurada vacía]");
+
+    if (structuredRowsChanged > 0) {
+        const QVector<QJsonObject> &outRows = del ? kept : all;
+        QSaveFile outFile(path);
+        if (!outFile.open(QIODevice::WriteOnly | QIODevice::Text))
+            return QStringLiteral("[forget: no se pudo reescribir la memoria estructurada]");
+        for (const QJsonObject &o : outRows) {
+            outFile.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+            outFile.write("\n");
+        }
+        if (!outFile.commit())
+            return QStringLiteral("[forget: no se pudo confirmar la memoria estructurada]");
+    }
+    if (structuredChanged) *structuredChanged = structuredRowsChanged;
+    if (legacyLinesChanged) *legacyLinesChanged = legacyLinesDeleted;
+    return QStringLiteral("[olvidados %1 hecho(s), %2 línea(s) legacy · modo=%3]")
+        .arg(structuredRowsChanged).arg(legacyLinesDeleted)
+        .arg(del ? QStringLiteral("delete") : QStringLiteral("stale"));
 }
 
 namespace {
@@ -664,21 +998,51 @@ QString maintain(const QString &cwd, const QString &scope, int intervalHours)
         const QDateTime last = QDateTime::fromString(
             state.value(QStringLiteral("lastRun")).toString(), Qt::ISODate);
         if (last.isValid() && last.secsTo(QDateTime::currentDateTime())
-                < intervalHours * 3600)
+                < intervalHours * 3600) {
+            // Recibos de versiones anteriores podían incluir muestras de
+            // contenido. Sanitizarlos incluso cuando el intervalo aún no venció
+            // evita que una copia olvidada sobreviva fuera del JSONL principal.
+            if (state.value(QStringLiteral("result")).toString()
+                != QLatin1String("completed")) {
+                QSaveFile sanitized(marker);
+                if (!sanitized.open(QIODevice::WriteOnly | QIODevice::Text))
+                    return QStringLiteral("[memory maintenance: error al sanear el recibo]");
+                const QJsonObject safeState{
+                    {QStringLiteral("lastRun"), last.toString(Qt::ISODate)},
+                    {QStringLiteral("scope"), state.value(QStringLiteral("scope")).toString()
+                         .trimmed().toLower()},
+                    {QStringLiteral("result"), QStringLiteral("completed")}};
+                sanitized.write(QJsonDocument(safeState).toJson(QJsonDocument::Compact));
+                if (!sanitized.commit())
+                    return QStringLiteral("[memory maintenance: error al sanear el recibo]");
+            }
             return QStringLiteral("[memory maintenance: no requerido todavía]");
+        }
     }
 
-    const QString result = decay(cwd, scope, 90, 0.28, false);
+    const QString memoryPath = pathForScope(cwd, scope);
+    const bool hasMemoryFile = QFileInfo::exists(memoryPath);
+    const QString result = hasMemoryFile
+        ? decay(cwd, scope, 90, 0.28, false)
+        : QStringLiteral("[decay: memoria estructurada vacía]");
+    const bool decayFailed = result.startsWith(QLatin1String("[decay: cwd vacío]"))
+        || result.startsWith(QLatin1String("[decay: memoria ocupada"))
+        || result.startsWith(QLatin1String("[decay: no se pudo"))
+        || (hasMemoryFile
+            && result == QLatin1String("[decay: memoria estructurada vacía]"));
+    if (decayFailed)
+        return QStringLiteral("[memory maintenance: error] ") + result;
     QSaveFile out(marker);
-    if (out.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        const QJsonObject state{
-            {QStringLiteral("lastRun"), QDateTime::currentDateTime().toString(Qt::ISODate)},
-            {QStringLiteral("scope"), scope.trimmed().toLower()},
-            {QStringLiteral("result"), result.left(512)}};
-        out.write(QJsonDocument(state).toJson(QJsonDocument::Compact));
-        out.commit();
-    }
-    return QStringLiteral("[memory maintenance: ejecutado] ") + result;
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text))
+        return QStringLiteral("[memory maintenance: error al escribir el recibo]");
+    const QJsonObject state{
+        {QStringLiteral("lastRun"), QDateTime::currentDateTime().toString(Qt::ISODate)},
+        {QStringLiteral("scope"), scope.trimmed().toLower()},
+        {QStringLiteral("result"), QStringLiteral("completed")}};
+    out.write(QJsonDocument(state).toJson(QJsonDocument::Compact));
+    if (!out.commit())
+        return QStringLiteral("[memory maintenance: error al confirmar el recibo]");
+    return QStringLiteral("[memory maintenance: ejecutado]");
 }
 
 }  // namespace MemoryStore

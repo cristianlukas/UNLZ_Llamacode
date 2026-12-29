@@ -8,6 +8,7 @@
 #include "core/tasks/AutomationStore.h"
 #include "core/tasks/TaskScheduler.h"
 #include "core/tasks/SchedulerDaemonRegistration.h"
+#include "core/tasks/AgentDaemonRegistration.h"
 #include "core/diag/StartupDiagnostics.h"
 #include <QApplication>
 #include <QQmlApplicationEngine>
@@ -105,8 +106,9 @@ int main(int argc, char *argv[])
     app.setApplicationVersion(QStringLiteral(LLAMACODE_VERSION));
     const bool startedWithWindows = app.arguments().contains(QStringLiteral("--startup"));
     const bool handoffUi = app.arguments().contains(QStringLiteral("--handoff-ui"));
+    const bool agentDaemonMode = app.arguments().contains(QStringLiteral("--agent-daemon"));
     const bool headlessAgent = app.arguments().contains(QStringLiteral("--headless"))
-        || app.arguments().contains(QStringLiteral("--agent-daemon"));
+        || agentDaemonMode;
     const bool forceDevMode = app.arguments().contains(QStringLiteral("--dev-mode"));
     const bool forceNormalMode = app.arguments().contains(QStringLiteral("--normal-mode"));
     const bool devModeAtLaunch = !forceNormalMode
@@ -216,6 +218,33 @@ int main(int argc, char *argv[])
             qDebug() << "Otra instancia ya está corriendo — la enfoco y salgo.";
             return 0;
         }
+    }
+
+    std::unique_ptr<QLockFile> agentDaemonLock;
+    if (agentDaemonMode) {
+        QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        if (runtimeDir.isEmpty()) runtimeDir = QDir::homePath() + QStringLiteral("/.llamacode");
+        QDir().mkpath(runtimeDir);
+        agentDaemonLock = std::make_unique<QLockFile>(
+            QDir(runtimeDir).filePath(QStringLiteral("agent-daemon.lock")));
+        agentDaemonLock->setStaleLockTime(60000);
+        if (!agentDaemonLock->tryLock(100)) {
+            qInfo() << "Agent daemon already running";
+            return 0;
+        }
+        auto writeAgentHeartbeat = []() {
+            QFile file(AgentDaemonRegistration::heartbeatPath());
+            if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+                file.write(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toUtf8());
+        };
+        auto *heartbeat = new QTimer(&app);
+        heartbeat->setInterval(15000);
+        QObject::connect(heartbeat, &QTimer::timeout, &app, writeAgentHeartbeat);
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, []() {
+            QFile::remove(AgentDaemonRegistration::heartbeatPath());
+        });
+        writeAgentHeartbeat();
+        heartbeat->start();
     }
 
 #ifdef Q_OS_WIN
@@ -345,6 +374,18 @@ int main(int argc, char *argv[])
     TrayController tray(trayIcon, &app);
     QObject::connect(&controller, &AppController::localReminderNotificationRequested,
                      &tray, &TrayController::showNotification);
+    if (agentDaemonMode) {
+        QObject::connect(&tray, &TrayController::quitRequested,
+                         &app, &QCoreApplication::quit);
+        QObject::connect(&tray, &TrayController::openRequested, &app, [&app, kInstanceKey]() {
+            QLocalSocket socket;
+            socket.connectToServer(kInstanceKey);
+            if (!socket.waitForConnected(500)) return;
+            socket.write("show-ui");
+            socket.flush();
+            socket.waitForBytesWritten(500);
+        });
+    }
     qInfo() << "System tray:" << (tray.isAvailable() ? "available" : "unavailable")
             << "iconNull=" << trayIcon.isNull();
 

@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QTimeZone>
 #include <QElapsedTimer>
+#include <QUrlQuery>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <atomic>
@@ -111,6 +112,8 @@ private slots:
     void initTestCase();
     void scopesAreCheckedBeforeNetworkRequest();
     void gmailSearchUsesSafeRequestAndPagination();
+    void gmailHistoryUsesValidatedIncrementalCursor();
+    void gmailMetadataReadDoesNotFetchMessageBody();
     void gmailDraftIsValidatedEncodedAndCreatedOnce();
     void gmailDraftDoesNotRetryAmbiguousFailures();
     void googleTaskCreateValidatesPayloadAndDoesNotRetry();
@@ -185,6 +188,72 @@ void GoogleWorkspaceApiTests::gmailSearchUsesSafeRequestAndPagination()
     QCOMPARE(query.queryItemValue(QStringLiteral("q")),
              QStringLiteral("from:ada@example.com newer_than:7d"));
     QCOMPARE(query.queryItemValue(QStringLiteral("pageToken")), QStringLiteral("p/1=="));
+}
+
+void GoogleWorkspaceApiTests::gmailMetadataReadDoesNotFetchMessageBody()
+{
+    ApiEndpointStub server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    server.setResponse(200, QByteArrayLiteral(
+        "{\"id\":\"m-1\",\"snippet\":\"Only the snippet is exposed.\","
+        "\"payload\":{\"headers\":[{\"name\":\"Subject\",\"value\":\"Hello\"}]}}"));
+    GoogleWorkspaceApi api;
+    QVERIFY(api.setApiBaseForTests(baseFor(server)));
+
+    const ApiResult result = api.readGmailMessageMetadata(
+        QStringLiteral("access-token"), scopesFor(Capability::GmailRead), QStringLiteral("m-1"));
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.data.value(QStringLiteral("snippet")).toString(),
+             QStringLiteral("Only the snippet is exposed."));
+    const QByteArray request = server.lastRequest();
+    QVERIFY(request.startsWith(QByteArrayLiteral("GET /gmail/v1/users/me/messages/m-1?")));
+    const QByteArray firstLine = request.left(request.indexOf(QByteArrayLiteral("\r\n")));
+    const QList<QByteArray> requestParts = firstLine.split(' ');
+    QVERIFY(requestParts.size() >= 2);
+    const QUrl requestUrl(QStringLiteral("http://localhost")
+                          + QString::fromLatin1(requestParts.at(1)));
+    const QUrlQuery query(requestUrl);
+    QCOMPARE(query.queryItemValue(QStringLiteral("format")), QStringLiteral("metadata"));
+    const QStringList headerNames = query.allQueryItemValues(QStringLiteral("metadataHeaders"));
+    QCOMPARE(headerNames, QStringList({QStringLiteral("From"), QStringLiteral("Subject"),
+                                       QStringLiteral("Date")}));
+}
+
+void GoogleWorkspaceApiTests::gmailHistoryUsesValidatedIncrementalCursor()
+{
+    ApiEndpointStub server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    server.setResponse(200, QByteArrayLiteral("{\"historyId\":\"12345678901234567890\",\"history\":[]}"));
+    GoogleWorkspaceApi api;
+    QVERIFY(api.setApiBaseForTests(baseFor(server)));
+
+    const ApiResult result = api.listGmailHistory(QStringLiteral("access-token"),
+        scopesFor(Capability::GmailRead), QStringLiteral("12345678901234567800"),
+        QStringLiteral("page/2=="), 100);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.data.value(QStringLiteral("historyId")).toString(),
+             QStringLiteral("12345678901234567890"));
+    const QByteArray request = server.lastRequest();
+    QVERIFY(request.startsWith(QByteArrayLiteral("GET /gmail/v1/users/me/history?")));
+    const QList<QByteArray> parts = request.left(request.indexOf(QByteArrayLiteral("\r\n")))
+                                        .split(' ');
+    QVERIFY(parts.size() >= 2);
+    const QUrl requestUrl(QStringLiteral("http://localhost") + QString::fromLatin1(parts.at(1)));
+    const QUrlQuery query(requestUrl);
+    QCOMPARE(query.queryItemValue(QStringLiteral("startHistoryId")),
+             QStringLiteral("12345678901234567800"));
+    QCOMPARE(query.queryItemValue(QStringLiteral("pageToken")), QStringLiteral("page/2=="));
+    QCOMPARE(query.allQueryItemValues(QStringLiteral("historyTypes")),
+             QStringList({QStringLiteral("messageAdded"), QStringLiteral("labelAdded")}));
+
+    ApiEndpointStub invalidServer;
+    QVERIFY(invalidServer.listen(QHostAddress::LocalHost, 0));
+    GoogleWorkspaceApi invalidApi;
+    QVERIFY(invalidApi.setApiBaseForTests(baseFor(invalidServer)));
+    const ApiResult invalid = invalidApi.listGmailHistory(QStringLiteral("access-token"),
+        scopesFor(Capability::GmailRead), QStringLiteral("12x"));
+    QVERIFY(!invalid.ok);
+    QVERIFY(invalidServer.lastRequest().isEmpty());
 }
 
 void GoogleWorkspaceApiTests::gmailDraftIsValidatedEncodedAndCreatedOnce()

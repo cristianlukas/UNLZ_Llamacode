@@ -99,8 +99,15 @@ set(CORE_SOURCES
     src/core/MermaidRenderer.cpp
     src/core/ControlApi.cpp
     src/core/AuxiliaryJobScheduler.cpp
+    src/core/AuxiliaryInferenceWorker.cpp
     src/core/ModelRoleRegistry.cpp
     src/core/assistant/AssistantRuntime.cpp
+    src/core/assistant/ProactiveCoordinator.cpp
+    src/core/assistant/ProactiveGoogleSources.cpp
+    src/core/assistant/ProactiveTechnicalSources.cpp
+    src/core/assistant/ProactiveLocalSources.cpp
+    src/core/assistant/ProactiveResponseValidator.cpp
+    src/core/notifications/BarkPushClient.cpp
     src/core/gateway/LlmGateway.cpp
     src/core/ModelLoadProgress.cpp
     src/core/integrations/OpenCodeIntegration.cpp
@@ -191,6 +198,7 @@ set(CORE_SOURCES
     src/core/tasks/TaskScheduler.cpp
     src/core/tasks/LocalReminderStore.cpp
     src/core/tasks/SchedulerDaemonRegistration.cpp
+    src/core/tasks/AgentDaemonRegistration.cpp
     src/core/tasks/WorkflowEngine.cpp
     src/core/tasks/WorkflowRunner.cpp
     src/core/tasks/WorkflowVisualModel.cpp
@@ -249,6 +257,12 @@ set(HEADERS
     src/core/AuxiliaryJobScheduler.h
     src/core/ModelRoleRegistry.h
     src/core/assistant/AssistantRuntime.h
+    src/core/assistant/ProactiveCoordinator.h
+    src/core/assistant/ProactiveGoogleSources.h
+    src/core/assistant/ProactiveTechnicalSources.h
+    src/core/assistant/ProactiveLocalSources.h
+    src/core/assistant/ProactiveResponseValidator.h
+    src/core/notifications/BarkPushClient.h
     src/core/gateway/LlmGateway.h
     src/core/ModelLoadProgress.h
     src/core/integrations/OpenCodeIntegration.h
@@ -327,6 +341,7 @@ set(HEADERS
     src/core/tasks/TaskScheduler.h
     src/core/tasks/LocalReminderStore.h
     src/core/tasks/SchedulerDaemonRegistration.h
+    src/core/tasks/AgentDaemonRegistration.h
     src/core/tasks/WorkflowEngine.h
     src/core/tasks/WorkflowRunner.h
     src/core/tasks/WorkflowVisualModel.h
@@ -792,9 +807,16 @@ if (BUILD_TESTS)
         LC_ADV_SUITE_JSON="${CMAKE_CURRENT_SOURCE_DIR}/assets/benchmarks/custom/intelligence_adversarial_v1.json")
     add_lc_test(test_control_api        tests/test_control_api.cpp)
     add_lc_test(test_auxiliary_job_scheduler tests/test_auxiliary_job_scheduler.cpp)
+    add_lc_test(test_auxiliary_inference_worker tests/test_auxiliary_inference_worker.cpp)
     add_lc_test(test_model_role_registry tests/test_model_role_registry.cpp)
     add_lc_test(test_tool_surface_router tests/test_tool_surface_router.cpp)
     add_lc_test(test_assistant_runtime tests/test_assistant_runtime.cpp)
+    add_lc_test(test_proactive_coordinator tests/test_proactive_coordinator.cpp)
+    add_lc_test(test_proactive_google_sources tests/test_proactive_google_sources.cpp)
+    add_lc_test(test_proactive_technical_sources tests/test_proactive_technical_sources.cpp)
+    add_lc_test(test_proactive_local_sources tests/test_proactive_local_sources.cpp)
+    add_lc_test(test_proactive_response_validator tests/test_proactive_response_validator.cpp)
+    add_lc_test(test_bark_push_client tests/test_bark_push_client.cpp)
     add_lc_test(test_agent_tools        tests/test_agent_tools.cpp)
     add_lc_test(test_portable_skills    tests/test_portable_skills.cpp)
     add_lc_test(test_agent_wire         tests/test_agent_wire.cpp)
@@ -966,6 +988,26 @@ if (BUILD_TESTS)
             COMMENT "Staging ${_page}.qml text for tst_page_contracts")
         list(APPEND _lc_qml_harness_copies "${LC_QML_HARNESS_DIR}/${_page}.qml.txt")
     endforeach()
+
+    add_custom_command(
+        OUTPUT "${LC_QML_HARNESS_DIR}/SettingsSystemSection.qml.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/qml/components/SettingsSystemSection.qml"
+                "${LC_QML_HARNESS_DIR}/SettingsSystemSection.qml.txt"
+        DEPENDS qml/components/SettingsSystemSection.qml
+        COMMENT "Staging SettingsSystemSection.qml text for notification policy regression")
+    list(APPEND _lc_qml_harness_copies
+        "${LC_QML_HARNESS_DIR}/SettingsSystemSection.qml.txt")
+
+    add_custom_command(
+        OUTPUT "${LC_QML_HARNESS_DIR}/SettingsChatSection.qml.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/qml/components/SettingsChatSection.qml"
+                "${LC_QML_HARNESS_DIR}/SettingsChatSection.qml.txt"
+        DEPENDS qml/components/SettingsChatSection.qml
+        COMMENT "Staging SettingsChatSection.qml text for model role affinity regression")
+    list(APPEND _lc_qml_harness_copies
+        "${LC_QML_HARNESS_DIR}/SettingsChatSection.qml.txt")
 
     # Y Main.qml: StudIA tiene que estar en el índice que le da NavBar.
     add_custom_command(
@@ -1224,7 +1266,17 @@ if (BUILD_TESTS)
         add_test(NAME test_studia_graficar
                  COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tools/studia/test_graficar.py)
+        add_test(NAME test_ingicharla_audit
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ingicharla_audit.py)
     else()
         message(STATUS "Python3 no encontrado: se omite test_studia_ingest")
     endif()
+
+    # Estos tests crean un AppController y comparten la carpeta de datos de test
+    # (perfiles, ingi/proactive.sqlite). test_appcontroller borra esa base al
+    # empezar: en paralelo con otro que la tiene abierta fallaba 10 de 31 veces.
+    set_tests_properties(test_appcontroller test_control_api test_gateway
+                         test_hardware_diagnostics test_system_profiles
+                         PROPERTIES RESOURCE_LOCK llamacode_app_data)
 endif()

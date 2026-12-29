@@ -213,6 +213,34 @@ ApiResult GoogleWorkspaceApi::searchGmail(const QString &accessToken,
                QStringLiteral("/gmail/v1/users/me/messages"), parameters);
 }
 
+ApiResult GoogleWorkspaceApi::gmailProfile(const QString &accessToken,
+                                            const QStringList &grantedScopes) const
+{
+    return get(Capability::GmailRead, accessToken, grantedScopes,
+               QStringLiteral("/gmail/v1/users/me/profile"), {});
+}
+
+ApiResult GoogleWorkspaceApi::listGmailHistory(const QString &accessToken,
+                                               const QStringList &grantedScopes,
+                                               const QString &startHistoryId,
+                                               const QString &pageToken,
+                                               int maxResults) const
+{
+    static const QRegularExpression historyIdPattern(QStringLiteral("^[0-9]{1,40}$"));
+    if (!historyIdPattern.match(startHistoryId).hasMatch()
+        || (!pageToken.isEmpty() && !safePageToken(pageToken))
+        || maxResults < 1 || maxResults > 500)
+        return {false, 0, {}, QStringLiteral("El cursor de historial de Gmail no es válido.")};
+    QUrlQuery parameters;
+    parameters.addQueryItem(QStringLiteral("startHistoryId"), startHistoryId);
+    parameters.addQueryItem(QStringLiteral("maxResults"), QString::number(maxResults));
+    if (!pageToken.isEmpty()) parameters.addQueryItem(QStringLiteral("pageToken"), pageToken);
+    parameters.addQueryItem(QStringLiteral("historyTypes"), QStringLiteral("messageAdded"));
+    parameters.addQueryItem(QStringLiteral("historyTypes"), QStringLiteral("labelAdded"));
+    return get(Capability::GmailRead, accessToken, grantedScopes,
+               QStringLiteral("/gmail/v1/users/me/history"), parameters);
+}
+
 ApiResult GoogleWorkspaceApi::readGmailMessage(const QString &accessToken,
                                                const QStringList &grantedScopes,
                                                const QString &messageId) const
@@ -221,6 +249,21 @@ ApiResult GoogleWorkspaceApi::readGmailMessage(const QString &accessToken,
         return {false, 0, {}, QStringLiteral("El identificador del mensaje de Gmail es inválido.")};
     QUrlQuery parameters;
     parameters.addQueryItem(QStringLiteral("format"), QStringLiteral("full"));
+    return get(Capability::GmailRead, accessToken, grantedScopes,
+               QStringLiteral("/gmail/v1/users/me/messages/") + messageId, parameters);
+}
+
+ApiResult GoogleWorkspaceApi::readGmailMessageMetadata(const QString &accessToken,
+                                                        const QStringList &grantedScopes,
+                                                        const QString &messageId) const
+{
+    if (!safePathId(messageId))
+        return {false, 0, {}, QStringLiteral("El identificador del mensaje de Gmail es inválido.")};
+    QUrlQuery parameters;
+    parameters.addQueryItem(QStringLiteral("format"), QStringLiteral("metadata"));
+    parameters.addQueryItem(QStringLiteral("metadataHeaders"), QStringLiteral("From"));
+    parameters.addQueryItem(QStringLiteral("metadataHeaders"), QStringLiteral("Subject"));
+    parameters.addQueryItem(QStringLiteral("metadataHeaders"), QStringLiteral("Date"));
     return get(Capability::GmailRead, accessToken, grantedScopes,
                QStringLiteral("/gmail/v1/users/me/messages/") + messageId, parameters);
 }

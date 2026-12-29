@@ -32,6 +32,7 @@
 #include "core/agent/AgentToolRunner.h"
 #include "core/agent/AgentLifecycle.h"
 #include "core/agent/AgentEventLog.h"
+#include "core/agent/MemoryStore.h"
 #include "core/agent/WorkRegistry.h"
 #include "core/agent/SubAgentRunner.h"
 #include "core/tasks/LocalReminderStore.h"
@@ -191,6 +192,8 @@ private slots:
     void workStatus_reportsOtherSessions();
     void mutationGuard_detectsOpaqueShellAndDeclaredPaths();
     void graphPacketAndDoctor_areExposedByTool();
+    void memoryRetentionToolRejectsInvalidDaysAndAvoidsLegacyMirror();
+    void memoryRecallToolRequiresBoundedTokenBudget();
     void recentActions_tailsEventLogForSession();
     void desktopWindows_returnsStructuredInventory();
     void desktopNewTools_validateBeforeTouchingTheDesktop();
@@ -221,7 +224,7 @@ private slots:
     void auxiliaryEndpoint_prefersValidSidecarAndFallsBack();
     void googleWorkspaceToolsFailClosedWithoutCredentials();
     void googleWorkspacePromptInjectionFixtureStaysUntrusted();
-    void localReminderToolsPersistListDeduplicateAndCancel();
+    void localReminderToolsTrackCommitmentStateAndProvenance();
 
 private:
     QVariantMap call(const QString &name, const QJsonObject &args);
@@ -329,7 +332,7 @@ void AgentToolsTests::googleWorkspacePromptInjectionFixtureStaysUntrusted()
     QVERIFY(wrapped.endsWith(malicious));
 }
 
-void AgentToolsTests::localReminderToolsPersistListDeduplicateAndCancel()
+void AgentToolsTests::localReminderToolsTrackCommitmentStateAndProvenance()
 {
     QTemporaryDir reminderDir;
     QVERIFY(reminderDir.isValid());
@@ -340,7 +343,8 @@ void AgentToolsTests::localReminderToolsPersistListDeduplicateAndCancel()
     const QJsonObject args{
         {QStringLiteral("due_at"), dueAt},
         {QStringLiteral("title"), QStringLiteral("Llamar a Ana")},
-        {QStringLiteral("note"), QStringLiteral("Llevar el informe")}};
+        {QStringLiteral("note"), QStringLiteral("Llevar el informe")},
+        {QStringLiteral("source_label"), QStringLiteral("Expediente informado por Cristian")}};
     const QVariantMap created = call(QStringLiteral("local_reminder_create"), args);
     QVERIFY(created.value(QStringLiteral("ok")).toBool());
     const QString id = created.value(QStringLiteral("result")).toString().section(QLatin1Char(' '), 2, 2);
@@ -349,14 +353,51 @@ void AgentToolsTests::localReminderToolsPersistListDeduplicateAndCancel()
     QVERIFY(repeated.value(QStringLiteral("ok")).toBool());
     QVERIFY(repeated.value(QStringLiteral("result")).toString().contains(QStringLiteral("ya existía")));
 
+    QJsonObject secondArgs = args;
+    secondArgs.insert(QStringLiteral("source_label"), QStringLiteral("Correo del estudio"));
+    const QVariantMap secondCreated = call(QStringLiteral("local_reminder_create"), secondArgs);
+    QVERIFY(secondCreated.value(QStringLiteral("ok")).toBool());
+    const QString secondId = secondCreated.value(QStringLiteral("result")).toString()
+                                 .section(QLatin1Char(' '), 2, 2);
+    QVERIFY(!secondId.isEmpty());
+    QVERIFY(secondId != id);
+
+    QJsonObject thirdArgs = args;
+    thirdArgs.insert(QStringLiteral("source_label"), QStringLiteral("Portal judicial"));
+    const QVariantMap thirdCreated = call(QStringLiteral("local_reminder_create"), thirdArgs);
+    QVERIFY(thirdCreated.value(QStringLiteral("ok")).toBool());
+    const QString thirdId = thirdCreated.value(QStringLiteral("result")).toString()
+                                .section(QLatin1Char(' '), 2, 2);
+    QVERIFY(!thirdId.isEmpty());
+
     const QVariantMap listed = call(QStringLiteral("local_reminder_list"), {});
     QVERIFY(listed.value(QStringLiteral("ok")).toBool());
     QVERIFY(listed.value(QStringLiteral("result")).toString().contains(QStringLiteral("Llamar a Ana")));
+    QVERIFY(listed.value(QStringLiteral("result")).toString()
+                .contains(QStringLiteral("Expediente informado por Cristian")));
+    QVERIFY(listed.value(QStringLiteral("result")).toString()
+                .contains(QStringLiteral("declared_not_independently_verified")));
+    QVERIFY(listed.value(QStringLiteral("result")).toString()
+                .contains(QStringLiteral("compromiso: active")));
+
+    const QVariantMap completed = call(QStringLiteral("local_reminder_complete"),
+        {{QStringLiteral("reminder_id"), id},
+         {QStringLiteral("completion_note"), QStringLiteral("Llamada realizada")}});
+    QVERIFY(completed.value(QStringLiteral("ok")).toBool());
+    QVERIFY(completed.value(QStringLiteral("result")).toString().contains(QStringLiteral("completado")));
+
+    const QVariantMap dismissed = call(QStringLiteral("local_reminder_dismiss"),
+        {{QStringLiteral("reminder_id"), secondId},
+         {QStringLiteral("reason"), QStringLiteral("Duplicado en otro sistema")}});
+    QVERIFY(dismissed.value(QStringLiteral("ok")).toBool());
+
     const QVariantMap cancelled = call(QStringLiteral("local_reminder_cancel"),
-        {{QStringLiteral("reminder_id"), id}});
+        {{QStringLiteral("reminder_id"), thirdId}});
     QVERIFY(cancelled.value(QStringLiteral("ok")).toBool());
     const QVariantMap empty = call(QStringLiteral("local_reminder_list"), {});
-    QVERIFY(empty.value(QStringLiteral("result")).toString().contains(QStringLiteral("sin pendientes")));
+    QVERIFY(empty.value(QStringLiteral("result")).toString().contains(QStringLiteral("compromiso: completed")));
+    QVERIFY(empty.value(QStringLiteral("result")).toString().contains(QStringLiteral("compromiso: dismissed")));
+    QVERIFY(!empty.value(QStringLiteral("result")).toString().contains(QStringLiteral("compromiso: active")));
     QVERIFY(LocalReminderStore::setFilePathForTests(QString()));
 }
 
@@ -1182,6 +1223,77 @@ void AgentToolsTests::graphPacketAndDoctor_areExposedByTool()
     const QJsonObject doctorJson = QJsonDocument::fromJson(
         doctor.value("result").toString().toUtf8()).object();
     QVERIFY(doctorJson.value("healthy").toBool());
+}
+
+void AgentToolsTests::memoryRetentionToolRejectsInvalidDaysAndAvoidsLegacyMirror()
+{
+    const QString content = QStringLiteral("private fact with bounded retention");
+    const QVariantMap saved = call(QStringLiteral("memory"), QJsonObject{
+        {QStringLiteral("action"), QStringLiteral("save")},
+        {QStringLiteral("content"), content},
+        {QStringLiteral("scope"), QStringLiteral("project")},
+        {QStringLiteral("type"), QStringLiteral("fact")},
+        {QStringLiteral("source"), QStringLiteral("user")},
+        {QStringLiteral("retention_days"), 7}});
+    QVERIFY2(saved.value(QStringLiteral("ok")).toBool(),
+             qPrintable(saved.value(QStringLiteral("result")).toString()));
+    QVERIFY(saved.value(QStringLiteral("isWrite")).toBool());
+
+    QFile memoryJsonl(m_dir.filePath(QStringLiteral(".llamacode/memory.jsonl")));
+    QVERIFY(memoryJsonl.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QJsonObject row = QJsonDocument::fromJson(memoryJsonl.readLine()).object();
+    QCOMPARE(row.value(QStringLiteral("content")).toString(), content);
+    QCOMPARE(row.value(QStringLiteral("retentionDays")).toInt(), 7);
+    QVERIFY(row.value(QStringLiteral("expiresAt")).toDouble()
+            > QDateTime::currentMSecsSinceEpoch());
+    QVERIFY(!QFile::exists(m_dir.filePath(QStringLiteral(".llamacode/memory.md"))));
+
+    const QVariantMap stringDays = call(QStringLiteral("memory"), QJsonObject{
+        {QStringLiteral("action"), QStringLiteral("save")},
+        {QStringLiteral("content"), QStringLiteral("must not be saved")},
+        {QStringLiteral("retention_days"), QStringLiteral("7")}});
+    QVERIFY(!stringDays.value(QStringLiteral("ok")).toBool());
+    QVERIFY(stringDays.value(QStringLiteral("result")).toString()
+                .contains(QStringLiteral("debe ser un entero")));
+    const QVariantMap fractionDays = call(QStringLiteral("memory"), QJsonObject{
+        {QStringLiteral("action"), QStringLiteral("save")},
+        {QStringLiteral("content"), QStringLiteral("must not be saved")},
+        {QStringLiteral("retention_days"), 7.5}});
+    QVERIFY(!fractionDays.value(QStringLiteral("ok")).toBool());
+    QVERIFY(fractionDays.value(QStringLiteral("result")).toString()
+                .contains(QStringLiteral("debe ser un entero")));
+}
+
+void AgentToolsTests::memoryRecallToolRequiresBoundedTokenBudget()
+{
+    MemoryStore::save(m_dir.path(), QStringLiteral("budgeted context keyword ")
+        + QString(600, QLatin1Char('x')), QStringLiteral("project"),
+        QStringLiteral("fact"), 1.0, QStringLiteral("test"));
+    MemoryStore::save(m_dir.path(), QStringLiteral("budgeted context keyword short"),
+        QStringLiteral("project"), QStringLiteral("fact"), 0.9,
+        QStringLiteral("test"));
+
+    const QVariantMap recalled = call(QStringLiteral("memory"), QJsonObject{
+        {QStringLiteral("action"), QStringLiteral("recall")},
+        {QStringLiteral("query"), QStringLiteral("budgeted context")},
+        {QStringLiteral("scope"), QStringLiteral("project")},
+        {QStringLiteral("token_budget"), 128}});
+    QVERIFY2(recalled.value(QStringLiteral("ok")).toBool(),
+             qPrintable(recalled.value(QStringLiteral("result")).toString()));
+    QVERIFY(!recalled.value(QStringLiteral("isWrite")).toBool());
+    QVERIFY(recalled.value(QStringLiteral("result")).toString().contains(
+        QStringLiteral("short")));
+    QVERIFY(!recalled.value(QStringLiteral("result")).toString().contains(
+        QString(200, QLatin1Char('x'))));
+    QVERIFY(recalled.value(QStringLiteral("result")).toString().toUtf8().size() <= 256);
+
+    const QVariantMap invalid = call(QStringLiteral("memory"), QJsonObject{
+        {QStringLiteral("action"), QStringLiteral("recall")},
+        {QStringLiteral("query"), QStringLiteral("budgeted context")},
+        {QStringLiteral("token_budget"), 12}});
+    QVERIFY(!invalid.value(QStringLiteral("ok")).toBool());
+    QVERIFY(invalid.value(QStringLiteral("result")).toString().contains(
+        QStringLiteral("entre 32 y 4096")));
 }
 
 void AgentToolsTests::recentActions_tailsEventLogForSession()

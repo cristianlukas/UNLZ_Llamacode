@@ -22,6 +22,7 @@
 #include <QRegularExpression>
 #include <QSharedPointer>
 #include <QElapsedTimer>
+#include <QPointer>
 
 struct AgentDurableRunState;
 
@@ -30,6 +31,7 @@ class QTimer;
 class AgentToolRunner;
 class SubAgentRunner;
 class HarnessWorkerDriver;
+class AuxiliaryInferenceWorker;
 
 // Backend propio ("llamaagent"): loop ReAct con tool-calling OpenAI contra
 // llama-server. No lanza proceso externo; ejecuta tools nativas (lectura/
@@ -130,6 +132,7 @@ public:
     // Memoria inyectada en el system prompt (hechos + memoria de proyecto) y
     // gate de la consolidacion automatica. Ver modulo `memory` del HarnessSpec.
     void setMemoryPolicy(const HarnessMemoryModule &memory);
+    void setAuxiliaryInferenceWorker(AuxiliaryInferenceWorker *worker);
     HarnessMemoryModule memoryPolicyForTest() const { return m_memoryPolicy; }
     void setKnowledgePolicy(const HarnessKnowledgeModule &knowledge);
     HarnessKnowledgeModule knowledgePolicyForTest() const { return m_knowledgePolicy; }
@@ -296,6 +299,7 @@ public:
     static int outputTokenReservation(int contextLimit, int estimatedInputTokens,
                                       bool thinking = false,
                                       bool extendedReasoning = false);
+    static int applyOutputTokenBudget(int reservedTokens, int budgetTokens);
     // Salida máxima que el server todavía admite según su 400 por exceso de
     // contexto (Strata y vLLM lo informan). 0 = el error no es de ese tipo.
     static int allowedOutputFromError(const QString &errorText);
@@ -376,6 +380,7 @@ public:
         m_transcriptMessages = m;
     }
     QJsonArray apiMessagesForTest() const { return m_apiMessages; }
+    void setMessagesForTest(const QVariantList &messages) { m_messages = messages; }
     QString pendingPhaseControlForTest() const { return m_pendingPhaseControl; }
     void setAwaitingApprovalForTest(const QString &id) { m_awaitId = id; }
     QJsonArray transcriptMessagesForTest() const { return m_transcriptMessages; }
@@ -533,6 +538,14 @@ public:
     // agente interactivo (política de Task, benchmark) no se puede reabrir con
     // palabras del pedido. applyAgentProfileCaps la vuelve a permitir.
     void setDisabledTools(const QStringList &names);
+    // Oculta schemas y rechaza en runtime cualquier tool que aparezca en la
+    // respuesta del modelo. Se usa en turnos proactivos de análisis local.
+    void setToolsDisabledForCurrentTurn(bool disabled)
+    { m_toolsDisabledForCurrentTurn = disabled; }
+    // Per-turn cap used by bounded background analyses. Zero restores the
+    // profile-derived reservation without changing later interactive turns.
+    void setOutputTokenLimitForCurrentTurn(int tokens)
+    { m_turnOutputTokenLimit = qBound(0, tokens, 1000000); }
     void setDesktopEscalationAllowed(bool on) { m_desktopEscalationAllowed = on; }
     bool desktopEscalationAllowed() const { return m_desktopEscalationAllowed; }
     // Si el perfil activo no trae tools de escritorio (p.ej. "Intermedio", de
@@ -627,6 +640,9 @@ public:
     // actual y extrae hechos durables → MemoryStore (source="consolidation"). Async,
     // fire-and-forget. Se dispara solo al dejar una sesión y puede invocarse manual.
     void consolidateMemory(bool recoveredSkill = false);
+    void cancelMemoryConsolidation(const QString &sessionId = QString());
+    void finishMemoryConsolidation(const QString &jobId, bool ok,
+                                  const QString &response);
 
     QString currentSessionId() const override {
         return m_viewSessionId.isEmpty() ? m_sessionId : m_viewSessionId;
@@ -806,7 +822,12 @@ private:
     qint64 m_compactionMs = 0;
     QElapsedTimer m_compactionTimer;
     int  m_lastPromptTokens = 0;
-    QNetworkReply *m_consolidateReply = nullptr;     // request de consolidación de memoria
+    QPointer<AuxiliaryInferenceWorker> m_auxiliaryInferenceWorker;
+    QString m_consolidateJobId;
+    QString m_consolidateCwd;
+    QString m_consolidateSessionId;
+    QString m_consolidateCorrelationId;
+    QStringList m_consolidateUserMessages;
     QHash<QString, int> m_consolidatedLen;     // sessionId → nº de msgs ya consolidados (dedupe)
     QNetworkReply *m_reply = nullptr;
     QTimer *m_streamIdleTimer = nullptr;
@@ -906,6 +927,7 @@ private:
     QList<PermRule> m_permRules;
 
     QSet<QString> m_disabledTools;   // tools off por el usuario (built-in y MCP)
+    bool m_toolsDisabledForCurrentTurn = false;
     bool m_adaptiveToolRouting = false;
     bool m_desktopEscalated = false;
     bool m_desktopEscalationAllowed = false;
@@ -973,6 +995,7 @@ private:
     // predicted_ms ms → tps de generación pura (sin prompt-processing/TTFT).
     int     m_genTokens = 0;
     double  m_genMs = 0.0;
+    int     m_turnOutputTokenLimit = 0;
     int     m_seed = -1;             // >=0: reproducibilidad de benchmark
 
     QString m_sessionId;
