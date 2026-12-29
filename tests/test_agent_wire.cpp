@@ -1,3 +1,4 @@
+#include <functional>
 #include <QtTest>
 #include <QDir>
 #include <QElapsedTimer>
@@ -185,6 +186,8 @@ private slots:
     void contextOverflow400ShrinksExtendedReasoning();
     void turnOutputLimitSurvivesCompatRetries();
     void promptOverflow400CompactsInsteadOfDroppingTools();
+    void compactionSummaryDisablesThinkingAndRetriesWhenCut();
+    void compactionSummaryDropsUnsupportedFieldsOnReject();
     void outputTokenReservation_expandsOnlyForExtendedReasoning();
     void reasoningBudget_reservesRoomForExtendedAnswer();
     void reasoningBudget_usesVllmThinkingTokenBudgetOnlyWhenSupported();
@@ -1903,6 +1906,143 @@ void AgentWireTests::promptOverflow400CompactsInsteadOfDroppingTools()
     QCOMPARE(withoutTools, 0);
     QVERIFY(backend.messages().last().toMap().value("content").toString().contains(QStringLiteral("Listo.")));
     backend.stop();
+}
+
+// Lee doce archivos grandes hasta que hay que compactar. `summaries` contesta los pedidos
+// de resumen: recibe el body y devuelve {status, json}.
+struct CompactionRun {
+    QList<QJsonObject> summaryBodies;
+    QString lastPrompt;
+    QVariantMap efficiency;
+    bool finished = false;
+};
+static CompactionRun runWithCompaction(
+    const std::function<QPair<QByteArray, QByteArray>(const QJsonObject &, int)> &summaries)
+{
+    CompactionRun run;
+    QTemporaryDir cwd;
+    for (int i = 0; i < 12; ++i) {
+        QFile f(cwd.path() + QStringLiteral("/f%1.txt").arg(i));
+        if (!f.open(QIODevice::WriteOnly)) return run;
+        for (int l = 0; l < 220; ++l)
+            f.write(QStringLiteral("archivo %1, línea %2: contenido propio de esta línea %3\n")
+                        .arg(i).arg(l).arg(i * 1000 + l * 7).toUtf8());
+    }
+    int toolTurns = 0;
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost, 0)) return run;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        QObject::connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &line : buf->left(headerEnd).split('\n'))
+                if (line.trimmed().toLower().startsWith("content-length:"))
+                    length = line.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QByteArray raw = buf->mid(headerEnd + 4, length);
+            const QJsonObject body = QJsonDocument::fromJson(raw).object();
+            const auto send = [sock](const QByteArray &status, const QByteArray &type, const QByteArray &data) {
+                sock->write("HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: "
+                            + QByteArray::number(data.size()) + "\r\nConnection: close\r\n\r\n" + data);
+                sock->disconnectFromHost();
+            };
+            if (body.value(QStringLiteral("max_tokens")).toInt() == 1) {   // precalentamiento
+                send("200 OK", "application/json", "{\"choices\":[]}");
+                return;
+            }
+            if (!body.value(QStringLiteral("stream")).toBool()) {
+                run.summaryBodies.append(body);
+                const auto reply = summaries(body, int(run.summaryBodies.size()));
+                send(reply.first, "application/json", reply.second);
+                return;
+            }
+            run.lastPrompt = QString::fromUtf8(raw);
+            if (toolTurns < 12) {
+                const QByteArray n = QByteArray::number(toolTurns++);
+                send("200 OK", "text/event-stream",
+                     "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c" + n
+                     + "\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":"
+                       "\"{\\\"path\\\":\\\"f" + n + ".txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                       "data: [DONE]\n\n");
+                return;
+            }
+            send("200 OK", "text/event-stream",
+                 "data: {\"choices\":[{\"delta\":{\"content\":\"Listo.\"},\"finish_reason\":\"stop\"}]}\n\n"
+                 "data: [DONE]\n\n");
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 36864;
+    ctx.externalEndpoint = true;
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Leé los doce archivos y decí listo."));
+    run.finished = QTest::qWaitFor([&]() { return finished.count() == 1; }, 15000);
+    run.efficiency = backend.efficiencySummary();
+    backend.stop();
+    return run;
+}
+
+// T52 v2: el resumen salía con 2048 tokens y sin decir si pensar; un modelo que razona
+// los gastaba pensando y la compactación perdía las reglas leídas (5 de 9 sin resumen).
+void AgentWireTests::compactionSummaryDisablesThinkingAndRetriesWhenCut()
+{
+    const CompactionRun run = runWithCompaction([](const QJsonObject &body, int) {
+        const bool thinks = body.value(QStringLiteral("chat_template_kwargs")).toObject()
+                                .value(QStringLiteral("enable_thinking")).toBool(true);
+        if (thinks)
+            return qMakePair(QByteArray("200 OK"), QByteArray(
+                "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"\","
+                "\"reasoning_content\":\"mmm\"}}]}"));
+        if (body.value(QStringLiteral("max_tokens")).toInt() <= 4096)
+            return qMakePair(QByteArray("200 OK"), QByteArray(
+                "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":"
+                "\"{\\\"goal\\\":\\\"RESUMEN_CORTADO\"}}]}"));
+        return qMakePair(QByteArray("200 OK"), QByteArray(
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+            "\"{\\\"goal\\\":\\\"RESUMEN_ENTERO\\\"}\"}}]}"));
+    });
+    QVERIFY(run.finished);
+    const int compactions = run.efficiency.value(QStringLiteral("compactions")).toInt();
+    QVERIFY(compactions >= 1);
+    QCOMPARE(run.summaryBodies.size(), 2 * compactions);   // un solo reintento cada vez
+    for (const QJsonObject &body : run.summaryBodies)
+        QCOMPARE(body.value(QStringLiteral("reasoning_budget_tokens")).toInt(-1), 0);
+    QCOMPARE(run.summaryBodies.at(0).value(QStringLiteral("max_tokens")).toInt(), 4096);
+    QCOMPARE(run.summaryBodies.at(1).value(QStringLiteral("max_tokens")).toInt(), 8192);
+    QVERIFY(run.lastPrompt.contains(QStringLiteral("RESUMEN_ENTERO")));
+    QVERIFY(!run.lastPrompt.contains(QStringLiteral("RESUMEN_CORTADO")));
+    QCOMPARE(run.efficiency.value(QStringLiteral("compactionFallbacks")).toInt(), 0);
+}
+
+// Un endpoint que rechaza los campos de razonamiento tiene que seguir pudiendo resumir.
+void AgentWireTests::compactionSummaryDropsUnsupportedFieldsOnReject()
+{
+    const CompactionRun run = runWithCompaction([](const QJsonObject &body, int) {
+        if (body.contains(QStringLiteral("chat_template_kwargs")))
+            return qMakePair(QByteArray("400 Bad Request"), QByteArray(
+                "{\"error\":{\"message\":\"unknown field chat_template_kwargs\"}}"));
+        return qMakePair(QByteArray("200 OK"), QByteArray(
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+            "\"{\\\"goal\\\":\\\"RESUMEN_ENTERO\\\"}\"}}]}"));
+    });
+    QVERIFY(run.finished);
+    const int compactions = run.efficiency.value(QStringLiteral("compactions")).toInt();
+    QVERIFY(compactions >= 1);
+    QCOMPARE(run.summaryBodies.size(), 2 * compactions);   // un solo reintento cada vez
+    QVERIFY(!run.summaryBodies.at(1).contains(QStringLiteral("reasoning_budget_tokens")));
+    QVERIFY(run.lastPrompt.contains(QStringLiteral("RESUMEN_ENTERO")));
+    QCOMPARE(run.efficiency.value(QStringLiteral("compactionFallbacks")).toInt(), 0);
 }
 
 void AgentWireTests::fallsBackToTextToolsWhenServerRejectsNativeTools()

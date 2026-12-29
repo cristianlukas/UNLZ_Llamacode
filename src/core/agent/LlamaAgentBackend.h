@@ -775,6 +775,9 @@ private:
     int  estimateMessageTokens(const QJsonArray &messages) const;
     bool planCompaction(int &head, int &keepFrom) const;  // ¿hay tramo a compactar?
     void startCompaction(int head, int keepFrom);         // dispara resumen (async)
+    static int compactionSummaryTokens(int contextLimit);
+    void postCompactionRequest(const QJsonObject &payload, int head, int keepFrom,
+                               bool isRetry, const QString &partial);
     void applyCompaction(int head, int keepFrom, const QString &summary); // reemplaza tramo
     int compactionHead() const;    // system + primer pedido real del usuario (no se compacta)
     void appendApiMessage(const QJsonObject &message);

@@ -1395,7 +1395,7 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     const QJsonObject kept = currentRequestToKeep(m_apiMessages, head, keepFrom, m_ctxLimit / 4);
     if (!kept.isEmpty()) removable = qMax(0, removable - msgTokensOf(kept));
     const int current = estimateApiTokens();
-    const int expectedSummary = qMin(2048, qMax(128, removable / 5));
+    const int expectedSummary = qMin(compactionSummaryTokens(m_ctxLimit), qMax(128, removable / 5));
     const int savings = qMax(0, removable - expectedSummary);
     const int cacheRebuild = qMax(current, m_lastPromptTokens);
     const bool hardPressure = current >= int(m_ctxLimit * 0.97) - outReserve - toolsReserve;
@@ -1491,45 +1491,83 @@ void LlamaAgentBackend::startCompaction(int head, int keepFrom)
             QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), convo}}}},
         {QStringLiteral("stream"), false},
         {QStringLiteral("temperature"), 0.2},
-        {QStringLiteral("max_tokens"), qMin(2048, m_ctxLimit > 0 ? m_ctxLimit / 8 : 2048)},
+        {QStringLiteral("max_tokens"), compactionSummaryTokens(m_ctxLimit)},
         {QStringLiteral("cache_prompt"), true}
     };
-
-    const QString url = m_ctx.serverBaseUrl + QStringLiteral("/v1/chat/completions");
-    QNetworkRequest req((QUrl(url)));
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
-
-    applyHeaders(req);
+    // Resumir no necesita razonamiento: sin apagarlo, un modelo que piensa por defecto
+    // gastaba todo el tope pensando y devolvía un resumen vacío (T52 v2: 5 de 9).
+    ReasoningWire::insertBudget(payload, 0);
+    payload.insert(QStringLiteral("chat_template_kwargs"),
+                   thinkingTemplateKwargs(false, m_thinkingLeakGuard, m_reasoningEffort));
 
     m_compacting = true;
     m_compactionTimer.start();
     emit logAppended(QStringLiteral("[compactando contexto vía modelo: resumiendo %1 mensajes…]\n")
                          .arg(keepFrom - head));
+    postCompactionRequest(payload, head, keepFrom, false, QString());
+}
+
+// Tope de salida del resumen: 1/8 del contexto, hasta 4096. Con 2048 un tramo de ~12k
+// tokens ya salía cortado aun sin razonar (el JSON completo medía ~2900).
+int LlamaAgentBackend::compactionSummaryTokens(int contextLimit)
+{
+    return contextLimit > 0 ? qBound(256, contextLimit / 8, 4096) : 2048;
+}
+
+// Un solo reintento: con el doble de salida si el resumen se cortó, o sin los campos de
+// razonamiento si el endpoint los rechaza. `partial` guarda lo mejor del primer intento.
+void LlamaAgentBackend::postCompactionRequest(const QJsonObject &payload, int head, int keepFrom,
+                                              bool isRetry, const QString &partial)
+{
+    const QString url = m_ctx.serverBaseUrl + QStringLiteral("/v1/chat/completions");
+    QNetworkRequest req((QUrl(url)));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
+    applyHeaders(req);
 
     m_compactReply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    connect(m_compactReply, &QNetworkReply::finished, this, [this, head, keepFrom]() {
+    connect(m_compactReply, &QNetworkReply::finished, this,
+            [this, payload, head, keepFrom, isRetry, partial]() {
         QNetworkReply *r = m_compactReply;
         if (!r) return;                          // abortado por cancel/stop
         m_compactReply = nullptr;
+        r->deleteLater();
+
+        QString summary;
+        bool cut = false;
+        if (r->error() == QNetworkReply::NoError) {
+            const QJsonObject root = QJsonDocument::fromJson(r->readAll()).object();
+            const QJsonObject choice = root.value(QStringLiteral("choices")).toArray().first().toObject();
+            cut = choice.value(QStringLiteral("finish_reason")).toString() == QLatin1String("length");
+            summary = stripThinkForContext(choice.value(QStringLiteral("message")).toObject()
+                                               .value(QStringLiteral("content")).toString());
+        }
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (m_running && !isRetry && (cut || status == 400 || status == 422)) {
+            QJsonObject retry = payload;
+            if (cut) {
+                const int maxTokens = payload.value(QStringLiteral("max_tokens")).toInt();
+                retry[QStringLiteral("max_tokens")] = maxTokens * 2;
+                emit logAppended(QStringLiteral(
+                    "[compactación: el resumen se cortó en %1 tokens; reintento con %2]\n")
+                                     .arg(maxTokens).arg(maxTokens * 2));
+            } else {
+                retry.remove(QStringLiteral("chat_template_kwargs"));
+                retry.remove(QStringLiteral("reasoning_budget"));
+                retry.remove(QStringLiteral("reasoning_budget_tokens"));
+                emit logAppended(QStringLiteral(
+                    "[compactación: el servidor rechazó el pedido; reintento sin campos de razonamiento]\n"));
+            }
+            postCompactionRequest(retry, head, keepFrom, true, summary);
+            return;
+        }
+
         m_compacting = false;
         if (m_compactionTimer.isValid())
             m_compactionMs += m_compactionTimer.elapsed();
-        r->deleteLater();
-
         if (!m_running) return;                  // backend detenido durante la compactación
 
-        QString summary;
-        if (r->error() == QNetworkReply::NoError) {
-            const QJsonObject root = QJsonDocument::fromJson(r->readAll()).object();
-            const QJsonArray choices = root.value(QStringLiteral("choices")).toArray();
-            if (!choices.isEmpty())
-                summary = choices.first().toObject()
-                              .value(QStringLiteral("message")).toObject()
-                              .value(QStringLiteral("content")).toString();
-            summary = stripThinkForContext(summary);
-        }
-        // summary vacío → applyCompaction usa fallback de poda.
-        applyCompaction(head, keepFrom, summary);
+        // Vacío en los dos intentos → applyCompaction usa el fallback de poda.
+        applyCompaction(head, keepFrom, summary.trimmed().isEmpty() ? partial : summary);
 
         if (m_running) runCompletion();          // reanudar el turno ya compactado
     });
