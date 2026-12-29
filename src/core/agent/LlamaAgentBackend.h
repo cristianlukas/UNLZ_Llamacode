@@ -399,6 +399,8 @@ public:
                                             int keepFrom, int maxTokens);
     static QString mergeCompactionCarry(const QString &normalizedSummary,
                                         const QJsonArray &range, int dropped);
+    static QString compactionSystemPrompt(int contextLimit);
+    static QString compactionUserPrompt(const QJsonArray &range);
     QVariantMap contextCompactionSummaryForTest() const {
         return {{QStringLiteral("compactions"), m_compactionCount},
                 {QStringLiteral("fallbacks"), m_compactionFallbacks},

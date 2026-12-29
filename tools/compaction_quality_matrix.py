@@ -48,6 +48,37 @@ COMPACTION_SYSTEM_V2 = (
     "verificados, resultados de tests/build y errores todavía relevantes. Omití "
     "salidas repetidas y detalles ya cerrados. No inventes. Respondé sólo JSON."
 )
+
+
+# Contrato v3 (2026-12-29): el resumen no crece en cada compactación. El modelo sólo
+# devuelve los requisitos NUEVOS (los anteriores los arrastra merge_carry), con largo
+# máximo explícito e historial delimitado con la consigna al final.
+def compaction_system_v3(max_tokens: int) -> str:
+    text = COMPACTION_SYSTEM_V2.replace(
+        "Si el tramo trae un resumen anterior, conservá sus requirements y sus pending "
+        "abiertos. ",
+        "Si el tramo trae un resumen anterior, actualizalo en vez de sumarle: sus "
+        "requirements ya están guardados aparte, así que poné sólo los nuevos o los que "
+        "cambiaron; de sus pending dejá los que siguen abiertos y pasá a completed los que "
+        "este tramo muestra hechos. Resumí lo terminado de etapas anteriores en una frase "
+        "por etapa: completed, decisions, artifacts, failed_approaches y evidence llevan "
+        "como mucho 8 ítems cada una, de una frase corta. ")
+    assert text != COMPACTION_SYSTEM_V2
+    return text.replace(
+        "No inventes. Respondé",
+        f"El JSON no puede pasar de {max(120, max_tokens // 6)} palabras. No inventes. Respondé")
+
+
+def delimit_history(convo: str, saved: list[str] | None = None) -> str:
+    # Índice recortado: alcanza para saber cuáles existen, no para copiarlos.
+    index = "".join("- " + (r if len(r) <= 80 else r[:80] + "…") + "\n" for r in saved or [])
+    if index:
+        index = ("Requisitos ya guardados (índice recortado; no los devuelvas ni con otras "
+                 "palabras, sólo agregá los que falten):\n" + index + "\n")
+    return ("<historial>\n" + convo + "</historial>\n\n" + index + "El historial terminó. No lo continúes "
+            "ni llames herramientas: devolvé ahora el objeto JSON con el resumen, y nada más.")
+
+
 NOTE_PREFIX = "[Resumen del contexto previo ("
 
 MARKERS = [
@@ -139,7 +170,48 @@ def pending_covered(item: str, entries: list[str]) -> bool:
     return False
 
 
-def merge_carry(summary: str, compacted: list[dict[str, Any]]) -> str:
+def note_for_summary(message: dict[str, Any]) -> dict[str, Any]:
+    """Python twin of compactionNoteForSummary: lo que merge_carry conserva no se muestra."""
+    state = note_state(message)
+    if not state:
+        return message
+    state = {k: v for k, v in state.items() if k not in ("requirements", "user_requests")}
+    head = str(message["content"]).split("]:\n", 1)[0]
+    return {**message, "content": head + "]:\n" + json.dumps(
+        state, ensure_ascii=False, separators=(",", ":"))}
+
+
+REQUIREMENT_QUALIFIERS = {
+    "no", "ni", "sin", "nunca", "jamás", "nada", "ningún", "ninguna", "ninguno", "nadie",
+    "sólo", "solo", "solamente", "únicamente", "siempre", "salvo", "excepto", "tampoco",
+    "máximo", "mínimo", "más", "menos", "mayor", "menor", "antes", "después",
+    "hasta", "desde", "not", "never", "without", "only", "always", "except", "unless",
+    "max", "min", "maximum", "minimum", "more", "less", "before", "after", "until"}
+
+
+def requirement_covered(item: str, other: str) -> bool:
+    """Python twin of requirementCovered: `other` ya dice todo lo que dice `item`."""
+    if item.strip().endswith("…") and len(item.strip()) > 20 \
+            and other.strip().startswith(item.strip()[:-1].strip()):
+        return True   # copia recortada del índice
+
+    def parts(text: str) -> tuple[set[str], set[str]]:
+        words = set(re.findall(r"\w+", text.lower()))
+        must = {w for w in words if w in REQUIREMENT_QUALIFIERS or any(c.isdigit() for c in w)}
+        must |= {k.lower() for k in KEY_RE.findall(text)}
+        return must, {w for w in words if len(w) > 3 and w not in REQUIREMENT_QUALIFIERS}
+
+    must, words = parts(item)
+    other_must, other_words = parts(other)
+    # Un "no"/"sin" de más en `other` puede invertir el sentido: exigir los mismos.
+    if must & REQUIREMENT_QUALIFIERS != other_must & REQUIREMENT_QUALIFIERS:
+        return False
+    return (must <= other_must and len(words) >= 3
+            and len(words & other_words) * 5 >= len(words) * 4)
+
+
+def merge_carry(summary: str, compacted: list[dict[str, Any]],
+                unify: bool = False) -> str:
     """Python twin of LlamaAgentBackend::mergeCompactionCarry."""
     requests: list[str] = []
     requirements: list[str] = []
@@ -171,8 +243,15 @@ def merge_carry(summary: str, compacted: list[dict[str, Any]]) -> str:
             raise ValueError
     except (json.JSONDecodeError, ValueError):
         out = {"summary": summary[:12000]} if summary else {"summary": "[resumen no disponible]"}
+    fresh: list[str] = []
     for item in out.get("requirements", []) or []:
-        add(requirements, item)
+        add(fresh, item)
+    if unify:
+        requirements = [r for r in requirements
+                        if not any(requirement_covered(r, f) for f in fresh if f != r)]
+    for item in fresh:
+        if not (unify and any(requirement_covered(item, r) for r in requirements)):
+            add(requirements, item)
     if requirements:
         out["requirements"] = requirements
     if prev_pending is not None:
@@ -294,30 +373,38 @@ def run_once(base_url: str, rounds: int, filler_chars: int, compact: bool,
         compaction = None
         if compact:
             convo = "".join(serialize_for_summary(message) for message in messages[2:])
+            system = {"v2": COMPACTION_SYSTEM_V2,
+                      "v3": compaction_system_v3(2048)}.get(contract, COMPACTION_SYSTEM)
+            if contract == "v3":
+                convo = delimit_history("".join(
+                    serialize_for_summary(note_for_summary(m)) for m in messages[2:]),
+                    [r for m in messages[2:] for r in note_state(m).get("requirements", [])])
             response, _ = post_json(
                 base_url,
                 {
                     "model": "local",
                     "messages": [
-                        {"role": "system",
-                         "content": COMPACTION_SYSTEM_V2 if contract == "v2" else COMPACTION_SYSTEM},
+                        {"role": "system", "content": system},
                         {"role": "user", "content": convo},
                     ],
                     "stream": False,
                     "temperature": 0.2,
                     "max_tokens": 2048,
                     "cache_prompt": True,
+                    # Como el app: resumir va sin razonamiento.
+                    "reasoning_budget_tokens": 0,
+                    "chat_template_kwargs": {"enable_thinking": False},
                 },
             )
             summary = content(response).strip()
-            if contract == "v2":
+            if contract in ("v2", "v3"):
                 cleaned = strip_fences(summary)
                 try:
                     json.loads(cleaned)
                     summary = cleaned
                 except json.JSONDecodeError:
                     pass
-                summary = merge_carry(summary, messages[2:])
+                summary = merge_carry(summary, messages[2:], unify=contract == "v3")
             if not summary:
                 summary = f"[summary unavailable after reset {round_number}]"
             messages = messages[:2] + [
@@ -345,6 +432,8 @@ def run_once(base_url: str, rounds: int, filler_chars: int, compact: bool,
                 "stream": False,
                 "temperature": 0.0,
                 "max_tokens": 96,
+                "reasoning_budget_tokens": 0,
+                "chat_template_kwargs": {"enable_thinking": False},
                 "cache_prompt": True,
             },
         )
@@ -378,6 +467,8 @@ def run_once(base_url: str, rounds: int, filler_chars: int, compact: bool,
             "stream": False,
             "temperature": 0.0,
             "max_tokens": 256,
+            "reasoning_budget_tokens": 0,
+            "chat_template_kwargs": {"enable_thinking": False},
             "cache_prompt": True,
         },
     )
@@ -467,7 +558,7 @@ def main() -> int:
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--contracts", default="v1",
-                        help="contratos de compactación a comparar, ej. v1,v2")
+                        help="contratos de compactación a comparar, ej. v2,v3")
     parser.add_argument("--hard", action="store_true",
                         help="pedidos sólo en turnos del usuario + subtareas pendientes")
     parser.add_argument("--no-raw", action="store_true")
