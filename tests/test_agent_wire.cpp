@@ -107,6 +107,8 @@ private slots:
     void reasoningTextReadsBothFieldNames();
     void reasoningRepetitionNeedsMoreEvidence();
     void rereadNeverLosesFileContent();
+    void disabledToolIsNotExecuted_data();
+    void disabledToolIsNotExecuted();
     void toolResultVisibilityNeedsExactContent();
     void reasoningLoopRetriesInsteadOfEndingTurn_data();
     void reasoningLoopRetriesInsteadOfEndingTurn();
@@ -375,6 +377,76 @@ void AgentWireTests::toolResultVisibilityNeedsExactContent()
     const QJsonArray text{QJsonObject{{"role", "user"},
                                       {"content", "TOOL_RESULT a read_file:\n[sha]\ncuerpo"}}};
     QVERIFY(LlamaAgentBackend::toolResultStillVisible(text, "a", "[sha]\ncuerpo"));
+}
+
+void AgentWireTests::disabledToolIsNotExecuted_data()
+{
+    QTest::addColumn<bool>("disabled");
+    QTest::newRow("apagada") << true;
+    QTest::newRow("habilitada") << false;  // control: la llamada sí se ejecutaría
+}
+
+void AgentWireTests::disabledToolIsNotExecuted()
+{
+    QFETCH(bool, disabled);
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    QList<QByteArray> bodies;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    connect(&server, &QTcpServer::newConnection, this, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &h : buf->left(headerEnd).split('\n'))
+                if (h.trimmed().toLower().startsWith("content-length:"))
+                    length = h.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QByteArray body = buf->mid(headerEnd + 4, length);
+            buf->clear();
+            if (!QJsonDocument::fromJson(body).object().value(QStringLiteral("stream")).toBool()) {
+                sock->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock->disconnectFromHost();
+                return;
+            }
+            bodies.append(body);
+            const QByteArray data = bodies.size() == 1
+                ? QByteArray("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\","
+                             "\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":"
+                             "\"{\\\"path\\\":\\\"x.txt\\\",\\\"content\\\":\\\"hola\\\"}\"}}]},"
+                             "\"finish_reason\":\"tool_calls\"}]}\n\n")
+                : QByteArray("data: {\"choices\":[{\"delta\":{\"content\":\"Listo.\"},"
+                             "\"finish_reason\":\"stop\"}]}\n\n");
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                        + data + "data: [DONE]\n\n");
+            sock->disconnectFromHost();
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 65536;
+    ctx.externalEndpoint = true;
+
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.setApprovalPolicy(QStringLiteral("super"));
+    if (disabled) backend.setDisabledTools({QStringLiteral("write_file")});
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Escribí el archivo."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1 && !backend.isBusy(), 10000);
+    QVERIFY(bodies.size() >= 2);
+    QCOMPARE(QFile::exists(cwd.path() + QStringLiteral("/x.txt")), !disabled);
+    QCOMPARE(bodies.at(1).contains("apagada en este perfil"), disabled);
+    backend.stop();
 }
 
 // Al releer un archivo sin cambios, el aviso remitía a la lectura vieja y la poda

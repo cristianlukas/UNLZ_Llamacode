@@ -5397,6 +5397,22 @@ void LlamaAgentBackend::processPendingCalls()
         return;
     }
 
+    // Una tool apagada en el perfil no se ofrece, pero el modelo puede pedirla igual
+    // (run_shell se conoce de memoria). Ocultarla no alcanza: tampoco se ejecuta.
+    if (m_disabledTools.contains(name)) {
+        ++m_toolFail;
+        m_pendingCalls.removeFirst();
+        AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("failure"),
+                              QJsonObject{{QStringLiteral("tool"), name},
+                                          {QStringLiteral("toolCallId"), id},
+                                          {QStringLiteral("reason"), QStringLiteral("disabled_tool")}});
+        appendToolResult(id, name, QStringLiteral(
+            "[error: '%1' está apagada en este perfil y no se ejecutó. Seguí con las "
+            "herramientas disponibles; si hacía falta, decilo en la respuesta.]").arg(name));
+        processPendingCalls();
+        return;
+    }
+
     // ── Robustez: args JSON malformado ───────────────────────────────────
     QJsonParseError perr;
     const QJsonObject args = QJsonDocument::fromJson(argStr.toUtf8(), &perr).object();
