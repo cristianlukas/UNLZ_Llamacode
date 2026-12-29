@@ -668,6 +668,7 @@ private:
     void ensureWorker();
     void configureWorker();
     void restartWorkerAfterTimeout();
+    void abandonWorkerAfterTimeout();
     void teardownWorker();
     void startHarnessWorker();
     void stopHarnessWorker();

@@ -165,6 +165,7 @@ private slots:
     void readFile_compactViewAndSafeFallback();
     void projectBrain_persistsWorkspaceIndex();
     void confinement_blocksOutsideCwd();
+    void missingNestedPathReturnsError();
     void allowedRoots_permitExtraFolder();
     void unconfined_permitsAnyPath();
     void readOnly_blocksMutationButAllowsRead();
@@ -526,6 +527,22 @@ void AgentToolsTests::confinement_blocksOutsideCwd()
     QVERIFY(!w.value("ok").toBool());
     QVERIFY(w.value("result").toString().contains("fuera del proyecto"));
     QVERIFY(!QFile::exists(QDir(m_dir.path()).filePath("../escape.txt")));
+}
+
+void AgentToolsTests::missingNestedPathReturnsError()
+{
+    // Con dos o más carpetas inexistentes, resolver la ruta no terminaba nunca.
+    for (const char *path : {"no1/archivo.txt", "no1/no2/archivo.txt", "no1/no2/no3/archivo.txt"}) {
+        const QVariantMap r = call("read_file", {{"path", path}});
+        QVERIFY(!r.value("ok").toBool());
+        QVERIFY2(r.value("result").toString().contains("no se pudo abrir"),
+                 qPrintable(r.value("result").toString()));
+    }
+    QVERIFY(call("write_file", {{"path", "n1/n2/n3/nuevo.txt"}, {"content", "x"}}).value("ok").toBool());
+    QVERIFY(QFile::exists(QDir(m_dir.path()).filePath("n1/n2/n3/nuevo.txt")));
+    const QVariantMap out = call("write_file", {{"path", "../fuera1/fuera2/x.txt"}, {"content", "x"}});
+    QVERIFY(!out.value("ok").toBool());
+    QVERIFY(out.value("result").toString().contains("fuera del proyecto"));
 }
 
 void AgentToolsTests::allowedRoots_permitExtraFolder()

@@ -630,14 +630,14 @@ LlamaAgentBackend::LlamaAgentBackend(QObject *parent) : IAgentBackend(parent)
                                 AgentProgressGovernor::semanticKey(tool, args)},
                                {QStringLiteral("idleSec"), m_execWatchdogSec}});
         appendToolResult(callId, tool, message);
-        // A benchmark backend is ephemeral and is about to be stopped by its
-        // owner after this turn.  Do not tear down its QThread synchronously
-        // from the GUI thread: if the tool is still inside a native call,
-        // terminate()+delete can destroy Qt objects while their worker stack
-        // is unwinding (the daemon used to crash in Qt6Core here).  The stale
-        // result is ignored because m_execCallId was cleared above, and the
-        // normal backend stop path performs the orderly teardown.
-        if (!m_ephemeralSessions)
+        // En una sesión efímera (benchmark, Task) no se puede terminar el hilo a la
+        // fuerza: si la tool sigue en una llamada nativa, terminate()+delete
+        // destruía objetos Qt en uso y volteaba el daemon. Pero dejar el worker
+        // colgado mataba todas las tools de los prompts siguientes: se lo abandona
+        // y se sigue con uno nuevo.
+        if (m_ephemeralSessions)
+            abandonWorkerAfterTimeout();
+        else
             restartWorkerAfterTimeout();
         finishTurn(message, true, QStringLiteral("failed"));
     });
@@ -9731,6 +9731,24 @@ void LlamaAgentBackend::restartWorkerAfterTimeout()
         delete m_worker;
         m_worker = nullptr;
         delete m_workerThread;
+        m_workerThread = nullptr;
+    }
+    ensureWorker();
+    configureWorker();
+}
+
+// Suelta el worker colgado sin esperarlo ni terminarlo. Se borra solo si la tool
+// vuelve alguna vez; su resultado tardío ya no llega a nadie.
+void LlamaAgentBackend::abandonWorkerAfterTimeout()
+{
+    if (m_workerThread) {
+        disconnect(m_worker, nullptr, this, nullptr);
+        m_workerThread->setParent(nullptr);
+        connect(m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
+        connect(m_workerThread, &QThread::finished, m_workerThread, &QObject::deleteLater);
+        m_workerThread->requestInterruption();
+        m_workerThread->quit();
+        m_worker = nullptr;
         m_workerThread = nullptr;
     }
     ensureWorker();

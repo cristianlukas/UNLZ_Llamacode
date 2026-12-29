@@ -14,6 +14,11 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QUrl>
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include "core/agent/LlamaAgentBackend.h"
 #include "core/agent/ReasoningWire.h"
 #include "core/agent/SubAgentRunner.h"
@@ -110,6 +115,7 @@ private slots:
     void rereadNeverLosesFileContent();
     void disabledToolIsNotExecuted_data();
     void disabledToolIsNotExecuted();
+    void hungToolDoesNotBreakTheNextTurn();
     void toolCallInsideReasoningIsAskedAgain();
     void toolResultVisibilityNeedsExactContent();
     void reasoningLoopRetriesInsteadOfEndingTurn_data();
@@ -470,6 +476,42 @@ void AgentWireTests::disabledToolIsNotExecuted()
     QVERIFY(bodies.size() >= 2);
     QCOMPARE(QFile::exists(cwd.path() + QStringLiteral("/x.txt")), !disabled);
     QCOMPARE(bodies.at(1).contains("apagada en este perfil"), disabled);
+}
+
+void AgentWireTests::hungToolDoesNotBreakTheNextTurn()
+{
+#ifndef Q_OS_UNIX
+    QSKIP("usa un FIFO para colgar la lectura");
+#else
+    // Leer un FIFO sin escritor bloquea el hilo del worker para siempre.
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    const QByteArray fifo = QFile::encodeName(cwd.path() + QStringLiteral("/cola"));
+    QCOMPARE(::mkfifo(fifo.constData(), 0600), 0);
+    const auto readDelta = QJsonObject{{QStringLiteral("tool_calls"), QJsonArray{QJsonObject{
+        {QStringLiteral("index"), 0}, {QStringLiteral("id"), QStringLiteral("r1")},
+        {QStringLiteral("type"), QStringLiteral("function")},
+        {QStringLiteral("function"), QJsonObject{
+            {QStringLiteral("name"), QStringLiteral("read_file")},
+            {QStringLiteral("arguments"), QStringLiteral(R"({"path":"cola"})")}}}}}}};
+    const QJsonObject done{{QStringLiteral("content"), QStringLiteral("Listo.")}};
+    {
+        LlamaAgentBackend backend;   // runScriptedTurn usa sesión efímera, como el benchmark
+        backend.setProgressPolicy({}, 5);
+        QElapsedTimer timer;
+        timer.start();
+        QCOMPARE(runScriptedTurn(backend, cwd.path(), {readDelta, done}).size(), 1);
+        QVERIFY(timer.elapsed() >= 4000);   // cortó por el watchdog, no por un error de lectura
+        runScriptedTurn(backend, cwd.path(), {writeFileDelta(), done});
+        QVERIFY(QFile::exists(cwd.path() + QStringLiteral("/x.txt")));
+    }
+    // Soltar el hilo abandonado: abre, recibe fin de archivo y termina solo.
+    for (int i = 0; i < 20; ++i) {
+        const int fd = ::open(fifo.constData(), O_WRONLY | O_NONBLOCK);
+        if (fd >= 0) ::close(fd);
+        QTest::qWait(20);
+    }
+#endif
 }
 
 void AgentWireTests::toolCallInsideReasoningIsAskedAgain()

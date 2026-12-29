@@ -2989,13 +2989,19 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         QFileInfo info(raw);
         if (info.exists() && !info.canonicalFilePath().isEmpty())
             return QDir::cleanPath(info.canonicalFilePath());
+        // QDir::cdUp() no se mueve si la carpeta de arriba tampoco existe: con dos
+        // niveles inexistentes el bucle era infinito y colgaba el worker. Se sube
+        // por texto.
         QStringList tail{info.fileName()};
-        QDir parent = info.absoluteDir();
-        while (!parent.exists() && !parent.isRoot()) {
-            tail.prepend(parent.dirName());
-            parent.cdUp();
+        QString parent = QDir::cleanPath(info.absolutePath());
+        while (!QFileInfo::exists(parent)) {
+            const QFileInfo step(parent);
+            const QString up = step.path();
+            if (up == parent) break;
+            tail.prepend(step.fileName());
+            parent = up;
         }
-        const QFileInfo parentInfo(parent.absolutePath());
+        const QFileInfo parentInfo(parent);
         QString resolved = parentInfo.canonicalFilePath();
         if (resolved.isEmpty()) resolved = parentInfo.absoluteFilePath();
         for (const QString &part : std::as_const(tail))
