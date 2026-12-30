@@ -406,6 +406,9 @@ public:
                                             int keepFrom, int maxTokens);
     static QString mergeCompactionCarry(const QString &normalizedSummary,
                                         const QJsonArray &range, int dropped, int maxTokens = 0);
+    static QString fileOutline(const QString &path, const QString &content, int maxChars);
+    static QString fileMap(const QStringList &paths, const QString &cwd, int maxChars);
+    void noteSeenFileForTest(const QString &path) { noteSeenFile(path); }
     QVariantMap contextCompactionSummaryForTest() const {
         return {{QStringLiteral("compactions"), m_compactionCount},
                 {QStringLiteral("fallbacks"), m_compactionFallbacks},
@@ -1112,6 +1115,13 @@ private:
     // ese texto sigue en la conversación. Se limpia por pedido y al cambiar sesión.
     struct DeliveredRead { QString key; QString callId; QString content; };
     QHash<QString, DeliveredRead> m_deliveredReads;
+    // Todas las lecturas del pedido (ruta + huella + tramo), para reconocer una relectura
+    // de algo que ya no está en la conversación.
+    QHash<QString, DeliveredRead> m_readHistory;
+    // Archivos leídos o escritos en la sesión, del más viejo al más reciente.
+    QStringList m_seenFiles;
+    void noteSeenFile(const QString &path);
+    int fileMapTokens() const;
 
     // Mensajes encolados (modo "encolar"): se envían uno por uno al terminar cada
     // turno. Se limpia al cambiar/crear sesión.

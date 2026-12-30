@@ -29,6 +29,7 @@ public:
         bool progress = false;
         bool objectiveSatisfied = false;
         bool repeatedFailure = false;
+        bool contextThrash = false;   // el aviso se debe a releer lo que se fue del contexto
         int credits = 0;
         int stagnant = 0;
         QString semanticKey;
@@ -60,6 +61,8 @@ private:
     // sí cambió de estrategia. Con tope, para que el bucle siempre termine.
     static constexpr int kMaxReplans = 3;
     bool m_wroteSinceReplan = false;
+    // Releer lo perdido da UN aviso más, con otra indicación, aunque no haya escrito.
+    bool m_thrashWarned = false;
     bool m_inBatch = false;
     bool m_batchReadCounted = false;
     static constexpr int kMaxLostRereads = 2;

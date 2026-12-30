@@ -31,6 +31,7 @@ void AgentProgressGovernor::reset(const QString &objective)
     m_stagnant = 0;
     m_replans = 0;
     m_wroteSinceReplan = false;
+    m_thrashWarned = false;
     m_inBatch = false;
     m_batchReadCounted = false;
     m_lostRereads.clear();
@@ -247,6 +248,8 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
                       : QStringLiteral("acción fallida");
     }
 
+    const bool thrash = ok && !isWrite && contextLost;
+
     // Techo duro: da igual cuánto "progreso" declare el presupuesto elástico, si el
     // turno ya generó decenas de archivos distintos está en un bucle de renombres.
     if (m_policy.maxDistinctWrites > 0
@@ -255,9 +258,12 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         d.reason = QStringLiteral("demasiados archivos distintos en un turno (%1): bucle de renombres")
                        .arg(m_exactWriteSuccess.size());
     } else if ((m_replans == 0 && (m_stagnant >= m_policy.replanAfter || m_credits <= 0))
-               || (m_replans > 0 && m_replans < kMaxReplans && m_wroteSinceReplan
+               || (m_replans > 0 && m_replans < kMaxReplans
+                   && (m_wroteSinceReplan || (thrash && !m_thrashWarned))
                    && m_stagnant >= m_policy.stopAfterReplan)) {
         ++m_replans;
+        d.contextThrash = thrash;
+        if (thrash) m_thrashWarned = true;
         m_wroteSinceReplan = false;
         m_stagnant = 0;
         m_credits = qMax(2, m_policy.initialCredits / 2);

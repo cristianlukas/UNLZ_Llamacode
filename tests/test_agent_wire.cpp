@@ -157,6 +157,7 @@ private slots:
     void compactionCarryMergesPreviousRequirementsAndPending();
     void compactionCarryStaysBoundedOverManyRounds();
     void compactionFreesRoomOrWaits();
+    void compactionKeepsAMapOfReadFiles();
     void toolCallsPutThePathFirst();
     void cutToolCallIsNotExecuted();
     void compactionRejectsUnverifiedClosures();
@@ -1983,6 +1984,75 @@ void AgentWireTests::compactionFreesRoomOrWaits()
     // ...y resume igual cuando ya no queda.
     be.setApiMessagesForTest(history(440000, 15));
     QVERIFY(be.planCompactionForTest(head, keepFrom));
+}
+
+void AgentWireTests::compactionKeepsAMapOfReadFiles()
+{
+    using B = LlamaAgentBackend;
+    // Definiciones con su número de línea, sin cuerpos.
+    const QString py = B::fileOutline(QStringLiteral("a.py"), QStringLiteral(
+        "import x\nTOPE = 3\n\nclass Caja:\n    def abrir(self, n):\n        total = n\n"
+        "        if total == 3:\n            return total\n    async def cerrar(self): pass\n"), 4000);
+    QCOMPARE(py, QStringLiteral("2:TOPE = 3\n4:class Caja:\n5:    def abrir(self, n):\n"
+                                "9:    async def cerrar(self): pass\n"));
+    const QString cpp = B::fileOutline(QStringLiteral("a.cpp"), QStringLiteral(
+        "#include <x>\nstruct A { int b; };\nint A::suma(int c) const\n{\n    llamar(c);\n}\n"), 4000);
+    QCOMPARE(cpp, QStringLiteral("2:struct A { int b; };\n3:int A::suma(int c) const\n"));
+    QCOMPARE(B::fileOutline(QStringLiteral("a.ts"), QStringLiteral(
+        "export async function ir() {\n  x = 1;\n}\nexport const y = () => 1;\n"), 4000),
+        QStringLiteral("1:export async function ir() {\n4:export const y = () => 1;\n"));
+    QCOMPARE(B::fileOutline(QStringLiteral("a.md"), QStringLiteral("# T\ntexto = 1\n## U\n"), 4000),
+             QStringLiteral("1:# T\n3:## U\n"));
+
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    const auto write = [&](const QString &name, const QByteArray &text) {
+        QFile f(cwd.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(text);
+    };
+    LlamaAgentBackend be;
+    be.setCwdForTest(cwd.path());
+    be.setCtxLimitForTest(36864);
+    for (int i = 0; i < 30; ++i) {
+        QByteArray text;
+        for (int j = 0; j < 40; ++j)
+            text += "def funcion_" + QByteArray::number(i) + "_" + QByteArray::number(j)
+                + "(estado, orden):\n    return CUERPO\n";
+        write(QStringLiteral("m%1.py").arg(i), text);
+        be.noteSeenFileForTest(QStringLiteral("m%1.py").arg(i));
+    }
+    write(QStringLiteral("chico.py"), "def vieja():\n    pass\n");
+    be.noteSeenFileForTest(QStringLiteral("./chico.py"));
+    be.noteSeenFileForTest(QStringLiteral("borrado.py"));
+
+    const auto compact = [&](const QString &summary) {
+        QJsonArray msgs = be.apiMessagesForTest();
+        if (msgs.isEmpty())
+            msgs = {QJsonObject{{"role", "system"}, {"content", "s"}},
+                    QJsonObject{{"role", "user"}, {"content", "pedido"}, {"_lc_user_turn", true}}};
+        for (int i = 0; i < 4; ++i)
+            msgs.append(QJsonObject{{"role", "assistant"}, {"content", QString(9000, 'a')}});
+        be.setApiMessagesForTest(msgs);
+        be.applyCompactionForTest(2, msgs.size() - 1, summary);
+        return be.apiMessagesForTest().at(2).toObject().value("content").toString();
+    };
+    QString note = compact(QStringLiteral("{\"requirements\":[\"importes con dos decimales\"],\"pending\":[]}"));
+    QCOMPARE(note.count(QStringLiteral("[Mapa de los archivos")), 1);
+    QVERIFY(note.contains(QStringLiteral("== chico.py (3 líneas)\n1:def vieja():")));
+    QVERIFY(note.contains(QStringLiteral("funcion_29_0(")));   // lo último que se leyó
+    QVERIFY(note.contains(QStringLiteral("Otros: ")));         // lo demás, sólo el nombre
+    QVERIFY(!note.contains(QStringLiteral("CUERPO")));
+    QVERIFY(!note.contains(QStringLiteral("borrado.py")));
+    QVERIFY2(note.size() < 36864 / 16 * 3 + 1500, qPrintable(QString::number(note.size())));
+
+    // Se rehace desde el disco, no se acumula, y no rompe lo que arrastra el resumen.
+    write(QStringLiteral("chico.py"), "def nueva():\n    pass\n");
+    note = compact(QStringLiteral("{\"requirements\":[\"guardar copia antes de escribir\"],\"pending\":[]}"));
+    QCOMPARE(note.count(QStringLiteral("[Mapa de los archivos")), 1);
+    QVERIFY(note.contains(QStringLiteral("1:def nueva():")));
+    QVERIFY(!note.contains(QStringLiteral("vieja")));
+    QVERIFY(note.contains(QStringLiteral("importes con dos decimales")) && note.contains(QStringLiteral("guardar copia antes de escribir")));
 }
 
 void AgentWireTests::toolCallsPutThePathFirst()

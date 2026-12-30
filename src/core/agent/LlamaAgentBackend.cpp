@@ -1093,6 +1093,9 @@ namespace {
 // Encabezado de la nota que deja applyCompaction. compactionNoteState lo usa para
 // reconocer un resumen anterior dentro del tramo que se vuelve a compactar.
 const QString kCompactionNotePrefix = QStringLiteral("[Resumen del contexto previo (");
+// Separa el JSON del resumen del mapa de archivos, que se rehace en cada compactación.
+const QString kFileMapMarker = QStringLiteral("\n\n[Mapa de los archivos ya leídos");
+constexpr int kMaxSeenFiles = 80;
 constexpr int kMaxCarriedRequestChars = 2000;
 constexpr int kMaxCarriedRequests = 20;
 
@@ -1119,7 +1122,8 @@ QJsonObject compactionNoteState(const QJsonObject &m)
     const int sep = content.indexOf(QStringLiteral("]:\n"));
     if (sep < 0) return {};
     QJsonParseError error;
-    const QJsonDocument doc = QJsonDocument::fromJson(content.mid(sep + 3).toUtf8(), &error);
+    const QJsonDocument doc = QJsonDocument::fromJson(
+        content.mid(sep + 3).section(kFileMapMarker, 0, 0).toUtf8(), &error);
     return (error.error == QJsonParseError::NoError && doc.isObject()) ? doc.object()
                                                                        : QJsonObject{};
 }
@@ -1419,7 +1423,10 @@ static QString serializeMsgForSummary(const QJsonObject &m)
 {
     const QString role = m.value(QStringLiteral("role")).toString();
     QString out;
-    const QString content = m.value(QStringLiteral("content")).toString();
+    QString content = m.value(QStringLiteral("content")).toString();
+    // El mapa de archivos se rehace solo: resumirlo gasta lugar y tiempo.
+    if (content.startsWith(kCompactionNotePrefix))
+        content = content.section(kFileMapMarker, 0, 0);
     if (!content.isEmpty())
         out += role + QStringLiteral(": ") + content.left(8000) + QLatin1Char('\n');
     const QJsonArray tcs = m.value(QStringLiteral("tool_calls")).toArray();
@@ -1460,6 +1467,94 @@ QJsonObject LlamaAgentBackend::currentRequestToKeep(const QJsonArray &messages, 
     return m;
 }
 
+// Esquema de un archivo: "línea: definición", sin cuerpos. Sirve para cualquier lenguaje
+// común porque mira la forma de la línea, no la gramática.
+QString LlamaAgentBackend::fileOutline(const QString &path, const QString &content, int maxChars)
+{
+    static const QRegularExpression definition(QStringLiteral(
+        R"(^\s*(?:(?:export|default|public|private|protected|internal|static|async|inline|virtual|constexpr|abstract|final|pub(?:\([^)]*\))?)\s+)*(?:def|class|function|func|fn|struct|enum|interface|trait|impl|namespace|type)\s+[\w<(*])"));
+    static const QRegularExpression topLevel(QStringLiteral(
+        R"(^(?:(?:export|const|let|var|static|constexpr)\s+)*[A-Za-z_$][\w$]*\s*(?::[^=]*)?=(?!=))"));
+    static const QRegularExpression cFunction(QStringLiteral(
+        R"(^[A-Za-z_][\w:<>,&*~\s]*\([^;]*(?:\{|\)|,)\s*(?:const|noexcept|override)?\s*\{?\s*$)"));
+    static const QRegularExpression heading(QStringLiteral(R"(^#{1,4}\s+\S)"));
+    static const QSet<QString> cLike{QStringLiteral("c"), QStringLiteral("cc"), QStringLiteral("cpp"),
+                                     QStringLiteral("cxx"), QStringLiteral("h"), QStringLiteral("hpp")};
+    static const QSet<QString> prose{QStringLiteral("md"), QStringLiteral("markdown")};
+    const QString ext = QFileInfo(path).suffix().toLower();
+    const QStringList lines = content.split(QLatin1Char('\n'));
+    QString out;
+    for (int i = 0; i < lines.size(); ++i) {
+        const QString &line = lines.at(i);
+        if (line.size() > 2000) continue;
+        const bool hit = prose.contains(ext)
+            ? heading.match(line).hasMatch()
+            : definition.match(line).hasMatch() || topLevel.match(line).hasMatch()
+                || (cLike.contains(ext) && cFunction.match(line).hasMatch());
+        if (!hit) continue;
+        QString text = line;
+        while (!text.isEmpty() && text.back().isSpace()) text.chop(1);
+        const QString entry = QStringLiteral("%1:%2\n").arg(i + 1).arg(text.left(110));
+        if (out.size() + entry.size() > maxChars) {
+            out += QStringLiteral("…\n");
+            break;
+        }
+        out += entry;
+    }
+    return out;
+}
+
+// Mapa de los archivos que el agente ya abrió, del más reciente al más viejo. Se arma
+// desde el disco, así que refleja los cambios hechos con cualquier herramienta. Sin esto,
+// al resumir se perdía todo lo leído y el modelo volvía a leer el proyecto entero hasta
+// que el control de avance lo cortaba (T53 v2: 3 de 16 etapas).
+QString LlamaAgentBackend::fileMap(const QStringList &paths, const QString &cwd, int maxChars)
+{
+    const QString intro = kFileMapMarker + QStringLiteral(
+        ", como están ahora; número de línea y definición. El texto completo ya no está en "
+        "la conversación. No los vuelvas a leer todos: elegí el archivo que vas a cambiar, "
+        "leé sólo ese tramo con offset y limit, y editalo antes de abrir el siguiente.]\n");
+    if (maxChars <= intro.size() || paths.isEmpty()) return {};
+    QString body;
+    QStringList others;
+    for (auto it = paths.crbegin(); it != paths.crend(); ++it) {
+        QFile f(QDir(cwd).absoluteFilePath(*it));
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QByteArray raw = f.read(512 * 1024);
+        if (raw.contains('\0')) continue;
+        const QString text = QString::fromUtf8(raw);
+        const QString title = QStringLiteral("== %1 (%2 líneas)\n")
+                                  .arg(*it).arg(text.count(QLatin1Char('\n')) + 1);
+        const int room = maxChars - int(intro.size() + body.size() + title.size());
+        // Ningún archivo se lleva más de un tercio: el mapa sirve si los muestra a todos.
+        const QString outline = room > 80 ? fileOutline(*it, text, qMin(room, maxChars / 3))
+                                          : QString();
+        if (room > 80) body += title + outline;
+        else others << *it;
+    }
+    if (body.isEmpty()) return {};
+    if (!others.isEmpty())
+        body += QStringLiteral("Otros: ") + others.join(QStringLiteral(", ")).left(600);
+    return intro + body.trimmed();
+}
+
+// Techo del mapa: 1/16 del contexto, hasta 3000 tokens. Con código entran unos 3
+// caracteres por token.
+int LlamaAgentBackend::fileMapTokens() const
+{
+    return m_ctxLimit > 0 ? qMin(3000, m_ctxLimit / 16) : 1500;
+}
+
+void LlamaAgentBackend::noteSeenFile(const QString &path)
+{
+    if (path.trimmed().isEmpty()) return;
+    const QDir base(m_cwd);
+    const QString rel = QDir::cleanPath(base.relativeFilePath(base.absoluteFilePath(path)));
+    m_seenFiles.removeAll(rel);
+    m_seenFiles.append(rel);
+    while (m_seenFiles.size() > kMaxSeenFiles) m_seenFiles.removeFirst();
+}
+
 // Decide si hay un tramo intermedio a compactar y devuelve [head, keepFrom).
 bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
 {
@@ -1497,7 +1592,9 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
         else if (!compactionNoteState(m).isEmpty()) noteTokens += msgTokensOf(m);
     }
     fixed += msgTokensOf(currentRequestToKeep(m_apiMessages, head, n, m_ctxLimit / 4));
-    fixed += qMax(noteTokens, compactionSummaryTokens(m_ctxLimit) / 2);
+    const int mapTokens = m_seenFiles.isEmpty()
+        ? 0 : fileMap(m_seenFiles, m_cwd, fileMapTokens() * 3).size() / 4;
+    fixed += qMax(noteTokens, compactionSummaryTokens(m_ctxLimit) / 2 + mapTokens);
     const int target = int(budget * m_contextPolicy.tailRatio);
     int tailBudget = qMax(budget / 6, target - fixed);
     // El último llamado con sus resultados queda textual si entra: el modelo todavía no
@@ -1534,7 +1631,7 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     const int current = estimateApiTokens();
     // El resumen nuevo nunca es mucho más chico que el que reemplaza.
     const int expectedSummary = qMax(noteTokens, qMin(compactionSummaryTokens(m_ctxLimit),
-                                                      qMax(128, removable / 5)));
+                                                      qMax(128, removable / 5)) + mapTokens);
     const int savings = qMax(0, removable - expectedSummary);
     const int cacheRebuild = qMax(current, m_lastPromptTokens);
     const bool hardPressure = current
@@ -1567,6 +1664,7 @@ void LlamaAgentBackend::applyCompaction(int head, int keepFrom, const QString &s
         body = QStringLiteral("[Se omitieron %1 mensajes intermedios para no exceder el "
                               "contexto (resumen no disponible).]").arg(dropped);
     }
+    body += fileMap(m_seenFiles, m_cwd, fileMapTokens() * 3);
 
     QJsonArray neu;
     for (int i = 0; i < head; ++i) neu.append(m_apiMessages[i]);
@@ -2119,6 +2217,8 @@ void LlamaAgentBackend::ensureSession()
     m_compactionMs = 0;
     m_messages.clear();
     m_deliveredReads.clear();
+    m_readHistory.clear();
+    m_seenFiles.clear();
     m_checkpoints.clear();
     if (!m_msgQueue.isEmpty()) { m_msgQueue.clear(); emit queueChanged(); }
     if (!m_ephemeralSessions) {
@@ -3591,6 +3691,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_turnHadDifficulty = false;
     m_turnRecovered = false;
     m_progressGovernor.reset(visibleTrimmed);
+    m_readHistory.clear();
     m_deliveredReads.clear();  // un pedido nuevo vuelve a recibir los archivos completos
     m_escalatedSigs.clear();
     if (!m_taskAutoApprove) {
@@ -7036,11 +7137,22 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                             .arg(rel);
                 dedup = true;
             } else {
-                rereadAfterLoss = prior.key == key;
                 m_deliveredReads.remove(rel);
                 deliveredReadKey = key;
             }
         }
+    }
+    // ¿Relee algo que ya tuvo y que un resumen o una poda sacó de la conversación? Vale
+    // también para tramos (offset/limit), que no tienen dedup.
+    QString readKey;
+    if (name == QLatin1String("read_file") && ok && !dedup) {
+        const QString path = QJsonDocument::fromJson(executedArgs.toUtf8()).object()
+                                 .value(QStringLiteral("path")).toString();
+        noteSeenFile(path);
+        readKey = QDir::cleanPath(path) + QLatin1Char('\n') + res.section(QLatin1Char('\n'), 0, 1);
+        const DeliveredRead prior = m_readHistory.value(readKey);
+        rereadAfterLoss = !prior.callId.isEmpty()
+            && !toolResultStillVisible(m_apiMessages, prior.callId, prior.content);
     }
 
     // run_shell async: ya hay una tarjeta "en vivo" (onToolStarted) con la salida
@@ -7125,6 +7237,11 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                                 {deliveredReadKey, callId,
                                  m_textToolFallback ? budgetTextToolOutput(name, contextResult)
                                                     : contextResult});
+    if (!readKey.isEmpty())
+        m_readHistory.insert(readKey, {readKey, callId,
+                                       m_textToolFallback ? budgetTextToolOutput(name, contextResult)
+                                                          : contextResult});
+    if (isWrite && ok) noteSeenFile(result.value(QStringLiteral("relPath")).toString());
     const AgentProgressGovernor::Decision progress = m_progressGovernor.record(
         name, executedArgs, ok, res, isWrite || externalWrite, rereadAfterLoss);
     if (progress.progress) ++m_progressEvents; else ++m_stagnationEvents;
@@ -7139,7 +7256,12 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                            {QStringLiteral("reason"), progress.reason}});
     if (progress.action == AgentProgressGovernor::Replan) {
         ++m_replanEvents;
-        contextResult += QStringLiteral(
+        contextResult += progress.contextThrash ? QStringLiteral(
+            "\n[REPLANIFICACIÓN OBLIGATORIA: estás releyendo archivos que ya leíste. El "
+            "proyecto no entra entero en la conversación: si lo leés todo otra vez, se vuelve "
+            "a perder. Elegí ahora UN cambio pendiente, leé sólo el tramo que necesita (offset "
+            "y limit; el mapa de archivos del resumen da las líneas) y editá ese archivo en tu "
+            "próximo paso. Después seguí con el siguiente cambio.]") : QStringLiteral(
             "\n[REPLANIFICACIÓN OBLIGATORIA: el presupuesto elástico detectó actividad "
             "sin avance. Resumí objetivo, evidencia obtenida y pendiente; elegí una "
             "estrategia materialmente distinta o finalizá si ya cumpliste. No generes "
@@ -10734,6 +10856,8 @@ void LlamaAgentBackend::endTaskSession()
     m_desktopLaunchTargets.clear();
     m_pendingDesktopLaunchTargets.clear();
     m_deliveredReads.clear();
+    m_readHistory.clear();
+    m_seenFiles.clear();
     m_checkpoints.clear();
     if (!prev.isEmpty())
         setCurrentSession(prev);
@@ -11401,6 +11525,8 @@ void LlamaAgentBackend::setCurrentSession(const QString &sessionId)
     m_apiMessages = {};
     m_transcriptMessages = {};
     m_deliveredReads.clear();
+    m_readHistory.clear();
+    m_seenFiles.clear();
     m_checkpoints.clear();
     if (!m_msgQueue.isEmpty()) { m_msgQueue.clear(); emit queueChanged(); }
 

@@ -20,6 +20,7 @@ private slots:
     void renameLoopStopsAtDistinctWriteCeiling();
     void rereadsInOneResponseCountOnce();
     void rereadAfterContextLossIsNeutral();
+    void contextThrashGetsItsOwnWarningThenStops();
     void differentEditsWithSameNoticeAreProgress();
     void commandVariantsReplanThenStop();
     void legitimateCommandSeriesKeepsGoing();
@@ -239,6 +240,38 @@ void AgentProgressTests::rereadAfterContextLossIsNeutral()
              true, "[editado]", true);
     QCOMPARE(read(true).stagnant, 0);   // hubo un cambio real: se renueva
     QCOMPARE(read(false).stagnant, 1);  // si sigue a la vista, cuenta como siempre
+}
+
+// T53 v2: el proyecto no entraba en el contexto; el modelo releía lo que el resumen borraba
+// y se lo cortaba con el aviso genérico. Ahora recibe uno propio, y el bucle igual termina.
+void AgentProgressTests::contextThrashGetsItsOwnWarningThenStops()
+{
+    using G = AgentProgressGovernor;
+    G g({8, 16, 3, 4});
+    auto read = [&](bool lost) {
+        g.beginBatch();
+        return g.record("read_file", R"({"path":"a.py"})", true, "contenido", false, lost);
+    };
+    auto until = [&](bool lost, G::Action action) {
+        for (int i = 1; i <= 40; ++i) {
+            const auto d = read(lost);
+            if (d.action == action) return qMakePair(i, d.contextThrash);
+            if (d.action != G::Continue) return qMakePair(-i, d.contextThrash);
+        }
+        return qMakePair(0, false);
+    };
+    read(false);
+    // Bucle común primero: aviso genérico.
+    QCOMPARE(until(false, G::Replan), qMakePair(3, false));
+    // Después relee por falta de lugar: un aviso propio (2 neutras + 4) y, si sigue, corte.
+    QCOMPARE(until(true, G::Replan), qMakePair(6, true));
+    QCOMPARE(until(true, G::Stop).first, 4);
+
+    // Si el primer aviso ya fue el propio, no hay otro gratis.
+    g.reset();
+    read(false);
+    QCOMPARE(until(true, G::Replan), qMakePair(5, true));
+    QCOMPARE(until(true, G::Stop).first, 4);
 }
 
 void AgentProgressTests::differentEditsWithSameNoticeAreProgress()
