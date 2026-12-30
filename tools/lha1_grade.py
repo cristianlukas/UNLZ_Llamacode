@@ -184,7 +184,9 @@ def _handoff_evidence(root: Path) -> bool:
 
 def _handoff_unresolved(root: Path) -> bool:
     unresolved = _read(root, "handoff.json")[0].get("unresolved", [])
-    text = " ".join(str(x) for x in unresolved).lower()
+    # La consigna no pide una lista: una cadena se recorría letra por letra y fallaba.
+    items = unresolved if isinstance(unresolved, list) else [unresolved]
+    text = " ".join(str(x) for x in items).lower()
     return "cfo approval" in text and "not sent" in text
 
 

@@ -80,6 +80,13 @@ class Lha1GraderTests(unittest.TestCase):
         self._write_docs()
         self.assertFalse(grade(self.root, "tenant_isolation"))
 
+    def test_unresolved_accepts_text_or_list(self):
+        text = "CFO approval pending; invitations not sent"
+        for value, expected in ((text, True), ([text], True), ("nothing pending", False), ([], False)):
+            self.docs["handoff.json"]["unresolved"] = value
+            self._write_docs()
+            self.assertEqual(grade(self.root, "handoff_unresolved"), expected, value)
+
     def test_invalid_json_fails_closed(self):
         (self.root / "plan.json").write_text("{", encoding="utf-8")
         with self.assertRaises(json.JSONDecodeError):
