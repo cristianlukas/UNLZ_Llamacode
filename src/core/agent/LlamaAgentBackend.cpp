@@ -1151,6 +1151,54 @@ bool pendingCovered(const QString &item, const QStringList &entries)
     return false;
 }
 
+// ¿`a` y `b` son el mismo requisito dicho con otras palabras? Los números, ids, rutas y
+// negaciones tienen que coincidir: "hasta 10" no es "hasta 30" ni "usar X" es "no usar X".
+bool sameRequirement(const QString &a, const QString &b)
+{
+    static const QRegularExpression exact(QStringLiteral(
+        "\\d+|\\b(?:no|ni|nunca|jam[aá]s|sin|not|never|without|don't)\\b"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    const auto marks = [](const QString &t) {
+        QStringList out = pendingKeys(t);
+        auto it = exact.globalMatch(t);
+        while (it.hasNext()) out << it.next().captured(0).toLower();
+        out.sort();
+        return out;
+    };
+    if (marks(a) != marks(b)) return false;
+    const QSet<QString> wa = significantWords(a), wb = significantWords(b);
+    const int inter = QSet<QString>(wa).intersect(wb).size();
+    const int uni = QSet<QString>(wa).unite(wb).size();
+    return uni > 0 && inter * 10 >= uni * 6;
+}
+
+// Suma los que no estaban ya, ni con otra redacción (queda la primera).
+void appendRequirements(QJsonArray &dst, const QJsonValue &values)
+{
+    for (const QJsonValue &v : values.toArray()) {
+        const QString t = v.toString().trimmed();
+        if (t.isEmpty()) continue;
+        const bool known = std::any_of(dst.cbegin(), dst.cend(), [&t](const QJsonValue &o) {
+            return o.toString() == t || sameRequirement(o.toString(), t);
+        });
+        if (!known) dst.append(t);
+    }
+}
+
+// Saca los más viejos hasta entrar en `maxChars`; el último queda siempre.
+int dropOldestToFit(QJsonArray &items, int maxChars)
+{
+    qsizetype total = 0;
+    for (const QJsonValue &v : std::as_const(items)) total += v.toString().size() + 3;
+    int dropped = 0;
+    while (items.size() > 1 && total > maxChars) {
+        total -= items.first().toString().size() + 3;
+        items.removeFirst();
+        ++dropped;
+    }
+    return dropped;
+}
+
 QStringList stringsOf(const QJsonValue &values)
 {
     QStringList out;
@@ -1177,12 +1225,15 @@ QStringList stringsOf(const QJsonValue &values)
 //    de una tool call); si no, se arrastra. Medido con Qwen3.5-4B
 //    (tools/compaction_quality_matrix.py --hard): el modelo reescribe pending
 //    entero y deja caer subtareas abiertas que nadie cerró.
+// `maxTokens` > 0 le pone techo a lo arrastrado. Sin techo, en una sesión de 8 etapas
+// (T53) el resumen dejaba de liberar lugar y los turnos morían por contexto.
 // Sin nada que arrastrar, devuelve el resumen tal cual (comportamiento previo).
 QString LlamaAgentBackend::mergeCompactionCarry(const QString &normalizedSummary,
-                                                const QJsonArray &range, int dropped)
+                                                const QJsonArray &range, int dropped,
+                                                int maxTokens)
 {
     QJsonArray requests, requirements, prevPending;
-    QSet<QString> seenRequests, seenRequirements;
+    QSet<QString> seenRequests;
     bool havePrevPending = false;
     // Evidencia de que una subtarea se tocó: lo que dijo el usuario y los
     // argumentos de las tool calls. NO la prosa del asistente ni los resultados
@@ -1201,8 +1252,7 @@ QString LlamaAgentBackend::mergeCompactionCarry(const QString &normalizedSummary
         const QJsonObject prev = compactionNoteState(m);
         if (!prev.isEmpty()) {
             appendUniqueAll(requests, seenRequests, prev.value(QStringLiteral("user_requests")));
-            appendUniqueAll(requirements, seenRequirements,
-                            prev.value(QStringLiteral("requirements")));
+            appendRequirements(requirements, prev.value(QStringLiteral("requirements")));
             if (prev.contains(QStringLiteral("pending"))) {
                 prevPending = prev.value(QStringLiteral("pending")).toArray();
                 havePrevPending = true;
@@ -1229,12 +1279,19 @@ QString LlamaAgentBackend::mergeCompactionCarry(const QString &normalizedSummary
                                   "contexto (resumen no disponible).]").arg(dropped));
     }
 
-    appendUniqueAll(requirements, seenRequirements, out.value(QStringLiteral("requirements")));
+    appendRequirements(requirements, out.value(QStringLiteral("requirements")));
+    const int maxChars = maxTokens * 4;
+    // Los pedidos textuales son la fuente: se llevan la mitad del techo.
+    if (maxChars > 0) {
+        const int lost = dropOldestToFit(requirements, maxChars / 3);
+        if (lost > 0) out.insert(QStringLiteral("requirements_omitted"), lost);
+    }
     if (!requirements.isEmpty()) out.insert(QStringLiteral("requirements"), requirements);
     if (havePrevPending) {
         QJsonArray pending = out.value(QStringLiteral("pending")).toArray();
         QStringList stillPending = stringsOf(pending);
         QStringList reopened;
+        int carriedChars = 0;
         const QStringList completed = stringsOf(out.value(QStringLiteral("completed")));
         for (const QJsonValue &v : std::as_const(prevPending)) {
             const QString item = v.toString().trimmed();
@@ -1244,6 +1301,9 @@ QString LlamaAgentBackend::mergeCompactionCarry(const QString &normalizedSummary
             const bool closed = pendingCovered(item, completed)
                 && (pendingKeys(item).isEmpty() || pendingCovered(item, {evidence}));
             if (closed) continue;
+            // Vienen de la más nueva a la más vieja: lo que no entra es lo más viejo.
+            carriedChars += int(item.size()) + 3;
+            if (maxChars > 0 && !reopened.isEmpty() && carriedChars > maxChars / 6) break;
             pending.append(item);
             stillPending << item;
             reopened << item;
@@ -1269,6 +1329,15 @@ QString LlamaAgentBackend::mergeCompactionCarry(const QString &normalizedSummary
         }
     }
     while (requests.size() > kMaxCarriedRequests) requests.removeFirst();
+    if (maxChars > 0 && !requests.isEmpty()) {
+        const int each = qMax(200, maxChars / 2 / int(requests.size()));
+        for (int i = 0; i < requests.size(); ++i) {
+            const QString text = requests.at(i).toString();
+            if (text.size() > each)
+                requests.replace(i, text.left(each / 3) + QStringLiteral(" […] ")
+                                        + text.right(each - each / 3 - 5));
+        }
+    }
     if (!requests.isEmpty()) out.insert(QStringLiteral("user_requests"), requests);
     return QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact));
 }
@@ -1425,7 +1494,8 @@ void LlamaAgentBackend::applyCompaction(int head, int keepFrom, const QString &s
     const QString normalized = normalizeCompactionSummary(summary);
     const bool summarized = !normalized.isEmpty();
     if (!summarized) ++m_compactionFallbacks;
-    QString body = mergeCompactionCarry(normalized, range, dropped);
+    QString body = mergeCompactionCarry(
+        normalized, range, dropped, m_ctxLimit > 0 ? int(m_ctxLimit / 6 / m_tokenScale) : 0);
     if (body.isEmpty()) {
         body = QStringLiteral("[Se omitieron %1 mensajes intermedios para no exceder el "
                               "contexto (resumen no disponible).]").arg(dropped);

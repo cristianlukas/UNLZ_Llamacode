@@ -405,7 +405,7 @@ public:
     static QJsonObject currentRequestToKeep(const QJsonArray &messages, int head,
                                             int keepFrom, int maxTokens);
     static QString mergeCompactionCarry(const QString &normalizedSummary,
-                                        const QJsonArray &range, int dropped);
+                                        const QJsonArray &range, int dropped, int maxTokens = 0);
     QVariantMap contextCompactionSummaryForTest() const {
         return {{QStringLiteral("compactions"), m_compactionCount},
                 {QStringLiteral("fallbacks"), m_compactionFallbacks},

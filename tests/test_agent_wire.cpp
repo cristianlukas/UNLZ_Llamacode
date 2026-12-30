@@ -155,6 +155,7 @@ private slots:
     void compactionCarriesLaterUserRequests();
     void compactionKeepsCurrentRequestVerbatim();
     void compactionCarryMergesPreviousRequirementsAndPending();
+    void compactionCarryStaysBoundedOverManyRounds();
     void compactionRejectsUnverifiedClosures();
     void compactionWithoutCarryKeepsSummaryUnchanged();
     void deterministicPruningDeduplicatesOnlyWorkingContext();
@@ -4345,6 +4346,42 @@ void AgentWireTests::compactionCarryMergesPreviousRequirementsAndPending()
         QStringLiteral("hicimos la migración"), range, 3).toUtf8()).object();
     QCOMPARE(merged.value("summary").toString(), QStringLiteral("hicimos la migración"));
     QCOMPARE(merged.value("requirements").toArray().size(), 1);
+}
+
+void AgentWireTests::compactionCarryStaysBoundedOverManyRounds()
+{
+    // T53 v1 (8 etapas, 69 resúmenes): el modelo reescribe los requisitos con otras
+    // palabras en cada resumen y lo arrastrado crecía hasta llenar el contexto.
+    const auto note = [](const QString &body) {
+        return QJsonObject{{"role", "user"}, {"_lc_protected", true},
+                           {"content", QStringLiteral("[Resumen del contexto previo (4 mensajes "
+                                                      "compactados para no exceder n_ctx=36864)]:\n") + body}};
+    };
+    const auto requirements = [](const QString &body) {
+        return QJsonDocument::fromJson(body.toUtf8()).object().value("requirements").toArray();
+    };
+    // Mismo requisito con otra redacción: queda uno. Otro número u otra negación: son dos.
+    QString body = LlamaAgentBackend::mergeCompactionCarry(
+        QStringLiteral("{\"requirements\":[\"redondear cada importe al centavo más cercano siempre\","
+                       "\"aceptar hasta 30 unidades\",\"no usar números flotantes\"]}"),
+        {note(QStringLiteral("{\"requirements\":[\"redondear siempre cada importe al centavo cercano\","
+                             "\"aceptar hasta 10 unidades\",\"usar números flotantes\"]}"))}, 1, 6144);
+    QCOMPARE(requirements(body).size(), 5);
+
+    body = QStringLiteral("{\"requirements\":[\"base\"],\"pending\":[\"base\"]}");
+    const QString filler(120, QLatin1Char('z'));
+    for (int i = 0; i < 80; ++i) {
+        const QJsonArray range{note(body),
+            QJsonObject{{"role", "user"}, {"_lc_user_turn", true},
+                        {"content", QStringLiteral("pedido %1 ").arg(i) + QString(1900, 'p') + QStringLiteral(" FIN%1").arg(i)}}};
+        body = LlamaAgentBackend::mergeCompactionCarry(
+            QStringLiteral("{\"requirements\":[\"regla %1 %2\",\"norma %1 %2\",\"pauta %1 %2\"],"
+                           "\"pending\":[\"hacer mod%1.py %2\"]}").arg(i).arg(filler), range, 2, 6144);
+    }
+    QVERIFY2(body.size() < 6144 * 4 * 11 / 10, qPrintable(QString::number(body.size())));
+    QVERIFY(body.contains(QStringLiteral("pauta 79 ")));   // lo nuevo no se pierde
+    QVERIFY(body.contains(QStringLiteral("mod79.py")));
+    QVERIFY(body.contains(QStringLiteral("FIN79")));
 }
 
 void AgentWireTests::compactionRejectsUnverifiedClosures()
