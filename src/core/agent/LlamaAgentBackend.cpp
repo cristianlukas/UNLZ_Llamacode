@@ -686,6 +686,7 @@ void LlamaAgentBackend::start(const AgentContext &ctx)
     stopHarnessWorker();
     m_ctx = ctx;
     m_tokenScale = 1.0;      // otro modelo, otro tokenizer
+    m_tokenScaleKnown = false;
     m_requestEstimate = 0;
     m_harnessWorkerModule = ctx.harnessWorker;
     m_harnessEngineId = HarnessEngine::effectiveId(
@@ -1358,7 +1359,7 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     const int n = m_apiMessages.size();
     if (n <= 4) return false;
 
-    const int outReserve   = qMin(32768, m_ctxLimit / 4);
+    const int outReserve   = compactionOutputReserve(m_ctxLimit, m_tokenScaleKnown);
     // En modo text-tools (fallback headless) las tools NO viajan como payload
     // `tools` aparte: van embebidas por NOMBRE en el system prompt, y eso ya lo
     // cuenta estimateApiTokens() vía message[0]. Reservar acá el esquema OpenAI
@@ -4329,8 +4330,7 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
         }
         // El rechazo trae el tamaño real: aprenderlo antes de decidir qué compactar.
         if (!ok && status == 400)
-            m_tokenScale = calibratedTokenScale(
-                m_tokenScale, promptTokensFromError(body), m_requestEstimate);
+            learnTokenScale(promptTokensFromError(body));
         auto payloadForKnownContext = [this](QJsonObject adjusted) {
             if (m_ctxLimit > 0) {
                 const int estimatedInput = qCeil(m_tokenScale * (estimateApiTokens()
@@ -4662,7 +4662,7 @@ void LlamaAgentBackend::handleStreamData()
         const int promptTok = usage.value(QStringLiteral("prompt_tokens")).toInt(-1);
         if (promptTok >= 0) {
             m_lastPromptTokens = promptTok;
-            m_tokenScale = calibratedTokenScale(m_tokenScale, promptTok, m_requestEstimate);
+            learnTokenScale(promptTok);
         }
         // Métricas reales de generación. `usage.completion_tokens` = tokens
         // generados (exacto). `timings` (llama.cpp) trae predicted_n/predicted_ms
@@ -11016,6 +11016,20 @@ double LlamaAgentBackend::calibratedTokenScale(double current, int actualTokens,
     if (actualTokens <= 0 || estimatedTokens < 2000) return current;
     const double ratio = qBound(1.0, double(actualTokens) / estimatedTokens, 1.8);
     return ratio >= current ? ratio : current * 0.8 + ratio * 0.2;
+}
+
+void LlamaAgentBackend::learnTokenScale(int actualTokens)
+{
+    m_tokenScale = calibratedTokenScale(m_tokenScale, actualTokens, m_requestEstimate);
+    m_tokenScaleKnown |= actualTokens > 0 && m_requestEstimate >= 2000;
+}
+
+int LlamaAgentBackend::compactionOutputReserve(int ctxLimit, bool measured)
+{
+    // El cuarto de contexto también tapaba el error de chars/4. Con el tamaño ya
+    // medido alcanza un octavo: con el cuarto se resumía a ~26k de 36k en vez de
+    // ~31k y Glimmer hizo un 33 % más de resúmenes en T52 v2.
+    return qMin(32768, ctxLimit / (measured && ctxLimit >= 16384 ? 8 : 4));
 }
 
 int LlamaAgentBackend::allowedOutputFromError(const QString &errorText)

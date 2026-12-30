@@ -307,6 +307,7 @@ public:
     static int promptTokensFromError(const QString &errorText);
     // Factor real/estimado para el modelo en uso. Sube de inmediato (quedarse corto
     // termina en un 400) y baja de a poco. Nunca es menor que 1.
+    static int compactionOutputReserve(int ctxLimit, bool measured);
     static double calibratedTokenScale(double current, int actualTokens, int estimatedTokens);
 
     // Sección del system prompt sobre contexto del proyecto: entender el PORQUÉ
@@ -831,6 +832,8 @@ private:
     qint64 m_compactionMs = 0;
     QElapsedTimer m_compactionTimer;
     int  m_lastPromptTokens = 0;
+    void learnTokenScale(int actualTokens);
+    bool m_tokenScaleKnown = false;  // el server ya informó un tamaño real
     int  m_requestEstimate = 0;      // estimación (sin escalar) del último pedido enviado
     double m_tokenScale = 1.0;       // tokens reales por token estimado (chars/4)
     QPointer<AuxiliaryInferenceWorker> m_auxiliaryInferenceWorker;

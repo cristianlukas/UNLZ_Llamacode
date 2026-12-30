@@ -1932,6 +1932,9 @@ void AgentWireTests::tokenScale_learnsFromServer()
     QCOMPARE(B::calibratedTokenScale(1.0, 90000, 10000), 1.8);      // acotado
     QCOMPARE(B::calibratedTokenScale(1.2, 900, 300), 1.2);          // pedido chico: no enseña
     QCOMPARE(B::calibratedTokenScale(1.2, 0, 10000), 1.2);
+    QCOMPARE(B::compactionOutputReserve(36864, false), 9216);
+    QCOMPARE(B::compactionOutputReserve(36864, true), 4608);
+    QCOMPARE(B::compactionOutputReserve(8192, true), 2048);         // contexto chico: sin cambios
 }
 
 // Un tokenizer que gasta más que chars/4 (código): el server informa el uso real y
@@ -1947,7 +1950,7 @@ void AgentWireTests::denseTokenizer_compactsBeforeOverflowing()
         for (int l = 0; l < 160; ++l)
             f.write(QByteArray::number(i) + ":" + QByteArray::number(l * 7919) + " = {x[" + QByteArray::number(l) + "]};\n");
     }
-    int toolTurns = 0, rejected = 0, compactions = 0;
+    int toolTurns = 0, rejected = 0, compactions = 0, largest = 0;
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost, 0));
     connect(&server, &QTcpServer::newConnection, this, [&]() {
@@ -1978,6 +1981,7 @@ void AgentWireTests::denseTokenizer_compactsBeforeOverflowing()
                                        .toJson(QJsonDocument::Compact).size() / 2.4)
                 + int(QJsonDocument(body.value(QStringLiteral("tools")).toArray())
                           .toJson(QJsonDocument::Compact).size() / 4);
+            largest = qMax(largest, prompt);
             if (prompt + 256 > kCtx) {
                 ++rejected;
                 send("400 Bad Request", "text/plain", "prompt (" + QByteArray::number(prompt)
@@ -2030,6 +2034,8 @@ void AgentWireTests::denseTokenizer_compactsBeforeOverflowing()
     QCOMPARE(toolTurns, kFiles);
     QVERIFY(compactions >= 1);
     QVERIFY(backend.tokenScaleForTest() > 1.1);
+    // Tampoco antes de tiempo: resumir a 26k de 36k duplicaba el trabajo.
+    QVERIFY2(largest > kCtx * 0.78, qPrintable(QString::number(largest)));
     QCOMPARE(rejected, 0);
     backend.stop();
 }
