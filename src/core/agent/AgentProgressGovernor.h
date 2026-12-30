@@ -56,6 +56,10 @@ private:
     int m_credits = 0;
     int m_stagnant = 0;
     int m_replans = 0;
+    // Un cambio real después del aviso habilita otro aviso antes de cortar: el modelo
+    // sí cambió de estrategia. Con tope, para que el bucle siempre termine.
+    static constexpr int kMaxReplans = 3;
+    bool m_wroteSinceReplan = false;
     bool m_inBatch = false;
     bool m_batchReadCounted = false;
     static constexpr int kMaxLostRereads = 2;

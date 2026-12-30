@@ -47,6 +47,7 @@
 #include <QUuid>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QtMath>
 #include <QDebug>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -684,6 +685,8 @@ void LlamaAgentBackend::start(const AgentContext &ctx)
         "[worker externo detenido por cambio de perfil]"));
     stopHarnessWorker();
     m_ctx = ctx;
+    m_tokenScale = 1.0;      // otro modelo, otro tokenizer
+    m_requestEstimate = 0;
     m_harnessWorkerModule = ctx.harnessWorker;
     m_harnessEngineId = HarnessEngine::effectiveId(
         HarnessRuntimeModule{ctx.harnessEngineId, ctx.harnessEngineVersion,
@@ -1364,8 +1367,11 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     // reservamos el esquema cuando efectivamente se manda como payload nativo.
     const int toolsReserve = usingTextTools() ? 0
                                               : toolSchemaTokensOf(buildToolSchemas());
-    const int budget = qMax(256, int(m_ctxLimit * m_contextPolicy.compactionTrigger)
-                                     - outReserve - toolsReserve);
+    // Todo lo de abajo se mide en tokens estimados: el límite real se pasa a esa
+    // unidad con el factor aprendido del server. Con código, chars/4 queda corto y
+    // el prompt llegaba a pasar n_ctx sin que se pidiera compactar (T52 v2).
+    const int budget = qMax(256, int((int(m_ctxLimit * m_contextPolicy.compactionTrigger)
+                                      - outReserve) / m_tokenScale) - toolsReserve);
     if (budget <= 0) return false;
 
     if (estimateApiTokens() <= budget) return false;
@@ -1398,7 +1404,8 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     const int expectedSummary = qMin(compactionSummaryTokens(m_ctxLimit), qMax(128, removable / 5));
     const int savings = qMax(0, removable - expectedSummary);
     const int cacheRebuild = qMax(current, m_lastPromptTokens);
-    const bool hardPressure = current >= int(m_ctxLimit * 0.97) - outReserve - toolsReserve;
+    const bool hardPressure = current
+        >= int((int(m_ctxLimit * 0.97) - outReserve) / m_tokenScale) - toolsReserve;
     return hardPressure || savings * 3 > cacheRebuild;
 }
 
@@ -4066,8 +4073,9 @@ void LlamaAgentBackend::runCompletion()
     // estimateApiTokens() cubre el historial; en protocolo nativo el server
     // también renderiza los schemas de tools dentro del prompt. Incluirlos evita
     // el off-by-one observado con vLLM al quedar el historial justo bajo n_ctx.
-    const int estimatedInput = estimateApiTokens()
+    m_requestEstimate = estimateApiTokens()
         + (usingTextTools() ? 0 : toolSchemaTokensOf(buildToolSchemas()));
+    const int estimatedInput = qCeil(m_requestEstimate * m_tokenScale);
     const bool extendedReasoning = m_thinkingEnabled
         && (m_reasoningEffort == QLatin1String("xhigh")
             || m_reasoningEffort == QLatin1String("max"));
@@ -4319,10 +4327,14 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
                 "[turn] el server informó n_ctx=%1; ajusto la reserva de salida\n")
                                  .arg(m_ctxLimit));
         }
+        // El rechazo trae el tamaño real: aprenderlo antes de decidir qué compactar.
+        if (!ok && status == 400)
+            m_tokenScale = calibratedTokenScale(
+                m_tokenScale, promptTokensFromError(body), m_requestEstimate);
         auto payloadForKnownContext = [this](QJsonObject adjusted) {
             if (m_ctxLimit > 0) {
-                const int estimatedInput = estimateApiTokens()
-                    + (usingTextTools() ? 0 : toolSchemaTokensOf(buildToolSchemas()));
+                const int estimatedInput = qCeil(m_tokenScale * (estimateApiTokens()
+                    + (usingTextTools() ? 0 : toolSchemaTokensOf(buildToolSchemas()))));
                 const bool extendedReasoning = m_thinkingEnabled
                     && (m_reasoningEffort == QLatin1String("xhigh")
                         || m_reasoningEffort == QLatin1String("max"));
@@ -4648,7 +4660,10 @@ void LlamaAgentBackend::handleStreamData()
         const int used = usage.value(QStringLiteral("total_tokens")).toInt(-1);
         if (used >= 0) emit contextUsage(used, m_ctxLimit);
         const int promptTok = usage.value(QStringLiteral("prompt_tokens")).toInt(-1);
-        if (promptTok >= 0) m_lastPromptTokens = promptTok;
+        if (promptTok >= 0) {
+            m_lastPromptTokens = promptTok;
+            m_tokenScale = calibratedTokenScale(m_tokenScale, promptTok, m_requestEstimate);
+        }
         // Métricas reales de generación. `usage.completion_tokens` = tokens
         // generados (exacto). `timings` (llama.cpp) trae predicted_n/predicted_ms
         // → tiempo de generación puro, sin prompt-processing. Preferir timings.
@@ -10978,6 +10993,29 @@ int LlamaAgentBackend::contextLimitFromError(const QString &errorText)
         QRegularExpression::CaseInsensitiveOption);
     const QRegularExpressionMatch match = re.match(errorText);
     return match.hasMatch() ? match.captured(1).toInt() : 0;
+}
+
+int LlamaAgentBackend::promptTokensFromError(const QString &errorText)
+{
+    // Strata/Basalt: "prompt (37211 tokens)"; vLLM: "has/contains 30000 input tokens" o
+    // "(30000 in the messages"; QEngine: "resulted in 38867 tokens"; llama.cpp: "n_prompt_tokens":37211.
+    static const QRegularExpression re(
+        QStringLiteral("prompt \\(([0-9]+) tokens\\)|(?:has|contains) ([0-9]+) input tokens"
+                       "|resulted in ([0-9]+) tokens|\\(([0-9]+) in the messages|\"n_prompt_tokens\"\\s*:\\s*([0-9]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(errorText);
+    for (int i = 1; m.hasMatch() && i <= 5; ++i)
+        if (!m.captured(i).isEmpty()) return m.captured(i).toInt();
+    return 0;
+}
+
+double LlamaAgentBackend::calibratedTokenScale(double current, int actualTokens,
+                                               int estimatedTokens)
+{
+    // En pedidos chicos mandan el template y los fijos: no dicen nada del texto.
+    if (actualTokens <= 0 || estimatedTokens < 2000) return current;
+    const double ratio = qBound(1.0, double(actualTokens) / estimatedTokens, 1.8);
+    return ratio >= current ? ratio : current * 0.8 + ratio * 0.2;
 }
 
 int LlamaAgentBackend::allowedOutputFromError(const QString &errorText)

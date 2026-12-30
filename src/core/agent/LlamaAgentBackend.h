@@ -303,6 +303,11 @@ public:
     // Salida máxima que el server todavía admite según su 400 por exceso de
     // contexto (Strata y vLLM lo informan). 0 = el error no es de ese tipo.
     static int allowedOutputFromError(const QString &errorText);
+    // Tokens reales del prompt según un 400 por exceso de contexto. 0 = no lo dice.
+    static int promptTokensFromError(const QString &errorText);
+    // Factor real/estimado para el modelo en uso. Sube de inmediato (quedarse corto
+    // termina en un 400) y baja de a poco. Nunca es menor que 1.
+    static double calibratedTokenScale(double current, int actualTokens, int estimatedTokens);
 
     // Sección del system prompt sobre contexto del proyecto: entender el PORQUÉ
     // antes de tocar (no romper workarounds deliberados), revisar co-cambios por
@@ -393,6 +398,7 @@ public:
         applyCompaction(head, keepFrom, summary);
     }
     int compactStallForTest() const { return m_compactStall; }
+    double tokenScaleForTest() const { return m_tokenScale; }
     // Arrastre determinista de pedidos/requisitos/pendientes entre compactaciones
     // (pura: no toca estado). Ver el comentario en LlamaAgentBackend.cpp.
     static QJsonObject currentRequestToKeep(const QJsonArray &messages, int head,
@@ -825,6 +831,8 @@ private:
     qint64 m_compactionMs = 0;
     QElapsedTimer m_compactionTimer;
     int  m_lastPromptTokens = 0;
+    int  m_requestEstimate = 0;      // estimación (sin escalar) del último pedido enviado
+    double m_tokenScale = 1.0;       // tokens reales por token estimado (chars/4)
     QPointer<AuxiliaryInferenceWorker> m_auxiliaryInferenceWorker;
     QString m_consolidateJobId;
     QString m_consolidateCwd;

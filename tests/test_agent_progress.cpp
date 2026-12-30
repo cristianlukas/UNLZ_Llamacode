@@ -23,6 +23,7 @@ private slots:
     void differentEditsWithSameNoticeAreProgress();
     void commandVariantsReplanThenStop();
     void legitimateCommandSeriesKeepsGoing();
+    void realChangeAfterReplanEarnsAnotherWarning();
 };
 
 void AgentProgressTests::semanticVariantsCollapse()
@@ -292,6 +293,31 @@ void AgentProgressTests::commandVariantsReplanThenStop()
                         true, QStringLiteral("exit=0\n%1 'linea'\n").arg(400 - i), false);
     });
     QVERIFY2(range > 0 && range < 20, qPrintable(QString::number(range)));
+}
+
+// T52 v2 (Basalt, etapa 4): editó de verdad después del aviso y el turno se cortó
+// igual en la siguiente racha, sin segundo aviso.
+void AgentProgressTests::realChangeAfterReplanEarnsAnotherWarning()
+{
+    using G = AgentProgressGovernor;
+    const auto run = [](bool edits) {
+        G g({8, 16, 3, 4});
+        g.record("read_file", R"({"path":"a.py"})", true, "contenido", false);
+        int replans = 0;
+        for (int i = 1; i <= 100; ++i) {
+            const auto a = g.record("read_file", R"({"path":"a.py"})", true, "contenido", false).action;
+            if (a == G::Stop) return replans;
+            if (a != G::Replan) continue;
+            ++replans;
+            if (edits)
+                g.record("edit_file",
+                         QStringLiteral(R"({"path":"a.py","old_string":"v%1","new_string":"w%1"})").arg(i),
+                         true, "[editado 1 reemplazo(s) en a.py]", true);
+        }
+        return -1;   // nunca cortó
+    };
+    QCOMPARE(run(false), 1);   // sin cambios reales corta como siempre
+    QCOMPARE(run(true), 3);    // con cambios avisa de nuevo, pero termina
 }
 
 void AgentProgressTests::legitimateCommandSeriesKeepsGoing()

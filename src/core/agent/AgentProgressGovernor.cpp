@@ -30,6 +30,7 @@ void AgentProgressGovernor::reset(const QString &objective)
     m_credits = m_policy.initialCredits;
     m_stagnant = 0;
     m_replans = 0;
+    m_wroteSinceReplan = false;
     m_inBatch = false;
     m_batchReadCounted = false;
     m_lostRereads.clear();
@@ -202,6 +203,7 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         m_semanticSuccess.insert(d.semanticKey);
         if (isWrite) {
             m_exactWriteSuccess.insert(exactWriteTarget);
+            m_wroteSinceReplan = true;
             m_lostRereads.clear();
             // Hubo un cambio real: volver a medir o a probar es trabajo nuevo.
             m_shellSignatures.clear();
@@ -252,8 +254,11 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         d.action = Stop;
         d.reason = QStringLiteral("demasiados archivos distintos en un turno (%1): bucle de renombres")
                        .arg(m_exactWriteSuccess.size());
-    } else if (m_replans == 0 && (m_stagnant >= m_policy.replanAfter || m_credits <= 0)) {
+    } else if ((m_replans == 0 && (m_stagnant >= m_policy.replanAfter || m_credits <= 0))
+               || (m_replans > 0 && m_replans < kMaxReplans && m_wroteSinceReplan
+                   && m_stagnant >= m_policy.stopAfterReplan)) {
         ++m_replans;
+        m_wroteSinceReplan = false;
         m_stagnant = 0;
         m_credits = qMax(2, m_policy.initialCredits / 2);
         d.action = Replan;
