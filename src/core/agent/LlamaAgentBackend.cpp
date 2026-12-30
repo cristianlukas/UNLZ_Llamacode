@@ -1096,6 +1096,7 @@ const QString kCompactionNotePrefix = QStringLiteral("[Resumen del contexto prev
 // Separa el JSON del resumen del mapa de archivos, que se rehace en cada compactación.
 const QString kFileMapMarker = QStringLiteral("\n\n[Mapa de los archivos ya leídos");
 constexpr int kMaxSeenFiles = 80;
+constexpr int kShortReadLines = 120;   // un tramo así no cuenta como releer el archivo entero
 constexpr int kMaxCarriedRequestChars = 2000;
 constexpr int kMaxCarriedRequests = 20;
 
@@ -1555,6 +1556,24 @@ void LlamaAgentBackend::noteSeenFile(const QString &path)
     while (m_seenFiles.size() > kMaxSeenFiles) m_seenFiles.removeFirst();
 }
 
+// Tokens estimados que puede ocupar la conversación antes de que haya que resumir.
+int LlamaAgentBackend::compactionBudget() const
+{
+    const int outReserve = compactionOutputReserve(m_ctxLimit, m_tokenScaleKnown);
+    const int toolsReserve = usingTextTools() ? 0 : toolSchemaTokensOf(buildToolSchemas());
+    return qMax(256, int((int(m_ctxLimit * m_contextPolicy.compactionTrigger) - outReserve)
+                         / m_tokenScale) - toolsReserve);
+}
+
+// ¿Retener una relectura? `used` = lo ya releído sin escribir nada, `tokens` = lo que
+// ocuparía ésta, `capacity` = el lugar que deja libre un resumen (fijo: con el lugar del
+// momento, una conversación casi llena no dejaba leer nada). Los archivos enteros pueden usar
+// la mitad y los tramos cortos hasta 3/4. La primera relectura tras un cambio pasa siempre.
+bool LlamaAgentBackend::shouldHoldReread(int used, int tokens, int capacity, bool shortRange)
+{
+    return used > 0 && qint64(used + tokens) * 4 > qint64(capacity) * (shortRange ? 3 : 2);
+}
+
 // Decide si hay un tramo intermedio a compactar y devuelve [head, keepFrom).
 bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
 {
@@ -1575,8 +1594,7 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     // Todo lo de abajo se mide en tokens estimados: el límite real se pasa a esa
     // unidad con el factor aprendido del server. Con código, chars/4 queda corto y
     // el prompt llegaba a pasar n_ctx sin que se pidiera compactar (T52 v2).
-    const int budget = qMax(256, int((int(m_ctxLimit * m_contextPolicy.compactionTrigger)
-                                      - outReserve) / m_tokenScale) - toolsReserve);
+    const int budget = compactionBudget();
     if (budget <= 0) return false;
 
     if (estimateApiTokens() <= budget) return false;
@@ -2218,6 +2236,7 @@ void LlamaAgentBackend::ensureSession()
     m_messages.clear();
     m_deliveredReads.clear();
     m_readHistory.clear();
+    m_rereadTokens = 0;
     m_seenFiles.clear();
     m_checkpoints.clear();
     if (!m_msgQueue.isEmpty()) { m_msgQueue.clear(); emit queueChanged(); }
@@ -3692,6 +3711,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_turnRecovered = false;
     m_progressGovernor.reset(visibleTrimmed);
     m_readHistory.clear();
+    m_rereadTokens = 0;
     m_deliveredReads.clear();  // un pedido nuevo vuelve a recibir los archivos completos
     m_escalatedSigs.clear();
     if (!m_taskAutoApprove) {
@@ -7051,6 +7071,19 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                 args.value(QStringLiteral("command")).toString())
             || !changedPaths.isEmpty());
     const bool indexedExternalMutation = externalWrite && !changedPaths.isEmpty();
+    // Hubo un cambio en el proyecto (también por consola): se puede volver a leer. Ojo:
+    // changedPaths trae la ruta de cualquier tool, también la de read_file.
+    if (ok && name == QLatin1String("run_shell")) {
+        QStringList touched = changedPaths;
+        if (touched.isEmpty())
+            AgentLifecycle::inferShellMutationPaths(m_execCommand, m_cwd, &touched);
+        const QDir base(m_cwd);
+        for (const QString &path : std::as_const(touched))
+            if (!base.relativeFilePath(base.absoluteFilePath(path)).startsWith(QLatin1String("..")))
+                m_rereadTokens = 0;
+    } else if (ok && (result.value(QStringLiteral("isWrite")).toBool() || externalWrite)) {
+        m_rereadTokens = 0;
+    }
     if (ok && (nativeFileWrite || shellMutation || indexedExternalMutation)) {
         const QString reason = shellMutation ? QStringLiteral("run_shell")
             : (nativeFileWrite ? QStringLiteral("file_tool")
@@ -7154,6 +7187,37 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
         rereadAfterLoss = !prior.callId.isEmpty()
             && !toolResultStillVisible(m_apiMessages, prior.callId, prior.content);
     }
+    // Un resumen borró lo leído y el modelo vuelve a leer todo: el contexto se llena, se
+    // resume otra vez y nunca escribe (T53 v2: 205 lecturas y 1 escritura en una etapa).
+    // Avisarlo no alcanzó, así que la relectura tiene un tope hasta que haya un cambio.
+    const QString readResult = res;
+    if (rereadAfterLoss && m_contextPolicy.compaction && m_ctxLimit > 0) {
+        const QJsonObject args = QJsonDocument::fromJson(executedArgs.toUtf8()).object();
+        const int limit = args.value(QStringLiteral("limit")).toInt();
+        const int tokens = estimateTokens(budgetToolOutput(name, res));
+        if (shouldHoldReread(m_rereadTokens, tokens,
+                             int(compactionBudget() * (1.0 - m_contextPolicy.tailRatio)),
+                             limit > 0 && limit <= kShortReadLines)) {
+            const QString path = args.value(QStringLiteral("path")).toString();
+            res = QStringLiteral(
+                      "[Lectura retenida: ya leíste '%1' en este pedido y no cambió. Releíste unos "
+                      "%2 tokens sin escribir nada; si seguís, la conversación se llena y se vuelve "
+                      "a perder todo. Hacé AHORA un cambio con lo que ya tenés, aunque sea el "
+                      "primero de varios: después de guardarlo podés volver a leer. Si te falta un "
+                      "dato puntual, pedí sólo ese tramo con offset y limit de hasta %3 líneas. Si "
+                      "el pedido no necesita más cambios, respondé.]\n")
+                      .arg(path).arg(m_rereadTokens).arg(kShortReadLines)
+                  + fileOutline(path, res, 1200);
+            readKey.clear();            // lo entregado no es el archivo: sigue perdido
+            deliveredReadKey.clear();
+            AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("reread_held"),
+                                  {{QStringLiteral("path"), path},
+                                   {QStringLiteral("tokens"), tokens},
+                                   {QStringLiteral("reread"), m_rereadTokens}});
+        } else {
+            m_rereadTokens += tokens;
+        }
+    }
 
     // run_shell async: ya hay una tarjeta "en vivo" (onToolStarted) con la salida
     // streameada → finalizarla en vez de crear otra.
@@ -7243,7 +7307,8 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                                                           : contextResult});
     if (isWrite && ok) noteSeenFile(result.value(QStringLiteral("relPath")).toString());
     const AgentProgressGovernor::Decision progress = m_progressGovernor.record(
-        name, executedArgs, ok, res, isWrite || externalWrite, rereadAfterLoss);
+        name, executedArgs, ok, rereadAfterLoss ? readResult : res,
+        isWrite || externalWrite, rereadAfterLoss);
     if (progress.progress) ++m_progressEvents; else ++m_stagnationEvents;
     AgentEventLog::append(m_cwd, m_sessionId,
                           progress.progress ? QStringLiteral("progress")
@@ -10857,6 +10922,7 @@ void LlamaAgentBackend::endTaskSession()
     m_pendingDesktopLaunchTargets.clear();
     m_deliveredReads.clear();
     m_readHistory.clear();
+    m_rereadTokens = 0;
     m_seenFiles.clear();
     m_checkpoints.clear();
     if (!prev.isEmpty())
@@ -11526,6 +11592,7 @@ void LlamaAgentBackend::setCurrentSession(const QString &sessionId)
     m_transcriptMessages = {};
     m_deliveredReads.clear();
     m_readHistory.clear();
+    m_rereadTokens = 0;
     m_seenFiles.clear();
     m_checkpoints.clear();
     if (!m_msgQueue.isEmpty()) { m_msgQueue.clear(); emit queueChanged(); }

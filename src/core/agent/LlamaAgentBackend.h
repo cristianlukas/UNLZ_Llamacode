@@ -406,6 +406,7 @@ public:
                                             int keepFrom, int maxTokens);
     static QString mergeCompactionCarry(const QString &normalizedSummary,
                                         const QJsonArray &range, int dropped, int maxTokens = 0);
+    static bool shouldHoldReread(int used, int tokens, int capacity, bool shortRange);
     static QString fileOutline(const QString &path, const QString &content, int maxChars);
     static QString fileMap(const QStringList &paths, const QString &cwd, int maxChars);
     void noteSeenFileForTest(const QString &path) { noteSeenFile(path); }
@@ -1118,6 +1119,8 @@ private:
     // Todas las lecturas del pedido (ruta + huella + tramo), para reconocer una relectura
     // de algo que ya no está en la conversación.
     QHash<QString, DeliveredRead> m_readHistory;
+    int m_rereadTokens = 0;         // releído desde el último cambio guardado
+    int compactionBudget() const;
     // Archivos leídos o escritos en la sesión, del más viejo al más reciente.
     QStringList m_seenFiles;
     void noteSeenFile(const QString &path);

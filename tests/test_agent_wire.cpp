@@ -158,6 +158,7 @@ private slots:
     void compactionCarryStaysBoundedOverManyRounds();
     void compactionFreesRoomOrWaits();
     void compactionKeepsAMapOfReadFiles();
+    void rereadsAfterCompactionAreHeldUntilAWrite();
     void toolCallsPutThePathFirst();
     void cutToolCallIsNotExecuted();
     void compactionRejectsUnverifiedClosures();
@@ -2244,9 +2245,14 @@ struct CompactionRun {
     QString lastPrompt;
     QVariantMap efficiency;
     bool finished = false;
+    int turns = 0, held = 0, readsBeforeWrite = 0, mostSummariesWithoutWrite = 0;
+    bool readableAfterWrite = false;
 };
+// `reread`: el modelo vuelve a leer los doce archivos en ronda hasta que le retienen una
+// lectura; ahí escribe, relee uno y termina.
 static CompactionRun runWithCompaction(
-    const std::function<QPair<QByteArray, QByteArray>(const QJsonObject &, int)> &summaries)
+    const std::function<QPair<QByteArray, QByteArray>(const QJsonObject &, int)> &summaries,
+    bool reread = false)
 {
     CompactionRun run;
     QTemporaryDir cwd;
@@ -2290,6 +2296,41 @@ static CompactionRun runWithCompaction(
                 return;
             }
             run.lastPrompt = QString::fromUtf8(raw);
+            ++run.turns;
+            if (reread && toolTurns < 200) {
+                const QString last = body.value(QStringLiteral("messages")).toArray().last()
+                                         .toObject().value(QStringLiteral("content")).toString();
+                const QByteArray id = QByteArray::number(toolTurns);
+                QByteArray name = "read_file", args = "{\\\"path\\\":\\\"f"
+                    + QByteArray::number(toolTurns % 12) + ".txt\\\"}";
+                if (last.contains(QStringLiteral("Lectura retenida")) && run.held++ == 0) {
+                    run.readsBeforeWrite = toolTurns;
+                    run.mostSummariesWithoutWrite = int(run.summaryBodies.size());
+                    name = "write_file";
+                    args = "{\\\"path\\\":\\\"nuevo.txt\\\",\\\"content\\\":\\\"hecho\\\"}";
+                    toolTurns = 299;            // sigue la relectura de después del cambio
+                } else {
+                    ++toolTurns;
+                }
+                send("200 OK", "text/event-stream",
+                     "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"r" + id
+                     + "\",\"type\":\"function\",\"function\":{\"name\":\"" + name + "\",\"arguments\":\""
+                     + args + "\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n");
+                return;
+            }
+            if (reread && toolTurns == 299) {
+                ++toolTurns;
+                send("200 OK", "text/event-stream",
+                     "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"rf\","
+                     "\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":"
+                     "\"{\\\"path\\\":\\\"f1.txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                     "data: [DONE]\n\n");
+                return;
+            }
+            if (reread)
+                run.readableAfterWrite = body.value(QStringLiteral("messages")).toArray().last()
+                    .toObject().value(QStringLiteral("content")).toString()
+                    .contains(QStringLiteral("archivo 1, línea 3:"));
             if (toolTurns < 12) {
                 const QByteArray n = QByteArray::number(toolTurns++);
                 send("200 OK", "text/event-stream",
@@ -2315,11 +2356,36 @@ static CompactionRun runWithCompaction(
     backend.setEphemeralSessions(true);
     backend.start(ctx);
     QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    if (reread) backend.setApprovalPolicy(QStringLiteral("super"));
     backend.sendMessage(QStringLiteral("Leé los doce archivos y decí listo."));
     run.finished = QTest::qWaitFor([&]() { return finished.count() == 1; }, 15000);
     run.efficiency = backend.efficiencySummary();
     backend.stop();
     return run;
+}
+
+// T53 v2: tras cada resumen el modelo releía el proyecto entero, que volvía a llenar el
+// contexto y a resumirse, sin escribir nunca. La relectura tiene un tope hasta el próximo cambio.
+void AgentWireTests::rereadsAfterCompactionAreHeldUntilAWrite()
+{
+    using B = LlamaAgentBackend;
+    QVERIFY(!B::shouldHoldReread(0, 4000, 10000, false));
+    QVERIFY(!B::shouldHoldReread(4000, 1000, 10000, false));
+    QVERIFY(B::shouldHoldReread(4000, 1001, 10000, false));  // más de la mitad del lugar
+    QVERIFY(!B::shouldHoldReread(4000, 1001, 10000, true));  // un tramo corto todavía entra
+    QVERIFY(B::shouldHoldReread(7000, 501, 10000, true));
+    QVERIFY(!B::shouldHoldReread(0, 9000, 10000, false));    // la primera tras un cambio pasa
+
+    const CompactionRun run = runWithCompaction([](const QJsonObject &, int) {
+        return qMakePair(QByteArray("200 OK"), QByteArray(
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+            "\"{\\\"requirements\\\":[\\\"leer\\\"],\\\"pending\\\":[]}\"}}]}"));
+    }, true);
+    QVERIFY(run.finished);
+    QVERIFY2(run.held >= 1, qPrintable(QString::number(run.turns)));
+    QVERIFY2(run.readsBeforeWrite < 36, qPrintable(QString::number(run.readsBeforeWrite)));
+    QVERIFY(run.mostSummariesWithoutWrite >= 1);
+    QVERIFY(run.readableAfterWrite);                         // el que se retuvo (f1), ya disponible
 }
 
 // T52 v2: el resumen salía con 2048 tokens y sin decir si pensar; un modelo que razona
