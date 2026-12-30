@@ -161,6 +161,7 @@ private slots:
     void rereadsAfterCompactionAreHeldUntilAWrite();
     void toolCallsPutThePathFirst();
     void cutToolCallIsNotExecuted();
+    void codeRequestDoesNotCloseWithoutSavedTests();
     void compactionRejectsUnverifiedClosures();
     void compactionWithoutCarryKeepsSummaryUnchanged();
     void deterministicPruningDeduplicatesOnlyWorkingContext();
@@ -2133,6 +2134,78 @@ void AgentWireTests::cutToolCallIsNotExecuted()
     QVERIFY(!QFile::exists(cwd.path() + QStringLiteral("/a.py")));
     QVERIFY(turns >= 2);
     QVERIFY2(second.contains("NO se ejecut"), second.right(600).constData());
+}
+
+void AgentWireTests::codeRequestDoesNotCloseWithoutSavedTests()
+{
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    QVERIFY(QDir(cwd.path()).mkpath(QStringLiteral("tests")));
+    for (const QString &name : {QStringLiteral("a.py"), QStringLiteral("tests/test_a.py")}) {
+        QFile f(cwd.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x = 1\n");
+    }
+    // Escribe a.py, intenta cerrar, guarda una prueba e intenta cerrar sin correr nada.
+    const QList<QByteArray> script{"a.py", "", "tests/test_b.py", ""};
+    int turns = 0;
+    QList<QByteArray> bodies;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    connect(&server, &QTcpServer::newConnection, this, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &line : buf->left(headerEnd).split('\n'))
+                if (line.trimmed().toLower().startsWith("content-length:"))
+                    length = line.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QByteArray id = QByteArray::number(turns), file = script.value(turns++);
+            bodies.append(buf->mid(headerEnd + 4, length));
+            const QByteArray data = !file.isEmpty()
+                ? "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c" + id
+                      + "\",\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":"
+                        "\"{\\\"path\\\":\\\"" + file + "\\\",\\\"content\\\":\\\"y = " + id + "\\\"}\"}}]},"
+                        "\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"
+                : QByteArray("data: {\"choices\":[{\"delta\":{\"content\":\"Listo.\"},"
+                             "\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: "
+                        + QByteArray::number(data.size()) + "\r\nConnection: close\r\n\r\n" + data);
+            sock->disconnectFromHost();
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 65536;
+    ctx.externalEndpoint = true;
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.setApprovalPolicy(QStringLiteral("super"));
+    backend.sendMessage(QStringLiteral("Cambiá a.py."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 20000);
+    // 4 del guion + 2 cierres más: se le pide 3 veces y después se lo deja terminar.
+    QCOMPARE(turns, 6);
+    QVERIFY(!bodies.at(1).contains("Todavía no termines"));
+    QCOMPARE(bodies.at(2).count("Todavía no termines"), 1);
+    QVERIFY(bodies.at(2).contains("no quedó ninguna prueba guardada"));
+    QVERIFY(bodies.at(4).contains("no corriste el conjunto completo"));
+
+    // Apagado, o en un proyecto sin pruebas, cierra directo.
+    turns = 0;
+    bodies.clear();
+    backend.setRegressionGateEnabled(false);
+    backend.sendMessage(QStringLiteral("Cambiá a.py otra vez."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 2, 20000);
+    QCOMPARE(turns, 2);
 }
 
 // Un tokenizer que gasta más que chars/4 (código): el server informa el uso real y

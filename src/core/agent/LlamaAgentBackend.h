@@ -2,6 +2,7 @@
 #include <QDate>
 #include "IAgentBackend.h"
 #include "AgentProgressGovernor.h"
+#include "RegressionGate.h"
 #include "HarnessEventLog.h"
 #include "HarnessEffectLedger.h"
 #include "HarnessCapabilitySnapshot.h"
@@ -266,6 +267,8 @@ public:
     // aprobaciones a acciones que el guardrail fijo dejó pasar. Vacío = apagado.
     void setDecisionJudgeUrl(const QString &url) { m_decisionJudgeUrl = url.trimmed(); }
     QString decisionJudgeUrl() const { return m_decisionJudgeUrl; }
+    // Exigir pruebas guardadas y el conjunto completo en verde al cerrar un pedido de código.
+    void setRegressionGateEnabled(bool on) { m_regressionGateEnabled = on; }
     // ¿Corresponde consultar al juez para esta tool? (pura, para tests)
     static bool judgeAppliesTo(const QString &kind, bool alreadyGated, bool willAutoApprove,
                                const QString &approvalMode);
@@ -995,6 +998,8 @@ private:
     int m_quickToolTimeoutSec = 15;
     int m_execWatchdogSec = 15;
     AgentProgressGovernor m_progressGovernor;
+    RegressionGate m_regressionGate;
+    bool m_regressionGateEnabled = true;
     // Políticas del harness modular (defaults == comportamiento histórico).
     HarnessLoopModule m_loopPolicy;
     HarnessContextModule m_contextPolicy;

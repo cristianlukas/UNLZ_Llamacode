@@ -150,6 +150,7 @@ set(CORE_SOURCES
     src/core/agent/KnowledgePacket.cpp
     src/core/agent/AgentEfficiency.cpp
     src/core/agent/AgentProgressGovernor.cpp
+    src/core/agent/RegressionGate.cpp
     src/core/agent/DifficultyRouter.cpp
     src/core/agent/HybridPlanning.cpp
     src/core/agent/StructuredSourceView.cpp
@@ -293,6 +294,7 @@ set(HEADERS
     src/core/agent/HarnessSandbox.h
     src/core/agent/AgentRoomStore.h
     src/core/agent/ToolExecutionSafety.h
+    src/core/agent/RegressionGate.h
     src/core/agent/MemoryStore.h
     src/core/agent/ToolSurfaceRouter.h
     src/core/agent/GraphStore.h
@@ -778,6 +780,7 @@ if (BUILD_TESTS)
     add_lc_test(test_agent_context_budget tests/test_agent_context_budget.cpp)
     add_lc_test(test_agent_efficiency    tests/test_agent_efficiency.cpp)
     add_lc_test(test_agent_progress      tests/test_agent_progress.cpp)
+    add_lc_test(test_regression_gate     tests/test_regression_gate.cpp)
     add_lc_test(test_agent_rooms         tests/test_agent_rooms.cpp)
     add_lc_test(test_agent_project_dir   tests/test_agent_project_dir.cpp)
     add_lc_test(test_system_profiles    tests/test_system_profiles.cpp)

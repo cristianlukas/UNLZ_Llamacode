@@ -3712,6 +3712,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_progressGovernor.reset(visibleTrimmed);
     m_readHistory.clear();
     m_rereadTokens = 0;
+    m_regressionGate.reset();
     m_deliveredReads.clear();  // un pedido nuevo vuelve a recibir los archivos completos
     m_escalatedSigs.clear();
     if (!m_taskAutoApprove) {
@@ -5554,6 +5555,21 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             appendApiMessage(QJsonObject{
                 {QStringLiteral("role"), QStringLiteral("assistant")},
                 {QStringLiteral("content"), apiContent}});
+        const bool canTest = !m_disabledTools.contains(QStringLiteral("run_shell"))
+            && !m_disabledTools.contains(QStringLiteral("write_file"));
+        const QString nudge = m_regressionGateEnabled && canTest && !m_voiceMode
+            ? m_regressionGate.completionNudge(m_cwd) : QString();
+        if (!nudge.isEmpty()) {
+            closeAssistantBubble();
+            appendApiMessage(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                         {QStringLiteral("content"), nudge}});
+            emit logAppended(QStringLiteral("[pruebas] cierre retenido: %1\n")
+                                 .arg(nudge.section(QLatin1Char('\n'), 0, 0)));
+            AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("regression_gate"),
+                                  QJsonObject{{QStringLiteral("text"), nudge.left(400)}});
+            runCompletion();
+            return;
+        }
         finishTurn(QString());   // bubble ya tiene el texto; solo finalizar.
         return;
     }
@@ -7106,6 +7122,18 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
     if (name.startsWith(QLatin1String("desktop_")))
         emit desktopActivityChanged(false, name, m_execCommand);
     if (ok) ++m_toolOk; else ++m_toolFail;
+    if (ok && (isWrite || name == QLatin1String("run_shell"))) {
+        const bool existed = isWrite && result.value(QStringLiteral("existed"), true).toBool();
+        const QDir base(m_cwd);
+        QStringList touched = changedPaths;
+        if (!isWrite && touched.isEmpty())
+            AgentLifecycle::inferShellMutationPaths(m_execCommand, m_cwd, &touched);
+        for (const QString &path : std::as_const(touched))
+            m_regressionGate.noteChange(base.relativeFilePath(base.absoluteFilePath(path)), existed);
+    }
+    // Después de los cambios: "escribir && probar" en un mismo comando cuenta como probado.
+    if (name == QLatin1String("run_shell"))
+        m_regressionGate.noteCommand(m_execCommand, ok, res);
     const bool failureSpiral = recordToolOutcome(name, ok, isWrite || externalWrite, res);
     if (name.startsWith(QLatin1String("desktop_"))) {
         m_lastDesktopTool = name;
@@ -11028,6 +11056,7 @@ void LlamaAgentBackend::copyRuntimeConfigurationTo(LlamaAgentBackend *runtime) c
     runtime->m_mailAutoSend = m_mailAutoSend;
     runtime->m_hitlDestructive = m_hitlDestructive;
     runtime->m_decisionJudgeUrl = m_decisionJudgeUrl;
+    runtime->m_regressionGateEnabled = m_regressionGateEnabled;
     runtime->m_mcpToolsEnabled = m_mcpToolsEnabled;
     runtime->m_privacyModeEnabled = m_privacyModeEnabled;
     runtime->m_forceTextTools = m_forceTextTools;

@@ -7060,6 +7060,8 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
         cb->setMailAutoSend(m_mailAutoSend);
         cb->setHitlDestructive(m_hitlDestructive);
         cb->setDecisionJudgeUrl(decisionJudgeUrl());
+        cb->setRegressionGateEnabled(
+            readSetting(QStringLiteral("agent/regressionGate"), true).toBool());
         cb->setVisionAvailable(m_serverHasVision);
         cb->setForceTextTools(ToolCallingSupport::shouldForceTextTools(m_activeProfileToolSupport));
     }
