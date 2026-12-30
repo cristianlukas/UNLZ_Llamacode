@@ -191,6 +191,7 @@ private slots:
     void contextStatus_reportsPersistentIndex();
     void workStatus_reportsOtherSessions();
     void mutationGuard_detectsOpaqueShellAndDeclaredPaths();
+    void mutationGuard_infersOnlyClearShellPaths();
     void graphPacketAndDoctor_areExposedByTool();
     void memoryRetentionToolRejectsInvalidDaysAndAvoidsLegacyMirror();
     void memoryRecallToolRequiresBoundedTokenBudget();
@@ -1193,6 +1194,45 @@ void AgentToolsTests::mutationGuard_detectsOpaqueShellAndDeclaredPaths()
             {QStringLiteral("changed_paths"), QJsonArray{QStringLiteral("generated.txt")}}}}};
     QCOMPARE(AgentLifecycle::changedPathsFromToolInput(QStringLiteral("mcp_call_tool"), input),
              QStringList{QStringLiteral("generated.txt")});
+}
+
+void AgentToolsTests::mutationGuard_infersOnlyClearShellPaths()
+{
+    const QString cwd = QStringLiteral("/home/u/proj");
+    const auto infer = [&](const QString &command) {
+        QStringList paths;
+        return AgentLifecycle::inferShellMutationPaths(command, cwd, &paths)
+            ? QStringLiteral("ok:") + paths.join(QLatin1Char(',')) : QStringLiteral("no");
+    };
+    const QList<QPair<QString, QString>> clear{
+        {"echo hi > out.txt", "out.txt"},
+        {"cd corpus && printf '\\n' >> depo/a.py && python3 -m unittest 2>&1 | tail -5", "corpus/depo/a.py"},
+        {"cat > /tmp/demo.py <<'EOF'\nimport os\nprint(1 > 0)\nEOF\npython3 /tmp/demo.py; rm /tmp/demo.py", ""},
+        {"cat <<EOF > a.md\nhola\nEOF", "a.md"},
+        {"mkdir -p src/x && touch src/x/b.cpp", "src/x,src/x/b.cpp"},
+        {"cp a.txt b.txt && mv b.txt c.txt", "b.txt,c.txt"},
+        {"make > /dev/null 2>&1", ""},
+        {"echo x > /home/u/proj/z.txt", "z.txt"},
+        {"rm -rf build", "build"},
+    };
+    for (const auto &c : clear)
+        QVERIFY2(infer(c.first) == QStringLiteral("ok:") + c.second,
+                 qPrintable(c.first + QStringLiteral(" → ") + infer(c.first)));
+    const QStringList doubtful{
+        "echo x > $OUT", "rm *.txt", "echo x > \"$(cat f)\"", "echo x > /etc/hosts", "echo x > ../f",
+        "echo x > /tmp/../home/u/f", "rm /tmp/ajeno", "mv /tmp/ajeno a", "rm -rf .", "rm -rf /home/u/proj",
+        "git checkout -- a.txt", "sed -i s/a/b/ a.txt > log", "perl -i.bak -pe 1 a.txt > log",
+        "! rm a > log", "nice rm a > log", "command mv a b > log", "find . -delete > log",
+        "bash x.sh > log", "bash -c 'rm a' > log", "for f in a; do rm b; done", "(rm a)", "rm a &",
+        "cp -t dst a b", "cd $D && touch a", "echo `date` > a", "echo x > 'a",
+        "python3 -c \"open('a','w')\" > log",
+        "python3 -c \"open(os.path.join(d,'a'),'w')\" > log",
+        "cat > /tmp/w.py <<'EOF'\nopen('a','w').write('x')\nEOF\npython3 /tmp/w.py",
+        "cat > a <<EOF\n$(rm b)\nEOF", "cat > a <<EOF\nsin cierre",
+    };
+    for (const QString &command : doubtful)
+        QVERIFY2(infer(command) == QLatin1String("no"),
+                 qPrintable(command + QStringLiteral(" → ") + infer(command)));
 }
 
 void AgentToolsTests::graphPacketAndDoctor_areExposedByTool()

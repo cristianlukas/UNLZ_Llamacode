@@ -231,6 +231,12 @@ bool LlamaAgentBackend::shouldAutoContinueAfterLength(const QString &finishReaso
         && continuations < maxContinuations;
 }
 
+bool LlamaAgentBackend::outputWasCut(const QString &finishReason, int generated, int maxTokens)
+{
+    return finishReason.trimmed().compare(QStringLiteral("length"), Qt::CaseInsensitive) == 0
+        || (maxTokens > 0 && generated >= maxTokens);
+}
+
 bool LlamaAgentBackend::reasoningExhaustedOutput(const QString &finishReason,
                                                  const QString &content)
 {
@@ -1048,6 +1054,40 @@ int LlamaAgentBackend::pruneWorkingContext()
     return changed;
 }
 
+// JSON compacto con los campos que identifican la operación adelante. QJsonObject ordena
+// alfabéticamente: write_file viajaba como content, …, path; los modelos copian ese orden
+// y si la respuesta se cortaba en el contenido, la ruta no llegaba nunca.
+QString LlamaAgentBackend::keyFirstJson(const QJsonObject &object)
+{
+    static const QStringList first{QStringLiteral("path"), QStringLiteral("old_string"),
+                                   QStringLiteral("new_string"), QStringLiteral("command")};
+    QStringList keys;
+    for (const QString &k : first) if (object.contains(k)) keys << k;
+    for (const QString &k : object.keys()) if (!keys.contains(k)) keys << k;
+    const auto json = [](const QJsonValue &v) {
+        const QByteArray wrapped = QJsonDocument(QJsonArray{v}).toJson(QJsonDocument::Compact);
+        return QString::fromUtf8(wrapped.mid(1, wrapped.size() - 2));
+    };
+    QStringList parts;
+    for (const QString &k : std::as_const(keys))
+        parts << json(k) + QLatin1Char(':') + json(object.value(k));
+    return QLatin1Char('{') + parts.join(QLatin1Char(',')) + QLatin1Char('}');
+}
+
+QByteArray LlamaAgentBackend::payloadWire(const QJsonObject &payload)
+{
+    QByteArray wire = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    for (const QJsonValue &tool : payload.value(QStringLiteral("tools")).toArray()) {
+        const QJsonObject properties = tool.toObject().value(QStringLiteral("function")).toObject()
+            .value(QStringLiteral("parameters")).toObject()
+            .value(QStringLiteral("properties")).toObject();
+        const QByteArray sorted = QJsonDocument(properties).toJson(QJsonDocument::Compact);
+        const QByteArray wanted = keyFirstJson(properties).toUtf8();
+        if (sorted != wanted) wire.replace("\"properties\":" + sorted, "\"properties\":" + wanted);
+    }
+    return wire;
+}
+
 namespace {
 
 // Encabezado de la nota que deja applyCompaction. compactionNoteState lo usa para
@@ -1447,7 +1487,28 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     if (estimateApiTokens() <= budget) return false;
 
     head = compactionHead();                     // system[0] + primer pedido del usuario
-    const int tailBudget = int(budget * m_contextPolicy.tailRatio);  // margen de crecimiento
+    // tailRatio es el tamaño buscado DESPUÉS de compactar, con todo lo que queda fijo
+    // (head, pedido vigente y resumen). Antes medía sólo la cola: con lo fijo sumado se
+    // volvía al límite enseguida y del 33 al 80 % de los resúmenes liberaba <2.000 tokens.
+    int fixed = 0, noteTokens = 0;
+    for (int i = 0; i < n; ++i) {
+        const QJsonObject m = m_apiMessages.at(i).toObject();
+        if (i < head) fixed += msgTokensOf(m);
+        else if (!compactionNoteState(m).isEmpty()) noteTokens += msgTokensOf(m);
+    }
+    fixed += msgTokensOf(currentRequestToKeep(m_apiMessages, head, n, m_ctxLimit / 4));
+    fixed += qMax(noteTokens, compactionSummaryTokens(m_ctxLimit) / 2);
+    const int target = int(budget * m_contextPolicy.tailRatio);
+    int tailBudget = qMax(budget / 6, target - fixed);
+    // El último llamado con sus resultados queda textual si entra: el modelo todavía no
+    // lo usó, y resumirlo lo obligaba a volver a leer lo mismo.
+    int lastGroup = 0;
+    for (int i = n - 1; i >= head; --i) {
+        const QJsonObject m = m_apiMessages.at(i).toObject();
+        lastGroup += msgTokensOf(m);
+        if (m.value(QStringLiteral("role")).toString() != QLatin1String("tool")) break;
+    }
+    if (lastGroup <= target) tailBudget = qMax(tailBudget, lastGroup);
     int acc = 0; keepFrom = n;
     for (int i = n - 1; i >= head; --i) {
         acc += msgTokensOf(m_apiMessages[i].toObject());
@@ -1471,11 +1532,17 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
     const QJsonObject kept = currentRequestToKeep(m_apiMessages, head, keepFrom, m_ctxLimit / 4);
     if (!kept.isEmpty()) removable = qMax(0, removable - msgTokensOf(kept));
     const int current = estimateApiTokens();
-    const int expectedSummary = qMin(compactionSummaryTokens(m_ctxLimit), qMax(128, removable / 5));
+    // El resumen nuevo nunca es mucho más chico que el que reemplaza.
+    const int expectedSummary = qMax(noteTokens, qMin(compactionSummaryTokens(m_ctxLimit),
+                                                      qMax(128, removable / 5)));
     const int savings = qMax(0, removable - expectedSummary);
     const int cacheRebuild = qMax(current, m_lastPromptTokens);
     const bool hardPressure = current
         >= int((int(m_ctxLimit * 0.97) - outReserve) / m_tokenScale) - toolsReserve;
+    // Con poca ganancia sólo vale la pena si ya no queda lugar para responder.
+    if (savings < budget / 10
+        && current + toolsReserve < int((m_ctxLimit - outReserve / 2) / m_tokenScale))
+        return false;
     return hardPressure || savings * 3 > cacheRebuild;
 }
 
@@ -4040,7 +4107,7 @@ void LlamaAgentBackend::prefillWarmup()
     const QString url = m_ctx.serverBaseUrl + QStringLiteral("/v1/chat/completions");
     QNetworkRequest req((QUrl(url)));
     applyHeaders(req);
-    m_warmupReply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    m_warmupReply = m_nam->post(req, payloadWire(payload));
     emit logAppended(QStringLiteral("[warmup] prefill del prompt-cache (msgs=%1)\n")
                          .arg(wire.size()));
     qInfo().noquote() << QStringLiteral("[charla] warmup: prefill enviado (msgs=%1, url=%2)")
@@ -4360,7 +4427,8 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
 
     resetStreamState();
     m_streamIdleTimedOut = false;
-    m_reply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    m_requestMaxTokens = payload.value(QStringLiteral("max_tokens")).toInt();
+    m_reply = m_nam->post(req, payloadWire(payload));
     emit sessionsChanged();
     connect(m_reply, &QNetworkReply::readyRead, this, [this]() { handleStreamData(); });
     connect(m_reply, &QNetworkReply::finished, this,
@@ -5023,7 +5091,17 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
                     QJsonDocument(normalized).toJson(QJsonDocument::Compact));
             }
         }
-        if (perr.error != QJsonParseError::NoError && !argStr.trimmed().isEmpty()) {
+        // Hay servers que cierran solos el JSON de una respuesta cortada: parece válido,
+        // pero el contenido está incompleto y se escribiría un archivo por la mitad.
+        if (perr.error == QJsonParseError::NoError && i == idxs.last()
+            && outputWasCut(m_streamFinishReason, m_genTokens, m_requestMaxTokens)) {
+            emit logAppended(QStringLiteral(
+                "[turn] la respuesta llegó al tope de salida; no ejecuto el último tool_call\n"));
+            argStr = QString::fromUtf8(QJsonDocument(QJsonObject{
+                {QStringLiteral("_parse_error"), QStringLiteral("respuesta cortada por el tope de salida")},
+                {QStringLiteral("_raw_chars"), argStr.size()}
+            }).toJson(QJsonDocument::Compact));
+        } else if (perr.error != QJsonParseError::NoError && !argStr.trimmed().isEmpty()) {
             emit logAppended(QStringLiteral(
                 "[turn] tool_call con args JSON inválidos (%1, %2 chars) → saneado con _parse_error\n")
                 .arg(perr.errorString()).arg(argStr.size()));
@@ -5074,8 +5152,7 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             path = QDir::cleanPath(path);
             if (path.isEmpty()) path = QStringLiteral(".");
             args[QStringLiteral("path")] = path;
-            fn[QStringLiteral("arguments")] = QString::fromUtf8(
-                QJsonDocument(args).toJson(QJsonDocument::Compact));
+            fn[QStringLiteral("arguments")] = keyFirstJson(args);
             call[QStringLiteral("function")] = fn;
             calls.replace(i, call);
         }
@@ -5884,9 +5961,19 @@ void LlamaAgentBackend::processPendingCalls()
                                           {QStringLiteral("toolCallId"), id},
                                           {QStringLiteral("reason"), QStringLiteral("missing_args")},
                                           {QStringLiteral("missing"), QJsonArray::fromStringList(missing)}});
-        appendToolResult(id, name, QStringLiteral(
-            "[error: faltan argumentos requeridos para %1: %2]")
-            .arg(name, missing.join(QStringLiteral(", "))));
+        // Un tool_call cortado no es un olvido: decir "faltan argumentos" hacía que el
+        // modelo repitiera la misma escritura gigante.
+        const int sent = args.contains(QStringLiteral("_parse_error"))
+            ? args.value(QStringLiteral("_raw_chars")).toInt()
+            : args.value(QStringLiteral("content")).toString().size();
+        appendToolResult(id, name, args.contains(QStringLiteral("_parse_error")) || sent > 0
+            ? QStringLiteral("[error: el pedido a %1 llegó incompleto (%2 caracteres; faltan: %3) y NO "
+                             "se ejecutó. Poné primero la ruta. Si el contenido es largo no lo repitas "
+                             "entero: creá el archivo con la primera parte (hasta unas 120 líneas) y "
+                             "agregá el resto con edit_file en varios pasos.]")
+                  .arg(name).arg(sent).arg(missing.join(QStringLiteral(", ")))
+            : QStringLiteral("[error: faltan argumentos requeridos para %1: %2]")
+                  .arg(name, missing.join(QStringLiteral(", "))));
         processPendingCalls();
         return;
     }
@@ -6052,11 +6139,20 @@ void LlamaAgentBackend::processPendingCalls()
     if (shellCommand.isEmpty())
         shellCommand = mutationArgs.value(QStringLiteral("arguments")).toObject()
                            .value(QStringLiteral("command")).toString();
-    const bool shellMutation = (kind == QLatin1String("shell")
+    bool shellMutation = (kind == QLatin1String("shell")
                                 || guardTarget == QLatin1String("run_shell")
                                 || guardTarget == QLatin1String("shell"))
         && AgentLifecycle::shellCommandMayMutate(shellCommand);
     QStringList mutationPaths = AgentLifecycle::changedPathsFromToolInput(name, mutationArgs);
+    // Si el comando dice con claridad qué archivos toca, no hace falta que el modelo los
+    // repita. Ante cualquier duda se sigue exigiendo la declaración.
+    if (shellMutation && mutationPaths.isEmpty() && mutationArgs.value(QStringLiteral("changed_paths")).toArray().isEmpty()) {
+        QStringList inferred;
+        if (AgentLifecycle::inferShellMutationPaths(shellCommand, m_cwd, &inferred)) {
+            mutationPaths = inferred;
+            shellMutation = !inferred.isEmpty();
+        }
+    }
     // memory/graph son mutaciones internas conocidas: tienen una ruta estable
     // y también deben coordinarse, pero no se obliga al modelo a inventarla.
     if (name == QLatin1String("memory")

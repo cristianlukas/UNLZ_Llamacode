@@ -424,6 +424,10 @@ public:
     static int repeatedReasoningStart(const QString &text);
     static constexpr int kMaxReasoningLoopRetries = 2;
     // El modelo gastó todo max_tokens pensando y no llegó a responder.
+    // La respuesta terminó por el tope de salida, lo diga el server o se deduzca del uso.
+    static bool outputWasCut(const QString &finishReason, int generated, int maxTokens);
+    static QString keyFirstJson(const QJsonObject &object);
+    static QByteArray payloadWire(const QJsonObject &payload);
     static bool reasoningExhaustedOutput(const QString &finishReason, const QString &content);
     // Llamada a tool que el modelo escribió al final del razonamiento sin cerrarlo:
     // el servidor no la entrega como tool_call. Devuelve su texto, o vacío.
@@ -1038,6 +1042,7 @@ private:
     QString    m_streamBase;        // contenido del bubble al iniciar el stream (se le concatena)
     QString    m_streamContent;     // delta.content acumulado
     QString    m_streamReason;      // delta.reasoning_content acumulado
+    int        m_requestMaxTokens = 0; // max_tokens del request en curso
     QString    m_streamFinishReason; // choices[0].finish_reason del chunk final
     bool m_streamRepetitionDetected = false; // loop textual cortado durante generación
     bool m_streamReasoningLoopCut = false;   // el loop fue en el razonamiento, sin respuesta

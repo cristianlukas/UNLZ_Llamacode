@@ -156,6 +156,9 @@ private slots:
     void compactionKeepsCurrentRequestVerbatim();
     void compactionCarryMergesPreviousRequirementsAndPending();
     void compactionCarryStaysBoundedOverManyRounds();
+    void compactionFreesRoomOrWaits();
+    void toolCallsPutThePathFirst();
+    void cutToolCallIsNotExecuted();
     void compactionRejectsUnverifiedClosures();
     void compactionWithoutCarryKeepsSummaryUnchanged();
     void deterministicPruningDeduplicatesOnlyWorkingContext();
@@ -1936,6 +1939,129 @@ void AgentWireTests::tokenScale_learnsFromServer()
     QCOMPARE(B::compactionOutputReserve(36864, false), 9216);
     QCOMPARE(B::compactionOutputReserve(36864, true), 4608);
     QCOMPARE(B::compactionOutputReserve(8192, true), 2048);         // contexto chico: sin cambios
+}
+
+// Cada compactación tiene que dejar lugar de verdad: lo que queda (fijo + resumen + cola)
+// se mide completo, y no se compacta por una ganancia mínima.
+void AgentWireTests::compactionFreesRoomOrWaits()
+{
+    const auto history = [](int request, int turns) {
+        QJsonArray msgs{QJsonObject{{"role", "system"}, {"content", QString(4000, 'x')}},
+                        QJsonObject{{"role", "user"}, {"content", QString(request, 'p')},
+                                    {"_lc_user_turn", true}}};
+        for (int i = 0; i < turns; ++i) {
+            msgs.append(QJsonObject{{"role", "assistant"}, {"content", QString(2000, 'a')}});
+            msgs.append(QJsonObject{{"role", "user"}, {"content", QString(2000, 'b')}});
+        }
+        return msgs;
+    };
+    const auto keptChars = [](const QJsonArray &msgs, int head, int keepFrom) {
+        int chars = 0;
+        for (int i = 0; i < msgs.size(); ++i)
+            if (i < head || i >= keepFrom)
+                chars += msgs.at(i).toObject().value("content").toString().size();
+        return chars;
+    };
+    int head = 0, keepFrom = 0;
+    // Mismo umbral, con pedido chico y grande: lo que queda en total no crece con el pedido.
+    LlamaAgentBackend be;
+    be.setCtxLimitForTest(131072);
+    const QJsonArray small = history(400, 130), large = history(40000, 130);
+    be.setApiMessagesForTest(small);
+    QVERIFY(be.planCompactionForTest(head, keepFrom));
+    const int keptSmall = keptChars(small, head, keepFrom);
+    be.setApiMessagesForTest(large);
+    QVERIFY(be.planCompactionForTest(head, keepFrom));
+    const int keptLarge = keptChars(large, head, keepFrom);
+    QVERIFY2(keptLarge < keptSmall * 1.15,
+             qPrintable(QStringLiteral("%1 vs %2").arg(keptLarge).arg(keptSmall)));
+    QVERIFY(keepFrom < large.size());
+
+    // Casi todo es el pedido, que no se puede resumir: espera mientras quede lugar...
+    be.setApiMessagesForTest(history(240000, 15));
+    QVERIFY(!be.planCompactionForTest(head, keepFrom));
+    // ...y resume igual cuando ya no queda.
+    be.setApiMessagesForTest(history(440000, 15));
+    QVERIFY(be.planCompactionForTest(head, keepFrom));
+}
+
+void AgentWireTests::toolCallsPutThePathFirst()
+{
+    using B = LlamaAgentBackend;
+    const QJsonObject args{{"content", "a\"b\n"}, {"expected_sha256", "z"}, {"path", "x.py"}};
+    const QString json = B::keyFirstJson(args);
+    QVERIFY2(json.startsWith(QStringLiteral("{\"path\":\"x.py\",")), qPrintable(json));
+    QCOMPARE(QJsonDocument::fromJson(json.toUtf8()).object(), args);
+    QCOMPARE(B::keyFirstJson({}), QStringLiteral("{}"));
+
+    LlamaAgentBackend be;
+    const QJsonObject payload{{"model", "m"}, {"tools", be.toolSchemasForTest()}};
+    const QByteArray wire = B::payloadWire(payload);
+    QCOMPARE(QJsonDocument::fromJson(wire).object(), payload);   // mismo contenido, otro orden
+    const int tool = wire.indexOf("\"name\":\"write_file\"");
+    QVERIFY(tool > 0);
+    const int properties = wire.indexOf("\"properties\":{", tool);
+    QVERIFY2(wire.mid(properties, 24).startsWith("\"properties\":{\"path\""),
+             wire.mid(properties, 60).constData());
+}
+
+// El server puede cerrar solo el JSON de una respuesta cortada: parece válido, pero el
+// archivo quedaría escrito por la mitad.
+void AgentWireTests::cutToolCallIsNotExecuted()
+{
+    using B = LlamaAgentBackend;
+    QVERIFY(B::outputWasCut(QStringLiteral("length"), 10, 100));
+    QVERIFY(B::outputWasCut(QStringLiteral("tool_calls"), 100, 100));
+    QVERIFY(!B::outputWasCut(QStringLiteral("tool_calls"), 99, 100));
+    QVERIFY(!B::outputWasCut(QStringLiteral("stop"), 50, 0));
+
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    int turns = 0;
+    QByteArray second;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    connect(&server, &QTcpServer::newConnection, this, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &line : buf->left(headerEnd).split('\n'))
+                if (line.trimmed().toLower().startsWith("content-length:"))
+                    length = line.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QByteArray data = turns++ == 0
+                ? QByteArray("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c0\","
+                             "\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":"
+                             "\"{\\\"path\\\":\\\"a.py\\\",\\\"content\\\":\\\"x = \\\"}\"}}]},"
+                             "\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n")
+                : QByteArray("data: {\"choices\":[{\"delta\":{\"content\":\"Listo.\"},"
+                             "\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+            if (turns == 2) second = buf->mid(headerEnd + 4, length);
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: "
+                        + QByteArray::number(data.size()) + "\r\nConnection: close\r\n\r\n" + data);
+            sock->disconnectFromHost();
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 65536;
+    ctx.externalEndpoint = true;
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.sendMessage(QStringLiteral("Escribí a.py."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 20000);
+    QVERIFY(!QFile::exists(cwd.path() + QStringLiteral("/a.py")));
+    QVERIFY(turns >= 2);
+    QVERIFY2(second.contains("NO se ejecut"), second.right(600).constData());
 }
 
 // Un tokenizer que gasta más que chars/4 (código): el server informa el uso real y
