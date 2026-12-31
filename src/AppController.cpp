@@ -7062,6 +7062,8 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
         cb->setDecisionJudgeUrl(decisionJudgeUrl());
         cb->setRegressionGateEnabled(
             readSetting(QStringLiteral("agent/regressionGate"), true).toBool());
+        cb->setRequestReviewEnabled(
+            readSetting(QStringLiteral("agent/requestReview"), true).toBool());
         cb->setVisionAvailable(m_serverHasVision);
         cb->setForceTextTools(ToolCallingSupport::shouldForceTextTools(m_activeProfileToolSupport));
     }

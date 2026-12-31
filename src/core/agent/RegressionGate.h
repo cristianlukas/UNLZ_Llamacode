@@ -13,6 +13,8 @@ class RegressionGate
 {
 public:
     static constexpr int kMaxNudges = 3;
+    static constexpr int kMinReviewChars = 400;    // "cambiá el título" no necesita revisión
+    static constexpr int kMaxReviewChars = 8000;
 
     void reset();
     // Archivo escrito o editado con éxito. `existed`: ya estaba antes de esta escritura.
@@ -20,6 +22,10 @@ public:
     void noteCommand(const QString &command, bool ok, const QString &output);
     // Aviso para el modelo, o vacío si puede terminar. Cada aviso gasta uno de kMaxNudges.
     QString completionNudge(const QString &cwd);
+    // Última revisión contra el pedido textual, una sola vez por pedido y sólo si cambió
+    // código y el pedido es largo. Origen (T53 v2): con todas sus pruebas en verde el agente
+    // cerraba etapas que ignoraban una frase explícita ("`ajuste`, 0 si no hay").
+    QString requestReview(const QString &request);
 
     static bool isCodeFile(const QString &path);
     static bool isTestFile(const QString &path);
@@ -37,4 +43,5 @@ private:
     SuiteState m_suite = NotRun;
     int m_nudges = 0;
     bool m_askedForTests = false;
+    bool m_reviewed = false;
 };

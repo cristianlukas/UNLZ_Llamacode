@@ -269,6 +269,7 @@ public:
     QString decisionJudgeUrl() const { return m_decisionJudgeUrl; }
     // Exigir pruebas guardadas y el conjunto completo en verde al cerrar un pedido de código.
     void setRegressionGateEnabled(bool on) { m_regressionGateEnabled = on; }
+    void setRequestReviewEnabled(bool on) { m_requestReviewEnabled = on; }
     // ¿Corresponde consultar al juez para esta tool? (pura, para tests)
     static bool judgeAppliesTo(const QString &kind, bool alreadyGated, bool willAutoApprove,
                                const QString &approvalMode);
@@ -1011,6 +1012,8 @@ private:
     AgentProgressGovernor m_progressGovernor;
     RegressionGate m_regressionGate;
     bool m_regressionGateEnabled = true;
+    bool m_requestReviewEnabled = true;
+    QString m_turnRequest;   // pedido textual del turno, para la revisión final
     // Políticas del harness modular (defaults == comportamiento histórico).
     HarnessLoopModule m_loopPolicy;
     HarnessContextModule m_contextPolicy;

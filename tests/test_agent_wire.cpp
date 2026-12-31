@@ -2424,6 +2424,30 @@ void AgentWireTests::codeRequestDoesNotCloseWithoutSavedTests()
     backend.sendMessage(QStringLiteral("Cambiá a.py otra vez."));
     QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 2, 20000);
     QCOMPARE(turns, 2);
+
+    // Un pedido largo de código se revisa una vez contra su texto antes de cerrar.
+    const QString longRequest = QStringLiteral("Cambia a.py. Regla importante. ").repeated(20);
+    const auto restoreFile = [&]() {   // reescribir lo mismo no cuenta como cambio
+        QFile f(cwd.filePath(QStringLiteral("a.py")));
+        return f.open(QIODevice::WriteOnly) && f.write("x = 1\n") > 0;
+    };
+    QVERIFY(restoreFile());
+    turns = 0;
+    bodies.clear();
+    backend.sendMessage(longRequest);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 3, 20000);
+    QVERIFY(turns >= 3);
+    QCOMPARE(bodies.at(1).count("<pedido>"), 0);
+    QCOMPARE(bodies.at(2).count("<pedido>"), 1);
+    QCOMPARE(bodies.last().count("<pedido>"), 1);
+
+    turns = 0;
+    bodies.clear();
+    QVERIFY(restoreFile());
+    backend.setRequestReviewEnabled(false);
+    backend.sendMessage(longRequest + QStringLiteral("Otra."));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 4, 20000);
+    QCOMPARE(turns, 2);
 }
 
 // Un tokenizer que gasta más que chars/4 (código): el server informa el uso real y

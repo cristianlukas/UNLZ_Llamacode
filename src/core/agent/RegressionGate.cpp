@@ -155,3 +155,25 @@ QString RegressionGate::completionNudge(const QString &cwd)
                                "comprobando lo mismo.").arg(m_editedOldTests.join(QStringLiteral(", ")));
     return text;
 }
+
+QString RegressionGate::requestReview(const QString &request)
+{
+    const QString text = request.trimmed();
+    if (m_reviewed || m_changed.isEmpty() || text.size() < kMinReviewChars) return {};
+    m_reviewed = true;
+    // Un pedido enorme no puede ocupar el contexto que hace falta para corregir.
+    const bool cut = text.size() > kMaxReviewChars;
+    return QStringLiteral(
+               "Antes de terminar, compará lo que hiciste con el pedido, frase por frase. Éste es "
+               "el pedido textual%1:\n<pedido>\n%2\n</pedido>\n"
+               "Que tus pruebas pasen no alcanza: pueden repetir el mismo error. Por cada orden, "
+               "campo, valor y error que nombra el pedido, ejecutá el código y mirá la salida "
+               "real:\n"
+               "- los nombres son exactamente los pedidos;\n"
+               "- están todos los campos, también los que valen 0 o quedan vacíos, y no hay "
+               "ninguno que no se haya pedido;\n"
+               "- lo que tenía que seguir igual sigue igual.\n"
+               "Si algo no coincide, corregilo, agregá la prueba que lo habría detectado y corré "
+               "otra vez el conjunto completo. Si todo coincide, terminá.")
+        .arg(cut ? QStringLiteral(" (recortado)") : QString(), text.left(kMaxReviewChars));
+}

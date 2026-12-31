@@ -3812,6 +3812,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_readHistory.clear();
     m_rereadTokens = 0;
     m_regressionGate.reset();
+    m_turnRequest = visibleTrimmed;
     m_deliveredReads.clear();  // un pedido nuevo vuelve a recibir los archivos completos
     m_escalatedSigs.clear();
     if (!m_taskAutoApprove) {
@@ -5659,15 +5660,20 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
                 {QStringLiteral("content"), apiContent}});
         const bool canTest = !m_disabledTools.contains(QStringLiteral("run_shell"))
             && !m_disabledTools.contains(QStringLiteral("write_file"));
-        const QString nudge = m_regressionGateEnabled && canTest && !m_voiceMode
+        QString nudge = m_regressionGateEnabled && canTest && !m_voiceMode
             ? m_regressionGate.completionNudge(m_cwd) : QString();
+        const bool review = nudge.isEmpty() && m_requestReviewEnabled && canTest && !m_voiceMode;
+        if (review) nudge = m_regressionGate.requestReview(m_turnRequest);
         if (!nudge.isEmpty()) {
             closeAssistantBubble();
             appendApiMessage(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
                                          {QStringLiteral("content"), nudge}});
-            emit logAppended(QStringLiteral("[pruebas] cierre retenido: %1\n")
-                                 .arg(nudge.section(QLatin1Char('\n'), 0, 0)));
-            AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("regression_gate"),
+            emit logAppended(QStringLiteral("[%1] cierre retenido: %2\n")
+                                 .arg(review ? QStringLiteral("revisión") : QStringLiteral("pruebas"),
+                                      nudge.section(QLatin1Char('\n'), 0, 0)));
+            AgentEventLog::append(m_cwd, m_sessionId,
+                                  review ? QStringLiteral("request_review")
+                                         : QStringLiteral("regression_gate"),
                                   QJsonObject{{QStringLiteral("text"), nudge.left(400)}});
             runCompletion();
             return;
@@ -11325,6 +11331,7 @@ void LlamaAgentBackend::copyRuntimeConfigurationTo(LlamaAgentBackend *runtime) c
     runtime->m_hitlDestructive = m_hitlDestructive;
     runtime->m_decisionJudgeUrl = m_decisionJudgeUrl;
     runtime->m_regressionGateEnabled = m_regressionGateEnabled;
+    runtime->m_requestReviewEnabled = m_requestReviewEnabled;
     runtime->m_mcpToolsEnabled = m_mcpToolsEnabled;
     runtime->m_privacyModeEnabled = m_privacyModeEnabled;
     runtime->m_forceTextTools = m_forceTextTools;

@@ -13,6 +13,7 @@ private slots:
     void readsFailureFromOutput();
     void asksForSavedTestsThenForTheWholeSuite();
     void staysQuietWhenItDoesNotApply();
+    void reviewsLongCodeRequestsOnce();
 
 private:
     static void touch(const QTemporaryDir &dir, const QString &name)
@@ -123,6 +124,23 @@ void RegressionGateTests::staysQuietWhenItDoesNotApply()
     g.reset();
     g.noteChange(QStringLiteral("README.md"), true);
     QVERIFY(g.completionNudge(dir.path()).isEmpty());
+}
+
+void RegressionGateTests::reviewsLongCodeRequestsOnce()
+{
+    const QString request = QStringLiteral("Campo nuevo `ajuste` (0 si no hay). ").repeated(20);
+    RegressionGate g;
+    QVERIFY(g.requestReview(request).isEmpty());   // no cambió código
+    g.noteChange(QStringLiteral("a.py"), true);
+    QVERIFY(g.requestReview(QStringLiteral("Cambiá el título.")).isEmpty());
+    const QString ask = g.requestReview(request);
+    QVERIFY2(ask.contains(request.trimmed()), qPrintable(ask));
+    QVERIFY(g.requestReview(request).isEmpty());   // una sola vez
+    g.reset();
+    g.noteChange(QStringLiteral("a.py"), true);
+    const QString big = g.requestReview(QString(50000, QLatin1Char('x')));
+    QVERIFY(big.size() < RegressionGate::kMaxReviewChars + 2000);
+    QVERIFY(big.contains(QStringLiteral("(recortado)")));
 }
 
 QTEST_GUILESS_MAIN(RegressionGateTests)
