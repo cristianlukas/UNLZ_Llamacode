@@ -196,6 +196,7 @@ private slots:
     void tokenScale_learnsFromServer();
     void denseTokenizer_compactsBeforeOverflowing();
     void compactionSummaryDisablesThinkingAndRetriesWhenCut();
+    void quickSummaryReusesTheSentConversation();
     void compactionSummaryDropsUnsupportedFieldsOnReject();
     void compactionSummaryAsksAgainWhenModelKeepsWorking();
     void outputTokenReservation_expandsOnlyForExtendedReasoning();
@@ -2314,7 +2315,7 @@ void AgentWireTests::denseTokenizer_compactsBeforeOverflowing()
 // Lee doce archivos grandes hasta que hay que compactar. `summaries` contesta los pedidos
 // de resumen: recibe el body y devuelve {status, json}.
 struct CompactionRun {
-    QList<QJsonObject> summaryBodies;
+    QList<QJsonObject> summaryBodies, quickBodies, turnBodies;
     QString lastPrompt;
     QVariantMap efficiency;
     bool finished = false;
@@ -2325,7 +2326,7 @@ struct CompactionRun {
 // lectura; ahí escribe, relee uno y termina.
 static CompactionRun runWithCompaction(
     const std::function<QPair<QByteArray, QByteArray>(const QJsonObject &, int)> &summaries,
-    bool reread = false)
+    bool reread = false, const QByteArray &quickReply = {})
 {
     CompactionRun run;
     QTemporaryDir cwd;
@@ -2362,6 +2363,14 @@ static CompactionRun runWithCompaction(
                 send("200 OK", "application/json", "{\"choices\":[]}");
                 return;
             }
+            const QString lastAsk = body.value(QStringLiteral("messages")).toArray().last()
+                                        .toObject().value(QStringLiteral("content")).toString();
+            if (lastAsk.startsWith(QStringLiteral("[Control de LlamaCode: se llena"))) {
+                run.quickBodies.append(body);
+                send(quickReply.isEmpty() ? "500 Internal Server Error" : "200 OK",
+                     "application/json", quickReply.isEmpty() ? QByteArray("{}") : quickReply);
+                return;
+            }
             if (!body.value(QStringLiteral("stream")).toBool()) {
                 run.summaryBodies.append(body);
                 const auto reply = summaries(body, int(run.summaryBodies.size()));
@@ -2369,6 +2378,7 @@ static CompactionRun runWithCompaction(
                 return;
             }
             run.lastPrompt = QString::fromUtf8(raw);
+            run.turnBodies.append(body);
             ++run.turns;
             if (reread && toolTurns < 200) {
                 const QString last = body.value(QStringLiteral("messages")).toArray().last()
@@ -2491,6 +2501,60 @@ void AgentWireTests::compactionSummaryDisablesThinkingAndRetriesWhenCut()
     QVERIFY(run.lastPrompt.contains(QStringLiteral("RESUMEN_ENTERO")));
     QVERIFY(!run.lastPrompt.contains(QStringLiteral("RESUMEN_CORTADO")));
     QCOMPARE(run.efficiency.value(QStringLiteral("compactionFallbacks")).toInt(), 0);
+}
+
+// T53 v2: el resumen aparte hacía releer ~17k tokens cada vez. El rápido manda la misma
+// conversación más la consigna (el server ya la tiene leída) y, si no sirve, se pide aparte.
+void AgentWireTests::quickSummaryReusesTheSentConversation()
+{
+    const auto separate = [](const QJsonObject &, int) {
+        return qMakePair(QByteArray("200 OK"), QByteArray(
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+            "\"{\\\"goal\\\":\\\"RESUMEN_APARTE\\\"}\"}}]}"));
+    };
+    const CompactionRun run = runWithCompaction(separate, false,
+        "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+        "\"{\\\"goal\\\":\\\"RESUMEN_RAPIDO\\\"}\"}}]}");
+    QVERIFY(run.finished);
+    const int compactions = run.efficiency.value(QStringLiteral("compactions")).toInt();
+    QVERIFY(compactions >= 1);
+    QCOMPARE(run.quickBodies.size(), compactions);
+    QCOMPARE(run.efficiency.value(QStringLiteral("compactionsQuick")).toInt(), compactions);
+    QCOMPARE(run.summaryBodies.size(), 0);
+    QVERIFY(run.lastPrompt.contains(QStringLiteral("RESUMEN_RAPIDO")));
+
+    // Empieza exactamente igual que un turno ya enviado: eso es lo que aprovecha la caché.
+    const QJsonObject quick = run.quickBodies.first();
+    const QJsonArray asked = quick.value(QStringLiteral("messages")).toArray();
+    bool samePrefix = false;
+    for (const QJsonObject &turn : run.turnBodies) {
+        const QJsonArray sent = turn.value(QStringLiteral("messages")).toArray();
+        if (sent.size() < 4 || sent.size() >= asked.size()) continue;
+        bool same = true;
+        for (int i = 0; i < sent.size() && same; ++i) same = sent.at(i) == asked.at(i);
+        samePrefix |= same && turn.value(QStringLiteral("tools")) == quick.value(QStringLiteral("tools"))
+            && turn.value(QStringLiteral("chat_template_kwargs"))
+                   == quick.value(QStringLiteral("chat_template_kwargs"));
+    }
+    QVERIFY(samePrefix);
+    QCOMPARE(quick.value(QStringLiteral("stream")).toBool(true), false);
+    QCOMPARE(quick.value(QStringLiteral("reasoning_budget_tokens")).toInt(-1), 0);
+    QVERIFY(!quick.contains(QStringLiteral("stop")));
+
+    // Cortado o con otra cosa en vez del resumen: se pide aparte y no se insiste para siempre.
+    for (const QByteArray &bad : {QByteArray(
+             "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":"
+             "\"{\\\"goal\\\":\\\"RESUMEN_RAPIDO\\\"}\"}}]}"), QByteArray(
+             "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+             "\"RESUMEN_RAPIDO: sigo con f3.txt\"}}]}")}) {
+        const CompactionRun fallback = runWithCompaction(separate, false, bad);
+        QVERIFY(fallback.finished);
+        QVERIFY(fallback.quickBodies.size() >= 1 && fallback.quickBodies.size() <= 2);
+        QCOMPARE(fallback.efficiency.value(QStringLiteral("compactionsQuick")).toInt(), 0);
+        QCOMPARE(fallback.efficiency.value(QStringLiteral("compactionFallbacks")).toInt(), 0);
+        QVERIFY(fallback.lastPrompt.contains(QStringLiteral("RESUMEN_APARTE")));
+        QVERIFY(!fallback.lastPrompt.contains(QStringLiteral("RESUMEN_RAPIDO")));
+    }
 }
 
 // Un endpoint que rechaza los campos de razonamiento tiene que seguir pudiendo resumir.

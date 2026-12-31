@@ -792,10 +792,11 @@ private:
     int  estimateApiTokens() const;      // estimación de tokens del historial API
     int  estimateMessageTokens(const QJsonArray &messages) const;
     bool planCompaction(int &head, int &keepFrom) const;  // ¿hay tramo a compactar?
-    void startCompaction(int head, int keepFrom);         // dispara resumen (async)
+    void startCompaction(int head, int keepFrom, bool allowQuick = true);  // resumen (async)
+    QJsonObject quickSummaryPayload() const;   // resumen sobre lo que el server ya leyó
     static int compactionSummaryTokens(int contextLimit);
     void postCompactionRequest(const QJsonObject &payload, int head, int keepFrom,
-                               bool isRetry, const QString &partial);
+                               bool isRetry, const QString &partial, bool quick = false);
     void applyCompaction(int head, int keepFrom, const QString &summary); // reemplaza tramo
     int compactionHead() const;    // system + primer pedido real del usuario (no se compacta)
     void appendApiMessage(const QJsonObject &message);
@@ -840,6 +841,10 @@ private:
     qint64 m_contextPrunedTokens = 0;
     int  m_compactionCount = 0;
     int  m_compactionFallbacks = 0;
+    int  m_quickSummaries = 0;                 // resúmenes que reutilizaron la caché
+    int  m_quickSummaryMisses = 0;             // fallas seguidas (2 = no insistir)
+    QJsonObject m_sentPayload;                 // último pedido enviado al server
+    int  m_sentApiCount = 0;                   // m_apiMessages.size() en ese envío
     qint64 m_compactionMs = 0;
     QElapsedTimer m_compactionTimer;
     int  m_lastPromptTokens = 0;

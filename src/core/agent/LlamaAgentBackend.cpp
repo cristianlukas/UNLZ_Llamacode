@@ -1701,6 +1701,7 @@ void LlamaAgentBackend::applyCompaction(int head, int keepFrom, const QString &s
     for (int i = keepFrom; i < n; ++i) neu.append(m_apiMessages[i]);
 
     m_apiMessages = neu;
+    m_sentPayload = {};                          // ya no es el comienzo de esta conversación
     const int after = estimateApiTokens();
     m_contextPrunedTokens += qMax(0, before - after);
     // Anti-loop: si el resumen no redujo tokens de forma apreciable (el tramo
@@ -1722,10 +1723,91 @@ void LlamaAgentBackend::applyCompaction(int head, int keepFrom, const QString &s
                         m_contextPrunedTokens, m_contextPrunedMessages);
 }
 
+static const QString kSummaryFormat = QStringLiteral(
+    "UN objeto JSON "
+    "válido y compacto con estas claves: goal:string, requirements:string[], "
+    "pending:string[], completed:string[], "
+    "decisions:string[], artifacts:[{path:string,change:string,verified:bool}], "
+    "failed_approaches:string[], open_questions:string[], next_action:string, "
+    "evidence:string[]. requirements = TODOS los requisitos y restricciones que "
+    "pidió el usuario, con sus palabras, también los que agregó después del "
+    "pedido inicial. pending = TODAS las subtareas pedidas que todavía no están "
+    "hechas y verificadas; no omitas ninguna aunque parezca menor y no la pases a "
+    "completed sin evidencia. Si el tramo trae un resumen anterior, conservá sus "
+    "requirements y sus pending abiertos. Preservá rutas, cambios no "
+    "verificados, resultados de tests/build y errores todavía relevantes. Omití "
+    "salidas repetidas y detalles ya cerrados. No inventes. Respondé sólo JSON.");
+
+// Resumen rápido: el último pedido enviado, lo que se agregó después y la consigna al final.
+// El server ya tiene leído ese comienzo, así que sólo procesa lo nuevo (T53 v2: 9,5 s → 0,2 s
+// de lectura por resumen). Vacío = no conviene o no entra; se pide aparte como siempre.
+QJsonObject LlamaAgentBackend::quickSummaryPayload() const
+{
+    // Tras un overflow la estimación no es confiable; con dos fallas seguidas no se insiste.
+    if (m_sentPayload.isEmpty() || m_quickSummaryMisses >= 2 || m_contextRecoveries > 0
+        || m_ctxLimit <= 0)
+        return {};
+    QJsonArray messages = m_sentPayload.value(QStringLiteral("messages")).toArray();
+    const int offset = messages.size() - m_sentApiCount;   // el modo texto puede anteponer un system
+    if (offset < 0 || offset > 1 || m_apiMessages.size() < m_sentApiCount) return {};
+    // ¿Sigue siendo la misma conversación? La poda sólo toca resultados y argumentos.
+    for (int i = 0; i < m_sentApiCount; ++i) {
+        const QJsonObject now = m_apiMessages.at(i).toObject();
+        const QJsonObject sent = messages.at(i + offset).toObject();
+        const QString role = now.value(QStringLiteral("role")).toString();
+        if (role != sent.value(QStringLiteral("role")).toString()
+            || now.value(QStringLiteral("tool_call_id")) != sent.value(QStringLiteral("tool_call_id")))
+            return {};
+        if (role == QLatin1String("user") && now.value(QStringLiteral("content")).isString()
+            && now.value(QStringLiteral("content")) != sent.value(QStringLiteral("content")))
+            return {};
+    }
+    for (int i = m_sentApiCount; i < m_apiMessages.size(); ++i) messages.append(m_apiMessages.at(i));
+    messages = sanitizeApiMessagesForWire(messages, m_ctx.modelId);
+    messages.append(QJsonObject{
+        {QStringLiteral("role"), QStringLiteral("user")},
+        {QStringLiteral("content"), QStringLiteral(
+             "[Control de LlamaCode: se llena el contexto. Pausá el trabajo: no llames "
+             "herramientas ni sigas la tarea en esta respuesta. Convertí TODA la conversación "
+             "anterior en ") + kSummaryFormat + QLatin1Char(']')}});
+
+    QJsonObject payload = m_sentPayload;
+    const int prompt = qCeil((estimateMessageTokens(messages)
+        + toolSchemaTokensOf(payload.value(QStringLiteral("tools")).toArray())) * m_tokenScale);
+    const int wanted = compactionSummaryTokens(m_ctxLimit);
+    const int room = int(m_ctxLimit * 0.98) - prompt;
+    if (room < wanted / 2) return {};
+    payload[QStringLiteral("messages")] = messages;
+    payload[QStringLiteral("stream")] = false;
+    payload[QStringLiteral("temperature")] = 0.2;
+    payload[QStringLiteral("max_tokens")] = qMin(wanted, room);
+    if (payload.contains(QStringLiteral("tools")))
+        payload[QStringLiteral("tool_choice")] = QStringLiteral("none");
+    for (const char *key : {"stream_options", "parallel_tool_calls", "parse_tool_calls", "stop"})
+        payload.remove(QLatin1String(key));
+    // La plantilla queda igual que en el turno (cambiarla podría invalidar la caché);
+    // lo que se apaga es el presupuesto para razonar.
+    ReasoningWire::insertBudget(payload, 0);
+    return payload;
+}
+
 // Dispara el request de resumen del tramo [head, keepFrom). Al completar,
 // aplica la compactación y reanuda el turno (runCompletion).
-void LlamaAgentBackend::startCompaction(int head, int keepFrom)
+void LlamaAgentBackend::startCompaction(int head, int keepFrom, bool allowQuick)
 {
+    if (!m_compacting) m_compactionTimer.start();
+    m_compacting = true;
+    if (allowQuick) {
+        const QJsonObject quick = quickSummaryPayload();
+        if (!quick.isEmpty()) {
+            emit logAppended(QStringLiteral("[compactando contexto vía modelo: resumiendo %1 "
+                                            "mensajes, sin volver a leer la conversación…]\n")
+                                 .arg(keepFrom - head));
+            postCompactionRequest(quick, head, keepFrom, false, QString(), true);
+            return;
+        }
+    }
+
     QString convo;
     for (int i = head; i < keepFrom; ++i)
         convo += serializeMsgForSummary(m_apiMessages[i].toObject());
@@ -1737,19 +1819,7 @@ void LlamaAgentBackend::startCompaction(int head, int keepFrom)
         "devolvé ahora el objeto JSON con el resumen, y nada más.");
 
     const QString sys = QStringLiteral(
-        "Sos un compactador de memoria de trabajo. Convertí el tramo en UN objeto JSON "
-        "válido y compacto con estas claves: goal:string, requirements:string[], "
-        "pending:string[], completed:string[], "
-        "decisions:string[], artifacts:[{path:string,change:string,verified:bool}], "
-        "failed_approaches:string[], open_questions:string[], next_action:string, "
-        "evidence:string[]. requirements = TODOS los requisitos y restricciones que "
-        "pidió el usuario, con sus palabras, también los que agregó después del "
-        "pedido inicial. pending = TODAS las subtareas pedidas que todavía no están "
-        "hechas y verificadas; no omitas ninguna aunque parezca menor y no la pases a "
-        "completed sin evidencia. Si el tramo trae un resumen anterior, conservá sus "
-        "requirements y sus pending abiertos. Preservá rutas, cambios no "
-        "verificados, resultados de tests/build y errores todavía relevantes. Omití "
-        "salidas repetidas y detalles ya cerrados. No inventes. Respondé sólo JSON.");
+        "Sos un compactador de memoria de trabajo. Convertí el tramo en ") + kSummaryFormat;
 
     QJsonObject payload{
         {QStringLiteral("model"), m_ctx.modelId.isEmpty() ? QStringLiteral("local") : m_ctx.modelId},
@@ -1767,8 +1837,6 @@ void LlamaAgentBackend::startCompaction(int head, int keepFrom)
     payload.insert(QStringLiteral("chat_template_kwargs"),
                    thinkingTemplateKwargs(false, m_thinkingLeakGuard, m_reasoningEffort));
 
-    m_compacting = true;
-    m_compactionTimer.start();
     emit logAppended(QStringLiteral("[compactando contexto vía modelo: resumiendo %1 mensajes…]\n")
                          .arg(keepFrom - head));
     postCompactionRequest(payload, head, keepFrom, false, QString());
@@ -1785,16 +1853,17 @@ int LlamaAgentBackend::compactionSummaryTokens(int contextLimit)
 // razonamiento si el endpoint los rechaza, o exigiendo JSON si el modelo contestó con otra
 // cosa (5xx del parser o vacío). `partial` guarda lo mejor del primer intento.
 void LlamaAgentBackend::postCompactionRequest(const QJsonObject &payload, int head, int keepFrom,
-                                              bool isRetry, const QString &partial)
+                                              bool isRetry, const QString &partial, bool quick)
 {
     const QString url = m_ctx.serverBaseUrl + QStringLiteral("/v1/chat/completions");
     QNetworkRequest req((QUrl(url)));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
     applyHeaders(req);
 
-    m_compactReply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    // Mismo armado que el turno: con los schemas en otro orden, el prefijo no coincidiría.
+    m_compactReply = m_nam->post(req, payloadWire(payload));
     connect(m_compactReply, &QNetworkReply::finished, this,
-            [this, payload, head, keepFrom, isRetry, partial]() {
+            [this, payload, head, keepFrom, isRetry, partial, quick]() {
         QNetworkReply *r = m_compactReply;
         if (!r) return;                          // abortado por cancel/stop
         m_compactReply = nullptr;
@@ -1810,6 +1879,23 @@ void LlamaAgentBackend::postCompactionRequest(const QJsonObject &payload, int he
                                                .value(QStringLiteral("content")).toString());
         }
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (quick) {
+            const QJsonObject parsed =
+                QJsonDocument::fromJson(normalizeCompactionSummary(summary).toUtf8()).object();
+            const bool usable = !cut && (parsed.contains(QStringLiteral("goal"))
+                                         || parsed.contains(QStringLiteral("requirements"))
+                                         || parsed.contains(QStringLiteral("pending")));
+            if (usable) {
+                ++m_quickSummaries;
+                m_quickSummaryMisses = 0;
+            } else if (m_running) {
+                ++m_quickSummaryMisses;
+                emit logAppended(QStringLiteral(
+                    "[compactación: el resumen rápido no sirvió (HTTP %1); lo pido aparte]\n").arg(status));
+                startCompaction(head, keepFrom, false);
+                return;
+            }
+        }
         const bool rejected = status == 400 || status == 422;
         const bool notSummary = status >= 500 || (status == 200 && summary.trimmed().isEmpty());
         if (m_running && !isRetry && (cut || rejected || notSummary)) {
@@ -2232,6 +2318,8 @@ void LlamaAgentBackend::ensureSession()
     m_contextPrunedTokens = 0;
     m_compactionCount = 0;
     m_compactionFallbacks = 0;
+    m_quickSummaries = 0;
+    m_quickSummaryMisses = 0;
     m_compactionMs = 0;
     m_messages.clear();
     m_deliveredReads.clear();
@@ -3738,6 +3826,7 @@ QVariantMap LlamaAgentBackend::efficiencySummary() const
     QVariantMap out = AgentEfficiency::summarize(m_efficiencyRequests);
     out[QStringLiteral("compactions")] = m_compactionCount;
     out[QStringLiteral("compactionFallbacks")] = m_compactionFallbacks;
+    out[QStringLiteral("compactionsQuick")] = m_quickSummaries;
     out[QStringLiteral("compactionMs")] = static_cast<double>(m_compactionMs);
     return out;
 }
@@ -4550,6 +4639,8 @@ void LlamaAgentBackend::postCompletionRequest(QJsonObject payload, CompletionMod
     resetStreamState();
     m_streamIdleTimedOut = false;
     m_requestMaxTokens = payload.value(QStringLiteral("max_tokens")).toInt();
+    m_sentPayload = mode == NativeCompat ? QJsonObject() : payload;
+    m_sentApiCount = m_apiMessages.size();
     m_reply = m_nam->post(req, payloadWire(payload));
     emit sessionsChanged();
     connect(m_reply, &QNetworkReply::readyRead, this, [this]() { handleStreamData(); });
