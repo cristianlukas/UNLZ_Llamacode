@@ -63,6 +63,10 @@ QtObject {
               && systemSettings.indexOf('text: "min"') > 0
               && systemSettings.indexOf("App.proactiveNotificationMaxPer24h = parsed") > 0
               && systemSettings.indexOf("App.proactiveNotificationCooldownMinutes = parsed") > 0
+              && systemSettings.indexOf("App.mutedAlertTopics") > 0
+              && systemSettings.indexOf("App.unmuteAlertTopic(") > 0
+              && systemSettings.indexOf("App.muteAlertTopic(") > 0
+              && agent.indexOf("App.handleAlertMuteCommand(text)") > 0
               && systemSettings.indexOf("id: proactiveQuietHoursStart") > 0
               && systemSettings.indexOf("id: proactiveQuietHoursEnd") > 0
               && systemSettings.indexOf("App.proactiveQuietHoursEnabled = checked") > 0

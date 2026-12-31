@@ -42,6 +42,8 @@ public:
     // are exposed only to this explicit permission catalog, never to job cards.
     Q_INVOKABLE QVariantList sourceGrantCatalog() const;
     Q_INVOKABLE QVariantList jobs(int limit = 100) const;
+    // Análisis de sólo lectura todavía sin terminar en responsabilidades activas.
+    int pendingAnalysisCount() const;
     // Returns only original evidence for a completed, currently authorized,
     // retained read-only job. It deliberately excludes model output and URIs.
     QVariantMap personalMemoryEvidence(const QString &jobId) const;

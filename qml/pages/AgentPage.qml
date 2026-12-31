@@ -209,7 +209,19 @@ Item {
         root.mentionStart = -1
         mentionPopup.close()
     }
+    // Respuesta local a "no me avises más de X"; no gasta un turno del agente.
+    property string alertMuteReply: ""
+    Timer { id: alertMuteReplyTimer; interval: 12000; onTriggered: root.alertMuteReply = "" }
+    function takeAlertMuteCommand(text, attachments) {
+        const reply = attachments.length === 0 ? App.handleAlertMuteCommand(text) : ""
+        if (reply.length === 0) return false
+        root.alertMuteReply = reply
+        alertMuteReplyTimer.restart()
+        agentInput.text = ""
+        return true
+    }
     function sendAgentNow(text, attachments) {
+        if (takeAlertMuteCommand(text, attachments)) return
         if (attachments.length > 0)
             App.sendToAgentWithAttachments(text, attachments)
         else
@@ -223,6 +235,7 @@ Item {
     function agentSend() {
         const t = agentInput.text.trim()
         if (t.length === 0 && root.agentAttachments.length === 0) return
+        if (takeAlertMuteCommand(t, root.agentAttachments)) return
         const recommendation = App.profileManager.recommendAgentProfile(t, App.activeAgentProfileId)
         if (recommendation && recommendation.kind
                 && recommendation.kind !== root.lastProfileSuggestionKind) {
@@ -5425,6 +5438,15 @@ Item {
                             }
                         }
                     }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: root.alertMuteReply.length > 0
+                    text: root.alertMuteReply
+                    color: Theme.textSecondary
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
                 }
 
                 // Chips de adjuntos pendientes.

@@ -40,6 +40,7 @@ private slots:
     void evidenceLinksRequireSafeHttps();
     void fansOutOnlyToResponsibilitiesWithExactSourceGrants();
     void priorityTriageRanksExplicitDueDatesWithExplanation();
+    void claimsSeriousLookingEventsFirst();
     void dateProvenanceRequiresAnExplicitAuthorizedDueSource();
     void scheduledTriggersRequireGrantAndDeduplicateByLocalDay();
     void cronTriggersValidateGrantAndCatchUpOnce();
@@ -1086,6 +1087,52 @@ void ProactiveCoordinatorTests::fansOutOnlyToResponsibilitiesWithExactSourceGran
                  .value(QStringLiteral("title")).toString(), QStringLiteral("Presentar informe"));
     QCOMPARE(claimed.value(QStringLiteral("responsibility")).toMap()
                  .value(QStringLiteral("title")).toString(), QStringLiteral("Seguimiento local"));
+}
+
+void ProactiveCoordinatorTests::claimsSeriousLookingEventsFirst()
+{
+    ProactiveCoordinator coordinator(databasePath());
+    QVERIFY(coordinator.setGloballyEnabled(true));
+    QVERIFY(!coordinator.createResponsibility({
+        {QStringLiteral("title"), QStringLiteral("Orden por gravedad")},
+        {QStringLiteral("objective"), QStringLiteral("Analizar recordatorios.")},
+        {QStringLiteral("mode"), QStringLiteral("bounded")},
+        {QStringLiteral("sources"), QVariantList{QVariantMap{
+            {QStringLiteral("sourceId"), QStringLiteral("local-reminders")},
+            {QStringLiteral("type"), QStringLiteral("local")},
+            {QStringLiteral("accountId"), QStringLiteral("local")},
+            {QStringLiteral("resourceId"), QStringLiteral("")},
+            {QStringLiteral("enabled"), true},
+            {QStringLiteral("authorized"), true}}}}})
+                 .value(QStringLiteral("id")).toString().isEmpty());
+    const QStringList arrival{QStringLiteral("Regar las plantas"), QStringLiteral("Leer la revista"),
+                              QStringLiteral("Tomar la medicación")};
+    for (const QString &title : arrival) {
+        const QVariantList accepted = coordinator.ingestAuthorizedEvent({
+            {QStringLiteral("sourceId"), QStringLiteral("local-reminders")},
+            {QStringLiteral("accountId"), QStringLiteral("local")},
+            {QStringLiteral("resourceId"), QStringLiteral("")},
+            {QStringLiteral("dedupeKey"), title},
+            {QStringLiteral("kind"), QStringLiteral("local.reminder_due")},
+            {QStringLiteral("actionClass"), QStringLiteral("local_analysis")},
+            {QStringLiteral("evidence"), QVariantMap{{QStringLiteral("title"), title}}}});
+        QCOMPARE(accepted.size(), 1);
+        QVERIFY(accepted.first().toMap().value(QStringLiteral("ok")).toBool());
+        QTest::qWait(2);   // created_at_ms distinto: a igual rango decide la antigüedad
+    }
+    QCOMPARE(coordinator.pendingAnalysisCount(), 3);
+    QStringList claimed;
+    for (int i = 0; i < arrival.size(); ++i) {
+        const QVariantMap job = coordinator.claimNextJob(QStringLiteral("orden"), 60000);
+        claimed << job.value(QStringLiteral("event")).toMap().value(QStringLiteral("evidence"))
+                       .toMap().value(QStringLiteral("title")).toString();
+        QCOMPARE(coordinator.pendingAnalysisCount(), 3 - i);
+        // Sin detalle a propósito: antes el cierre fallaba (NULL en columna NOT NULL).
+        QVERIFY(coordinator.finishJob(job.value(QStringLiteral("id")).toString(),
+                                      job.value(QStringLiteral("leaseToken")).toString(), true));
+    }
+    QCOMPARE(claimed, (QStringList{arrival.at(2), arrival.at(0), arrival.at(1)}));
+    QCOMPARE(coordinator.pendingAnalysisCount(), 0);
 }
 
 void ProactiveCoordinatorTests::priorityTriageRanksExplicitDueDatesWithExplanation()

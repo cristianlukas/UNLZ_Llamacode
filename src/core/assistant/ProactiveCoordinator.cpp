@@ -1,4 +1,5 @@
 #include "ProactiveCoordinator.h"
+#include "ProactiveAlertPolicy.h"
 
 #include "core/tasks/CronSchedule.h"
 #include "ProactiveLocalSources.h"
@@ -994,6 +995,19 @@ QVariantList ProactiveCoordinator::jobs(int limit) const
             > b.value(QStringLiteral("createdAtMs")).toLongLong();
     });
     return result;
+}
+
+int ProactiveCoordinator::pendingAnalysisCount() const
+{
+    if (!m_ready) return 0;
+    QSqlQuery query(m_db);
+    if (!query.exec(QStringLiteral(
+            "SELECT COUNT(*) FROM jobs j JOIN responsibilities r ON r.id=j.responsibility_id "
+            "WHERE j.state IN ('queued','running') AND r.state='active' AND r.mode='bounded' "
+            "AND j.action_class IN ('read_only','local_analysis')"))
+        || !query.next())
+        return 0;
+    return query.value(0).toInt();
 }
 
 QVariantMap ProactiveCoordinator::personalMemoryEvidence(const QString &rawJobId) const
@@ -2641,6 +2655,7 @@ QVariantMap ProactiveCoordinator::claimNextJob(const QString &rawOwnerId, qint64
         ? QStringLiteral("") : normalizedPreferredJobId.left(256));
     if (!candidate.exec()) { m_db.rollback(); return {}; }
     QVariantList selected;
+    int selectedRank = -1;
     while (candidate.next()) {
         bool responsibilityOk = false;
         const QJsonObject responsibility = parseObject(candidate.value(6).toString(),
@@ -2654,8 +2669,20 @@ QVariantMap ProactiveCoordinator::claimNextJob(const QString &rawOwnerId, qint64
             continue;
         if (preferred != QLatin1String("auto") && preferred != actualComputePlacement)
             continue;
+        // Lo que parece grave se analiza primero; a igual rango, por antigüedad.
+        // El texto externo sólo puede cambiar el orden, nunca los permisos.
+        const QJsonObject event = parseObject(candidate.value(5).toString());
+        const QJsonObject evidence = event.value(QStringLiteral("evidence")).toObject();
+        const int rank = triageEvent(event.value(QStringLiteral("sourceId")).toString(),
+                                     event.value(QStringLiteral("kind")).toString(),
+                                     evidence, releaseNow).value(QStringLiteral("score")).toInt()
+            + (ProactiveAlertPolicy::looksSerious(
+                   evidence.value(QStringLiteral("title")).toString() + QLatin1Char(' ')
+                   + evidence.value(QStringLiteral("summary")).toString()) ? 100 : 0);
+        if (rank <= selectedRank) continue;
+        selectedRank = rank;
+        selected.clear();
         for (int column = 0; column < 7; ++column) selected.append(candidate.value(column));
-        break;
     }
     candidate.finish();
     if (selected.size() != 7) { m_db.commit(); return {}; }
@@ -2804,7 +2831,9 @@ bool ProactiveCoordinator::finishJob(const QString &jobId, const QString &leaseT
                                   "lease_expires_at_ms=0,updated_at_ms=:now "
                                   "WHERE id=:id AND lease_token=:token AND state='running' AND lease_expires_at_ms>:now"));
     query.bindValue(QStringLiteral(":state"), ok ? QStringLiteral("completed") : QStringLiteral("failed"));
-    query.bindValue(QStringLiteral(":detail"), detail.trimmed().left(2048));
+    // Un QString nulo se guarda como NULL y la columna no lo admite.
+    query.bindValue(QStringLiteral(":detail"), detail.isNull() ? QStringLiteral("")
+                                                             : detail.trimmed().left(2048));
     query.bindValue(QStringLiteral(":now"), now);
     query.bindValue(QStringLiteral(":id"), jobId);
     query.bindValue(QStringLiteral(":token"), leaseToken);

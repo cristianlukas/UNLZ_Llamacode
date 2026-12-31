@@ -25,6 +25,9 @@ class AssistantRuntime : public QObject
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
 public:
     using ProactiveEventHandler = std::function<QVariantMap(const QVariantMap &)>;
+    // Canales vigentes al momento de entregar (la responsabilidad pudo cambiar
+    // mientras el aviso esperaba): {inApp, push, voice}.
+    using ProactiveChannelResolver = std::function<QVariantMap(const QVariantMap &)>;
 
     explicit AssistantRuntime(QObject *parent = nullptr);
     ~AssistantRuntime() override;
@@ -59,7 +62,15 @@ public:
     bool markMessageUncertain(const QString &id, const QString &detail);
     bool completeMessage(const QString &id, const QString &response, bool ok,
                          const QString &detail = QString(),
-                         const QVariantMap &proactiveDeliveryChannels = QVariantMap{});
+                         const QVariantMap &proactiveDeliveryChannels = QVariantMap{},
+                         const QVariantMap &proactiveAlert = QVariantMap{});
+    // Entrega los avisos de análisis ya evaluados, siempre primero lo grave.
+    // Lo grave no gasta ni respeta el tope; lo demás espera su lugar agrupado y
+    // no se pierde. Con análisis pendientes, lo no grave espera hasta 10 min
+    // para no adelantarse a algo grave todavía sin evaluar.
+    QVariantList releaseProactiveDeliveries(qint64 nowMs, bool analysesPending,
+                                            const ProactiveChannelResolver &channels = {});
+    int pendingProactiveDeliveries() const;
     bool notificationSuppressed(const QString &messageId) const;
     bool cancelMessage(const QString &id, const QString &detail = QString());
     Q_INVOKABLE bool cancelQueuedMessage(const QString &id);
@@ -101,6 +112,8 @@ private:
     static QString newEventId();
     static QString messageStorePath();
     static QString notificationStorePath();
+    static QString proactiveGateReason(qint64 nowMs, const QString &source);
+    static QString takeProactiveFrequencySlot(qint64 nowMs);
     bool reserveProactiveNotificationSlot(qint64 nowMs, const QString &source,
                                           QString *suppressionReason = nullptr);
     void loadMessages();

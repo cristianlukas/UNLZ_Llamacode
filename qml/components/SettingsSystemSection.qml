@@ -264,7 +264,7 @@ ColumnLayout {
                 spacing: 8
                 Text {
                     Layout.fillWidth: true
-                    text: "Frecuencia máxima de avisos proactivos por 24 h y pausa mínima entre ellos. Al limitar un resumen, permanece disponible en Actividad."
+                    text: "Frecuencia máxima de avisos proactivos por 24 h y pausa mínima entre ellos. Lo grave no cuenta ni espera; el resto se agrupa y se avisa después."
                     color: Theme.textMuted
                     font.pixelSize: 11
                     wrapMode: Text.WordWrap
@@ -311,6 +311,50 @@ ColumnLayout {
                         }
                         App.proactiveNotificationCooldownMinutes = parsed
                         text = App.proactiveNotificationCooldownMinutes.toString()
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Text {
+                    Layout.fillWidth: true
+                    text: "Temas silenciados. También podés pedirlo por voz o en el chat: «no me avises más de las plantas». Si es algo grave, se avisa igual."
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        id: mutedAlertTopicsRepeater
+                        model: App.mutedAlertTopics
+                        delegate: LcButton {
+                            required property var modelData
+                            text: String(modelData.topic) + "  ✕"
+                            secondary: true
+                            Accessible.name: "Volver a avisar sobre " + String(modelData.topic)
+                            onClicked: App.unmuteAlertTopic(String(modelData.topic))
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    LcTextField {
+                        id: mutedAlertTopicInput
+                        Layout.fillWidth: true
+                        placeholderText: "Tema a silenciar"
+                        Accessible.name: "Tema a silenciar"
+                        onAccepted: if (App.muteAlertTopic(text)) text = ""
+                    }
+                    LcButton {
+                        text: "Silenciar"
+                        secondary: true
+                        enabled: mutedAlertTopicInput.text.trim().length > 0
+                        onClicked: if (App.muteAlertTopic(mutedAlertTopicInput.text)) mutedAlertTopicInput.text = ""
                     }
                 }
             }

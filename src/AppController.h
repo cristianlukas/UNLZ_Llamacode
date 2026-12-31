@@ -97,6 +97,7 @@ class AppController : public QObject
     Q_PROPERTY(ModelRoleRegistry* modelRoles READ modelRoles CONSTANT)
     Q_PROPERTY(QVariantList auxiliaryJobs READ auxiliaryJobs NOTIFY auxiliaryJobsChanged)
     Q_PROPERTY(AssistantRuntime* assistantRuntime READ assistantRuntime CONSTANT)
+    Q_PROPERTY(QVariantList mutedAlertTopics READ mutedAlertTopics NOTIFY mutedAlertTopicsChanged)
     Q_PROPERTY(ProactiveCoordinator* proactiveCoordinator READ proactiveCoordinator CONSTANT)
     Q_PROPERTY(QVariantList proactiveActivity READ proactiveActivity NOTIFY proactiveActivityChanged)
     Q_PROPERTY(bool backgroundAgentEnabled READ backgroundAgentEnabled
@@ -410,6 +411,12 @@ public:
     AuxiliaryJobScheduler *auxiliaryScheduler() const { return m_auxiliaryScheduler; }
     ModelRoleRegistry *modelRoles() { return &m_modelRoles; }
     AssistantRuntime *assistantRuntime() { return &m_assistantRuntime; }
+    // Temas que INGI no avisa más ("no me avises más de X"); lo grave pasa igual.
+    QVariantList mutedAlertTopics() const;
+    Q_INVOKABLE bool muteAlertTopic(const QString &topic);
+    Q_INVOKABLE bool unmuteAlertTopic(const QString &topic);
+    // Devuelve la confirmación si el texto era un pedido de silencio; vacío si no.
+    Q_INVOKABLE QString handleAlertMuteCommand(const QString &text);
     ProactiveCoordinator *proactiveCoordinator() { return &m_proactiveCoordinator; }
     QVariantList proactiveActivity() const;
     Q_INVOKABLE bool cancelProactiveAnalysis(const QString &jobId);
@@ -2053,6 +2060,8 @@ signals:
     void mailAutoSendChanged();
     void googleWorkspaceChanged();
     void localReminderNotificationRequested(const QString &title, const QString &body);
+    void proactiveNotificationRequested(const QString &title, const QString &message);
+    void mutedAlertTopicsChanged();
     void hitlDestructiveChanged();
     void desktopIndicatorChanged();
     void autoStartAgentOnLaunchChanged();
@@ -2298,7 +2307,13 @@ private:
     void cancelProactiveCharlaDigest();
     void enqueueNextProactiveAnalysis(const QString &preferredJobId = QString());
     QVariantMap effectiveProactiveDeliveryChannels(const QVariantMap &message) const;
-    void deliverProactiveChannels(const QString &messageId, const QString &response);
+    // Entrega ya ordenada por AssistantRuntime::releaseProactiveDeliveries.
+    void deliverProactiveChannels(const QVariantMap &delivery);
+    void releaseProactiveAlerts();
+    static QVariantMap takeProactiveAlert(const QVariantMap &message, QString *answer);
+    static QVariantMap unverifiedAlert(QVariantMap alert);
+    static QVariantMap unverifiedAlertChannels(const QVariantMap &alert,
+                                               const QVariantMap &channels);
     QString proactiveComputePlacement() const;
     void updateProactiveDispatchState();
     void stopProactiveWork(const QString &reason);

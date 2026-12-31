@@ -424,6 +424,7 @@ private slots:
     void systemProfileMinimumBuildSelectsNewestCompatible();
     void cpuSystemProfileRequiresCpuBinary();
     void charlaTranscriptRoutesToAgentWhenRunning();
+    void alertMuteCommandIsAnsweredLocallyAndSilencesReminders();
     void charlaCursorOcrIsOptInAndDoesNotHijackChat();
     void charlaJarvisApprovesByVoiceAndCuesSlowTools();
     void charlaJarvisQueuesTurnWhileAgentStarts();
@@ -2491,6 +2492,52 @@ void AppControllerTests::proactiveAnalysisUsesLocalRoleAndLeaseBudget()
     }
     QVERIFY(uncitedActivityCardFound);
 
+    // Aviso grave de punta a punta: el modelo clasifica, la línea no queda en la
+    // respuesta guardada y sale en el escritorio. Sin citas, sale sólo el dato
+    // original, sin el texto del modelo.
+    QSettings().setValue(QStringLiteral("agent/proactiveNotificationMaxPer24h"), 0);
+    QSignalSpy desktopAlerts(&app, &AppController::proactiveNotificationRequested);
+    const QString citedBody = QStringLiteral(
+        "## Source-reported data (not independently verified)\n- Payment rejected [E1].\n"
+        "## Agent inferences\n- Act today [E1].\n## Missing information\n- None.");
+    const auto runSerious = [&](const QString &key, const QString &content) {
+        server.responseBody = QJsonDocument(QJsonObject{{QStringLiteral("choices"), QJsonArray{
+            QJsonObject{{QStringLiteral("message"), QJsonObject{
+                {QStringLiteral("content"), content}}}}}}}).toJson(QJsonDocument::Compact);
+        const QString seriousJob = coordinator->ingestEvent({
+            {QStringLiteral("responsibilityId"), responsibilityId},
+            {QStringLiteral("sourceId"), QStringLiteral("google-gmail-inbox")},
+            {QStringLiteral("accountId"), QStringLiteral("user@example.test")},
+            {QStringLiteral("resourceId"), QStringLiteral("inbox")},
+            {QStringLiteral("sourceVersion"), key}, {QStringLiteral("dedupeKey"), key},
+            {QStringLiteral("occurredAtUtc"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {QStringLiteral("kind"), QStringLiteral("mail_change")},
+            {QStringLiteral("actionClass"), QStringLiteral("read_only")},
+            {QStringLiteral("evidence"), QVariantMap{
+                {QStringLiteral("title"), QStringLiteral("Pago rechazado ") + key},
+                {QStringLiteral("summary"), QStringLiteral("Dato original ") + key}}}})
+            .value(QStringLiteral("jobId")).toString();
+        emit app.assistantRuntime()->messageReceived({});
+        return seriousJob;
+    };
+    const auto savedResponse = [&](const QString &job) {
+        for (const QVariant &value : app.assistantRuntime()->messages())
+            if (value.toMap().value(QStringLiteral("proactiveJobId")).toString() == job)
+                return value.toMap().value(QStringLiteral("response")).toString();
+        return QString();
+    };
+    const QString seriousJob = runSerious(QStringLiteral("grave-citado"),
+        QStringLiteral("Clasificación: grave | 95 | 0\n") + citedBody);
+    QTRY_COMPARE_WITH_TIMEOUT(desktopAlerts.size(), 1, 3000);
+    QCOMPARE(desktopAlerts.at(0).at(0).toString(), QStringLiteral("GRAVE: Pago rechazado grave-citado"));
+    QCOMPARE(savedResponse(seriousJob), citedBody);
+    runSerious(QStringLiteral("grave-sin-citas"),
+               QStringLiteral("Clasificación: grave | 95 | 0\nTexto suelto del modelo"));
+    QTRY_COMPARE_WITH_TIMEOUT(desktopAlerts.size(), 2, 3000);
+    QVERIFY(desktopAlerts.at(1).at(1).toString().contains(QStringLiteral("Dato original grave-sin-citas")));
+    QVERIFY(!desktopAlerts.at(1).at(1).toString().contains(QStringLiteral("Texto suelto")));
+    QSettings().remove(QStringLiteral("agent/proactiveNotificationMaxPer24h"));
+
     server.requestBody.clear();
     server.holdResponse = true;
     const QVariantMap fourthEvent = coordinator->ingestEvent({
@@ -3433,6 +3480,61 @@ void AppControllerTests::fileWatchTriggerRegistersPath()
     for (const QVariant &v : trg)
         if (v.toMap().value("path").toString() == path) found = true;
     QVERIFY(found);
+}
+
+void AppControllerTests::alertMuteCommandIsAnsweredLocallyAndSilencesReminders()
+{
+    QSettings().remove(QStringLiteral("agent/proactiveMutedTopics"));
+    AppController app;
+    auto *fake = new FakeAgentBackend(&app);
+    fake->start(AgentContext{});
+    app.setTestAgentBackend(fake);
+    QSignalSpy topicsChanged(&app, &AppController::mutedAlertTopicsChanged);
+
+    // Por voz: lo contesta INGI, no gasta un turno del agente.
+    QVERIFY(app.dispatchCharlaTranscript(QStringLiteral("no me avises más de las plantas ni de la medicación")));
+    QCOMPARE(fake->bodyRuns(), 0);
+    QCOMPARE(topicsChanged.size(), 1);
+    QCOMPARE(app.mutedAlertTopics().size(), 1);
+    QVERIFY(app.handleAlertMuteCommand(QStringLiteral("¿qué temas tengo silenciados?"))
+                .contains(QStringLiteral("plantas")));
+    // Un pedido común sigue de largo.
+    QVERIFY(app.handleAlertMuteCommand(QStringLiteral("regá las plantas mañana")).isEmpty());
+
+    auto *scheduler = app.findChild<LocalReminderScheduler *>();
+    QVERIFY(scheduler);
+    scheduler->setEnabled(true);
+    // Vaciar recordatorios que otra corrida haya dejado pendientes.
+    scheduler->evaluate(QDateTime::currentDateTimeUtc().addSecs(7200));
+    QSignalSpy desktop(&app, &AppController::localReminderNotificationRequested);
+    QString error;
+    const auto create = [&](const QString &title) {
+        return LocalReminderStore::create(
+            QDateTime::currentDateTimeUtc().addSecs(3600).toString(Qt::ISODateWithMs), title,
+            QString(), QString::fromLatin1(QCryptographicHash::hash(
+                QUuid::createUuid().toRfc4122(), QCryptographicHash::Sha256).toHex()), nullptr, &error);
+    };
+    const QString plant = create(QStringLiteral("Regar las plantas"));
+    const QString medicine = create(QStringLiteral("Tomar la medicación"));
+    const QString magazine = create(QStringLiteral("Leer la revista"));
+    QVERIFY2(!plant.isEmpty() && !medicine.isEmpty() && !magazine.isEmpty(), qPrintable(error));
+    scheduler->evaluate(QDateTime::currentDateTimeUtc().addSecs(7200));
+    QCOMPARE(desktop.size(), 2);
+    // Silenciado pero grave: pasa y lo aclara.
+    QCOMPARE(desktop.at(0).at(0).toString(), QStringLiteral("Tomar la medicación"));
+    QVERIFY(desktop.at(0).at(1).toString().contains(QStringLiteral("pero esto es grave")));
+    QCOMPARE(desktop.at(1).at(0).toString(), QStringLiteral("Leer la revista"));
+    // El silenciado no se pierde: queda en la lista de avisos con el motivo.
+    bool listed = false;
+    for (const QVariant &value : app.assistantRuntime()->notifications()) {
+        const QVariantMap notice = value.toMap();
+        if (notice.value(QStringLiteral("reminderId")).toString() == plant)
+            listed = notice.value(QStringLiteral("text")).toString().contains(QStringLiteral("tema silenciado"));
+    }
+    QVERIFY(listed);
+    QVERIFY(app.handleAlertMuteCommand(QStringLiteral("volvé a avisarme de las plantas"))
+                .startsWith(QStringLiteral("Listo, vuelvo a avisarte")));
+    QVERIFY(app.mutedAlertTopics().isEmpty());
 }
 
 void AppControllerTests::charlaTranscriptRoutesToAgentWhenRunning()

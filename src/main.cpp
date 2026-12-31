@@ -374,6 +374,8 @@ int main(int argc, char *argv[])
     TrayController tray(trayIcon, &app);
     QObject::connect(&controller, &AppController::localReminderNotificationRequested,
                      &tray, &TrayController::showNotification);
+    QObject::connect(&controller, &AppController::proactiveNotificationRequested,
+                     &tray, &TrayController::showNotification);
     if (agentDaemonMode) {
         QObject::connect(&tray, &TrayController::quitRequested,
                          &app, &QCoreApplication::quit);

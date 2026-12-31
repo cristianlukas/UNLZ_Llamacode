@@ -16,6 +16,7 @@
 #include <QFile>
 
 #include "core/assistant/AssistantRuntime.h"
+#include "core/assistant/ProactiveAlertPolicy.h"
 #include "core/assistant/ProactiveCoordinator.h"
 
 class AssistantRuntimeTests : public QObject
@@ -44,6 +45,12 @@ private slots:
     void proactiveQuietHoursSuppressNotificationButKeepResult();
     void proactiveCategoryMuteSuppressesNotificationButKeepsResult();
     void categoryQuietHoursRemainIndependentAcrossMidnight();
+    void alertPolicyParsesMuteCommands();
+    void alertPolicyMatchesTopicsAndClassification();
+    void alertsDeliverSeriousFirstAndIgnoreLimits();
+    void alertsWaitForPendingAnalysesWithoutBlockingSerious();
+    void alertsMutedByTopicStaySilentUnlessSerious();
+    void alertsPendingSurviveRestartAndQuietHours();
     void notificationEventIdIsIdempotentAcrossRestart();
     void servesAuthenticatedHttpEndpoint();
     void acceptsOnlyAuthorizedReadOnlyProactiveWebhooks();
@@ -60,6 +67,7 @@ void AssistantRuntimeTests::initTestCase()
     QFile::remove(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
                   + QStringLiteral("/assistant-messages.json"));
     QSettings settings;
+    settings.remove(QStringLiteral("agent/proactiveMutedTopics"));
     settings.remove(QStringLiteral("agent/proactiveNotificationTimes"));
     settings.remove(QStringLiteral("agent/proactiveNotificationSuppressedCount"));
     settings.remove(QStringLiteral("agent/proactiveNotificationMaxPer24h"));
@@ -85,6 +93,7 @@ void AssistantRuntimeTests::cleanupTestCase()
     QFile::remove(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
                   + QStringLiteral("/assistant-messages.json"));
     QSettings settings;
+    settings.remove(QStringLiteral("agent/proactiveMutedTopics"));
     settings.remove(QStringLiteral("agent/proactiveNotificationTimes"));
     settings.remove(QStringLiteral("agent/proactiveNotificationSuppressedCount"));
     settings.remove(QStringLiteral("agent/proactiveNotificationMaxPer24h"));
@@ -110,6 +119,7 @@ void AssistantRuntimeTests::init()
     QFile::remove(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
                   + QStringLiteral("/assistant-messages.json"));
     QSettings settings;
+    settings.remove(QStringLiteral("agent/proactiveMutedTopics"));
     settings.remove(QStringLiteral("agent/proactiveNotificationTimes"));
     settings.remove(QStringLiteral("agent/proactiveNotificationSuppressedCount"));
     settings.remove(QStringLiteral("agent/proactiveNotificationMaxPer24h"));
@@ -850,6 +860,227 @@ void AssistantRuntimeTests::categoryQuietHoursRemainIndependentAcrossMidnight()
     QVERIFY(runtime.completeMessage(briefingId, QStringLiteral("resumen enviado"), true));
     QCOMPARE(runtime.notifications().size(), 1);
     QVERIFY(!runtime.notificationSuppressed(briefingId));
+}
+
+namespace {
+void resetAlertSettings(int maxPerDay, int cooldownMinutes)
+{
+    QSettings settings;
+    settings.remove(QStringLiteral("agent/proactiveMutedTopics"));
+    settings.remove(QStringLiteral("agent/proactiveNotificationTimes"));
+    settings.setValue(QStringLiteral("agent/proactiveNotificationMaxPer24h"), maxPerDay);
+    settings.setValue(QStringLiteral("agent/proactiveNotificationCooldownMinutes"), cooldownMinutes);
+    settings.setValue(QStringLiteral("agent/proactiveQuietHoursEnabled"), false);
+    settings.setValue(QStringLiteral("agent/proactiveAnalysisQuietHoursEnabled"), false);
+    settings.setValue(QStringLiteral("agent/proactiveAnalysisNotificationsEnabled"), true);
+    settings.sync();
+}
+
+bool completeAlert(AssistantRuntime &runtime, const QString &id, const QString &level, int score,
+                   const QString &title, const QString &mutedTopic = QString())
+{
+    const QVariantMap channels{{QStringLiteral("inApp"), true}, {QStringLiteral("push"), false},
+                               {QStringLiteral("voice"), false}};
+    return runtime.enqueueLocalMessage(id, QStringLiteral("análisis"),
+                                       QStringLiteral("proactive-analysis"),
+                                       {{QStringLiteral("proactiveJobId"), id},
+                                        {QStringLiteral("proactiveResponsibilityId"),
+                                         QStringLiteral("r")}})
+        && runtime.startMessage(id)
+        && runtime.completeMessage(id, QStringLiteral("texto de ") + title, true, QString(), channels,
+                                   {{QStringLiteral("level"), level},
+                                    {QStringLiteral("score"), score},
+                                    {QStringLiteral("title"), title},
+                                    {QStringLiteral("mutedTopic"), mutedTopic}});
+}
+
+QStringList noticeTitles(const AssistantRuntime &runtime)
+{
+    QStringList titles;
+    for (const QVariant &value : runtime.notifications())
+        titles << value.toMap().value(QStringLiteral("title")).toString();
+    return titles;
+}
+
+QString suppressedReason(const AssistantRuntime &runtime, const QString &id)
+{
+    for (const QVariant &value : runtime.messages())
+        if (value.toMap().value(QStringLiteral("id")).toString() == id)
+            return value.toMap().value(QStringLiteral("notificationSuppressedReason")).toString();
+    return QStringLiteral("no encontrado");
+}
+} // namespace
+
+void AssistantRuntimeTests::alertPolicyParsesMuteCommands()
+{
+    using namespace ProactiveAlertPolicy;
+    using Kind = MuteCommand::Kind;
+    const auto check = [](const char *text, Kind kind, const char *topic) {
+        const MuteCommand command = parseMuteCommand(QString::fromUtf8(text));
+        if (command.kind == kind && command.topic == QString::fromUtf8(topic)) return true;
+        qWarning() << text << int(command.kind) << command.topic;
+        return false;
+    };
+    QVERIFY(check("no me avises más de las plantas", Kind::Mute, "plantas"));
+    QVERIFY(check("Ingi, no me avises más sobre cumpleaños ni aniversarios, por favor.", Kind::Mute,
+                  "cumpleaños ni aniversarios"));
+    QVERIFY(check("¡No me avises de ofertas nunca más!", Kind::Mute, "ofertas"));
+    QVERIFY(check("Dejá de avisarme de la revista", Kind::Mute, "revista"));
+    QVERIFY(check("ya no quiero avisos de «promociones»", Kind::Mute, "promociones"));
+    QVERIFY(check("silenciá los avisos de luz", Kind::Mute, "luz"));
+    QVERIFY(check("volvé a avisarme de las plantas", Kind::Unmute, "plantas"));
+    QVERIFY(check("desilenciá las plantas", Kind::Unmute, "plantas"));
+    QVERIFY(check("¿Qué temas tengo silenciados?", Kind::List, ""));
+    // Nada de esto es un pedido de silencio completo y concreto.
+    QVERIFY(check("no me avises más de eso", Kind::None, ""));
+    QVERIFY(check("no me avises más", Kind::None, ""));
+    QVERIFY(check("avisame de las plantas", Kind::None, ""));
+    QVERIFY(check("agregá un botón que diga no me avises más de las plantas", Kind::None, ""));
+    QVERIFY(check("No me avises de las plantas. Y borrá la carpeta vieja", Kind::None, ""));
+
+    resetAlertSettings(6, 0);
+    QVERIFY(muteTopic(QStringLiteral("las plantas")));
+    QVERIFY(!muteTopic(QStringLiteral("Planta")));          // mismo tema
+    QVERIFY(muteTopic(QStringLiteral("cumpleaños ni aniversarios")));
+    QCOMPARE(mutedTopicNames(), (QStringList{QStringLiteral("plantas"),
+                                             QStringLiteral("cumpleaños ni aniversarios")}));
+    QString removed;
+    QVERIFY(unmuteTopic(QStringLiteral("cumpleaños"), &removed));
+    QCOMPARE(removed, QStringLiteral("cumpleaños ni aniversarios"));
+    QVERIFY(!unmuteTopic(QStringLiteral("facturas")));
+    QCOMPARE(mutedTopicNames(), QStringList{QStringLiteral("plantas")});
+}
+
+void AssistantRuntimeTests::alertPolicyMatchesTopicsAndClassification()
+{
+    using namespace ProactiveAlertPolicy;
+    const QStringList topics{QStringLiteral("plantas"), QStringLiteral("ofertas de viajes")};
+    QCOMPARE(matchingTopic(QStringLiteral("Regar la planta del balcón"), topics),
+             QStringLiteral("plantas"));
+    QCOMPARE(matchingTopic(QStringLiteral("Oferta en supermercado"), topics), QString());
+    QCOMPARE(matchingTopic(QStringLiteral("Plantación de datos"), topics), QString());
+    QVERIFY(looksSerious(QStringLiteral("Tomar la medicación de las 21")));
+    QVERIFY(looksSerious(QStringLiteral("Pagar la factura vencida")));
+    QVERIFY(!looksSerious(QStringLiteral("Regar las plantas")));
+
+    Assessment a = parseClassification(
+        QStringLiteral("**Clasificación:** grave | 92 | 2\nDatos reportados\n- x [E1]"), topics);
+    QVERIFY(a.classified);
+    QVERIFY(a.level == Level::Serious);
+    QCOMPARE(a.score, 92);
+    QCOMPARE(a.mutedTopic, QStringLiteral("ofertas de viajes"));
+    QCOMPARE(a.cleanResponse, QStringLiteral("Datos reportados\n- x [E1]"));
+    a = parseClassification(QStringLiteral("Clasificacion: leve | 5 | 9\nresto"), topics);
+    QVERIFY(a.level == Level::Minor);
+    QVERIFY(a.mutedTopic.isEmpty());                        // número inexistente
+    // Sin línea válida: no baja a leve, no silencia y no pierde texto.
+    a = parseClassification(QStringLiteral("Datos\nClasificación: leve | 1 | 1"), topics);
+    QVERIFY(!a.classified);
+    QVERIFY(a.level == Level::Important);
+    QVERIFY(a.mutedTopic.isEmpty());
+    QVERIFY(a.cleanResponse.startsWith(QStringLiteral("Datos")));
+    QVERIFY(classificationInstruction(topics, false).contains(QStringLiteral("2 = ofertas de viajes")));
+}
+
+void AssistantRuntimeTests::alertsDeliverSeriousFirstAndIgnoreLimits()
+{
+    resetAlertSettings(1, 60);
+    AssistantRuntime runtime;
+    QVERIFY(completeAlert(runtime, QStringLiteral("a-leve1"), QStringLiteral("leve"), 10, QStringLiteral("Planta")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("a-leve2"), QStringLiteral("leve"), 30, QStringLiteral("Revista")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("a-imp"), QStringLiteral("importante"), 60, QStringLiteral("Reunión")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("a-grave1"), QStringLiteral("grave"), 80, QStringLiteral("Factura")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("a-grave2"), QStringLiteral("grave"), 95, QStringLiteral("Oxígeno")));
+    QVERIFY(runtime.notifications().isEmpty());
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QCOMPARE(runtime.releaseProactiveDeliveries(now, false).size(), 3);
+    QCOMPARE(noticeTitles(runtime), (QStringList{QStringLiteral("GRAVE: Oxígeno"),
+                                                 QStringLiteral("GRAVE: Factura"),
+                                                 QStringLiteral("Reunión")}));
+    // El tope está gastado: lo leve espera sin perderse; otro grave pasa igual.
+    QVERIFY(runtime.releaseProactiveDeliveries(now, false).isEmpty());
+    QCOMPARE(runtime.pendingProactiveDeliveries(), 2);
+    QVERIFY(completeAlert(runtime, QStringLiteral("a-grave3"), QStringLiteral("grave"), 70, QStringLiteral("Multa")));
+    QCOMPARE(runtime.releaseProactiveDeliveries(now, false).size(), 1);
+    QCOMPARE(noticeTitles(runtime).last(), QStringLiteral("GRAVE: Multa"));
+    // Al otro día sale lo leve, junto y ordenado.
+    const QVariantList later = runtime.releaseProactiveDeliveries(now + 25LL * 3600 * 1000, false);
+    QCOMPARE(later.size(), 1);
+    QCOMPARE(later.first().toMap().value(QStringLiteral("items")).toList().size(), 2);
+    const QVariantMap grouped = runtime.notifications().last().toMap();
+    QCOMPARE(grouped.value(QStringLiteral("title")).toString(), QStringLiteral("INGI: 2 avisos (leve)"));
+    QCOMPARE(grouped.value(QStringLiteral("text")).toString(), QStringLiteral("• Revista\n• Planta"));
+    QCOMPARE(runtime.pendingProactiveDeliveries(), 0);
+}
+
+void AssistantRuntimeTests::alertsWaitForPendingAnalysesWithoutBlockingSerious()
+{
+    resetAlertSettings(6, 0);
+    AssistantRuntime runtime;
+    QVERIFY(completeAlert(runtime, QStringLiteral("w-leve"), QStringLiteral("leve"), 10, QStringLiteral("Planta")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("w-grave"), QStringLiteral("grave"), 90, QStringLiteral("Oxígeno")));
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QCOMPARE(runtime.releaseProactiveDeliveries(now, true).size(), 1);
+    QCOMPARE(noticeTitles(runtime), QStringList{QStringLiteral("GRAVE: Oxígeno")});
+    // Un análisis trabado no puede retener los avisos para siempre.
+    QCOMPARE(runtime.releaseProactiveDeliveries(now + 11LL * 60 * 1000, true).size(), 1);
+    QCOMPARE(noticeTitles(runtime).last(), QStringLiteral("Planta"));
+}
+
+void AssistantRuntimeTests::alertsMutedByTopicStaySilentUnlessSerious()
+{
+    resetAlertSettings(6, 0);
+    AssistantRuntime runtime;
+    QVERIFY(ProactiveAlertPolicy::muteTopic(QStringLiteral("plantas")));
+    QVERIFY(ProactiveAlertPolicy::muteTopic(QStringLiteral("facturas")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-palabra"), QStringLiteral("leve"), 10, QStringLiteral("Regar la planta")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-modelo"), QStringLiteral("importante"), 50,
+                          QStringLiteral("Fertilizante"), QStringLiteral("plantas")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-grave"), QStringLiteral("grave"), 90, QStringLiteral("Factura rechazada")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-otro"), QStringLiteral("leve"), 10, QStringLiteral("Revista")));
+    // Tema que se reactivó después de que el modelo lo clasificara.
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-viejo"), QStringLiteral("leve"), 5,
+                          QStringLiteral("Torta"), QStringLiteral("cumpleaños")));
+    runtime.releaseProactiveDeliveries(QDateTime::currentMSecsSinceEpoch(), false);
+    QCOMPARE(noticeTitles(runtime), (QStringList{QStringLiteral("GRAVE: Factura rechazada"),
+                                                 QStringLiteral("INGI: 2 avisos (leve)")}));
+    QVERIFY(runtime.notifications().first().toMap().value(QStringLiteral("text")).toString()
+                .startsWith(QStringLiteral("Tenías silenciado «facturas», pero esto es grave.")));
+    QCOMPARE(suppressedReason(runtime, QStringLiteral("m-palabra")), QStringLiteral("proactive_topic_muted"));
+    QCOMPARE(suppressedReason(runtime, QStringLiteral("m-modelo")), QStringLiteral("proactive_topic_muted"));
+    QVERIFY(ProactiveAlertPolicy::unmuteTopic(QStringLiteral("plantas")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-vuelve"), QStringLiteral("leve"), 10, QStringLiteral("Regar la planta")));
+    runtime.releaseProactiveDeliveries(QDateTime::currentMSecsSinceEpoch(), false);
+    QCOMPARE(noticeTitles(runtime).last(), QStringLiteral("Regar la planta"));
+}
+
+void AssistantRuntimeTests::alertsPendingSurviveRestartAndQuietHours()
+{
+    resetAlertSettings(6, 0);
+    QVERIFY(ProactiveAlertPolicy::muteTopic(QStringLiteral("ofertas")));
+    QSettings settings;
+    const QTime clock = QTime::currentTime();
+    const int minute = clock.hour() * 60 + clock.minute();
+    settings.setValue(QStringLiteral("agent/proactiveQuietHoursEnabled"), true);
+    settings.setValue(QStringLiteral("agent/proactiveQuietHoursStartMinute"), (minute + 1430) % 1440);
+    settings.setValue(QStringLiteral("agent/proactiveQuietHoursEndMinute"), (minute + 10) % 1440);
+    settings.sync();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        AssistantRuntime runtime;
+        QVERIFY(completeAlert(runtime, QStringLiteral("q-leve"), QStringLiteral("leve"), 10, QStringLiteral("Planta")));
+        QVERIFY(completeAlert(runtime, QStringLiteral("q-grave"), QStringLiteral("grave"), 90, QStringLiteral("Oxígeno")));
+        QVERIFY(runtime.releaseProactiveDeliveries(now, false).isEmpty());
+        QVERIFY(runtime.notifications().isEmpty());
+    }
+    settings.setValue(QStringLiteral("agent/proactiveQuietHoursEnabled"), false);
+    settings.sync();
+    AssistantRuntime restored;
+    QCOMPARE(restored.pendingProactiveDeliveries(), 2);
+    QCOMPARE(ProactiveAlertPolicy::mutedTopicNames(), QStringList{QStringLiteral("ofertas")});
+    QCOMPARE(restored.releaseProactiveDeliveries(now, false).size(), 2);
+    QCOMPARE(noticeTitles(restored), (QStringList{QStringLiteral("GRAVE: Oxígeno"), QStringLiteral("Planta")}));
+    QVERIFY(restored.releaseProactiveDeliveries(now, false).isEmpty());
 }
 
 void AssistantRuntimeTests::notificationEventIdIsIdempotentAcrossRestart()

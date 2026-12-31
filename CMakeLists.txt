@@ -106,6 +106,7 @@ set(CORE_SOURCES
     src/core/assistant/ProactiveGoogleSources.cpp
     src/core/assistant/ProactiveTechnicalSources.cpp
     src/core/assistant/ProactiveLocalSources.cpp
+    src/core/assistant/ProactiveAlertPolicy.cpp
     src/core/assistant/ProactiveResponseValidator.cpp
     src/core/notifications/BarkPushClient.cpp
     src/core/gateway/LlmGateway.cpp
@@ -262,6 +263,7 @@ set(HEADERS
     src/core/assistant/ProactiveGoogleSources.h
     src/core/assistant/ProactiveTechnicalSources.h
     src/core/assistant/ProactiveLocalSources.h
+    src/core/assistant/ProactiveAlertPolicy.h
     src/core/assistant/ProactiveResponseValidator.h
     src/core/notifications/BarkPushClient.h
     src/core/gateway/LlmGateway.h

@@ -1,4 +1,5 @@
 #include "AssistantRuntime.h"
+#include "ProactiveAlertPolicy.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -28,6 +29,7 @@ constexpr int kMaxNotifications = 256;
 constexpr int kMaxStoredMessages = 128;
 constexpr int kDefaultProactiveRetentionDays = 90;
 constexpr qint64 kDayMs = 24LL * 60 * 60 * 1000;
+constexpr qint64 kMaxAlertHoldMs = 10LL * 60 * 1000;
 const QString kRedactedMessageText = QStringLiteral("[Contenido redactado por retención]");
 
 QString clipped(const QString &value, int max)
@@ -169,6 +171,10 @@ QVariantMap AssistantRuntime::receiveMessage(const QVariantMap &request,
             if (status != QLatin1String("completed") && status != QLatin1String("failed")
                 && status != QLatin1String("cancelled"))
                 continue;
+            // Un aviso que todavía espera su lugar no se puede perder.
+            if (candidate.value(QStringLiteral("proactiveDeliveryState")).toString()
+                == QLatin1String("pending"))
+                continue;
             prunedId = candidate.value(QStringLiteral("id")).toString();
             prunedMessage = candidate;
             m_messages.remove(prunedId);
@@ -246,7 +252,9 @@ bool AssistantRuntime::enqueueLocalMessage(const QString &rawId, const QString &
         QStringLiteral("proactiveInputTokenEstimate"),
         QStringLiteral("proactiveTotalTokenBudget"),
         QStringLiteral("proactiveRetentionDays"), QStringLiteral("proactiveDeliveryChannels"),
-        QStringLiteral("proactiveModelRole"), QStringLiteral("proactiveComputePlacement")};
+        QStringLiteral("proactiveModelRole"), QStringLiteral("proactiveComputePlacement"),
+        QStringLiteral("proactiveEventTitle"), QStringLiteral("proactiveEventSummary"),
+        QStringLiteral("proactiveMutedTopics")};
     if (!metadata.isEmpty()) {
         if (source != QLatin1String("proactive-analysis") || metadata.size() < 2
             || metadata.size() > proactiveKeys.size()
@@ -264,6 +272,23 @@ bool AssistantRuntime::enqueueLocalMessage(const QString &rawId, const QString &
                 || it.key() == QLatin1String("proactiveResponsibilityId")) {
                 const QString value = it.value().toString().trimmed();
                 if (value.isEmpty() || value.size() > 256) {
+                    if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                    return false;
+                }
+                continue;
+            }
+            if (it.key() == QLatin1String("proactiveEventTitle")
+                || it.key() == QLatin1String("proactiveEventSummary")) {
+                if (it.value().metaType().id() != QMetaType::QString
+                    || it.value().toString().size() > 1024) {
+                    if (error) *error = QStringLiteral("proactive_metadata_invalid");
+                    return false;
+                }
+                continue;
+            }
+            if (it.key() == QLatin1String("proactiveMutedTopics")) {
+                if (it.value().metaType().id() != QMetaType::QStringList
+                    || it.value().toStringList().size() > 64) {
                     if (error) *error = QStringLiteral("proactive_metadata_invalid");
                     return false;
                 }
@@ -349,6 +374,10 @@ bool AssistantRuntime::enqueueLocalMessage(const QString &rawId, const QString &
             const QString status = candidate.value(QStringLiteral("status")).toString();
             if (status != QLatin1String("completed") && status != QLatin1String("failed")
                 && status != QLatin1String("cancelled"))
+                continue;
+            // Un aviso que todavía espera su lugar no se puede perder.
+            if (candidate.value(QStringLiteral("proactiveDeliveryState")).toString()
+                == QLatin1String("pending"))
                 continue;
             prunedId = candidate.value(QStringLiteral("id")).toString();
             prunedMessage = candidate;
@@ -457,7 +486,8 @@ bool AssistantRuntime::markMessageUncertain(const QString &id, const QString &de
 
 bool AssistantRuntime::completeMessage(const QString &id, const QString &response,
                                        bool ok, const QString &detail,
-                                       const QVariantMap &proactiveDeliveryChannels)
+                                       const QVariantMap &proactiveDeliveryChannels,
+                                       const QVariantMap &proactiveAlert)
 {
     if (!m_messageStoreReady) return false;
     if (!m_messages.contains(id)) return false;
@@ -491,6 +521,16 @@ bool AssistantRuntime::completeMessage(const QString &id, const QString &respons
     if (!detail.trimmed().isEmpty()) message[QStringLiteral("detail")] = clipped(detail, 4096);
     message[QStringLiteral("completedAt")] =
         static_cast<double>(QDateTime::currentMSecsSinceEpoch());
+    const bool deferredAlert = !proactiveAlert.isEmpty()
+        && previous.value(QStringLiteral("source")).toString()
+            == QLatin1String("proactive-analysis")
+        && (proactiveDeliveryChannels.value(QStringLiteral("inApp")).toBool()
+            || proactiveDeliveryChannels.value(QStringLiteral("push")).toBool()
+            || proactiveDeliveryChannels.value(QStringLiteral("voice")).toBool());
+    if (!proactiveAlert.isEmpty())
+        message.insert(QStringLiteral("proactiveAlert"), proactiveAlert);
+    if (deferredAlert)
+        message.insert(QStringLiteral("proactiveDeliveryState"), QStringLiteral("pending"));
     m_messages.insert(id, message);
     for (int i = m_pending.size() - 1; i >= 0; --i)
         if (m_pending.at(i).toMap().value(QStringLiteral("id")).toString() == id)
@@ -501,6 +541,12 @@ bool AssistantRuntime::completeMessage(const QString &id, const QString &respons
         m_messageStoreReady = false;
         emit messagesChanged();
         return false;
+    }
+    if (deferredAlert) {
+        // La entrega (orden, tope y silencios) la decide releaseProactiveDeliveries.
+        emit messagesChanged();
+        emit responseReady(message);
+        return true;
     }
     const QString source = message.value(QStringLiteral("source")).toString();
     const bool proactiveSource = source == QLatin1String("proactive-analysis")
@@ -547,25 +593,9 @@ bool AssistantRuntime::notificationSuppressed(const QString &messageId) const
         .value(QStringLiteral("notificationSuppressed")).toBool();
 }
 
-bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
-                                                        const QString &source,
-                                                        QString *suppressionReason)
+QString AssistantRuntime::proactiveGateReason(qint64 nowMs, const QString &source)
 {
-    constexpr qint64 dayMs = 24LL * 60 * 60 * 1000;
-    const QString historyKey = QStringLiteral("agent/proactiveNotificationTimes");
-    const QString suppressedKey = QStringLiteral("agent/proactiveNotificationSuppressedCount");
     QSettings settings;
-    auto recordSuppressed = [&settings, &suppressedKey]() {
-        const int current = qMax(0, settings.value(suppressedKey, 0).toInt());
-        settings.setValue(suppressedKey, current + 1);
-        settings.sync();
-    };
-    auto suppress = [&recordSuppressed, suppressionReason](const QString &reason) {
-        if (suppressionReason) *suppressionReason = reason;
-        recordSuppressed();
-        return false;
-    };
-
     const QString categoryPreferenceKey = source == QLatin1String("proactive-analysis")
         ? QStringLiteral("agent/proactiveAnalysisNotificationsEnabled")
         : source == QLatin1String("background-briefing")
@@ -573,7 +603,7 @@ bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
             : QString();
     if (!categoryPreferenceKey.isEmpty()
         && !settings.value(categoryPreferenceKey, true).toBool())
-        return suppress(QStringLiteral("proactive_category_muted"));
+        return QStringLiteral("proactive_category_muted");
 
     const QDateTime localNow = QDateTime::fromMSecsSinceEpoch(nowMs).toLocalTime();
     const QTime localTime = localNow.time();
@@ -598,7 +628,7 @@ bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
             settings.value(quietHoursPrefix + QStringLiteral("EndMinute"), 8 * 60).toInt(),
             24 * 60 - 1);
         if (isInQuietHours(startMinute, endMinute))
-            return suppress(QStringLiteral("proactive_category_quiet_hours"));
+            return QStringLiteral("proactive_category_quiet_hours");
     }
     if (settings.value(QStringLiteral("agent/proactiveQuietHoursEnabled"), false).toBool()) {
         const int startMinute = qBound(0,
@@ -608,19 +638,26 @@ bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
             settings.value(QStringLiteral("agent/proactiveQuietHoursEndMinute"), 8 * 60).toInt(),
             24 * 60 - 1);
         if (isInQuietHours(startMinute, endMinute))
-            return suppress(QStringLiteral("proactive_quiet_hours"));
+            return QStringLiteral("proactive_quiet_hours");
     }
+    return {};
+}
 
+QString AssistantRuntime::takeProactiveFrequencySlot(qint64 nowMs)
+{
+    constexpr qint64 dayMs = 24LL * 60 * 60 * 1000;
+    const QString historyKey = QStringLiteral("agent/proactiveNotificationTimes");
+    QSettings settings;
     const QVariant stored = settings.value(historyKey, QVariantList{});
     if (stored.metaType().id() != QMetaType::QVariantList) {
-        return suppress(QStringLiteral("proactive_frequency_state_invalid"));
+        return QStringLiteral("proactive_frequency_state_invalid");
     }
     QVariantList recentValues;
     qint64 latest = 0;
     for (const QVariant &value : stored.toList()) {
         bool valid = false;
         const qint64 timestamp = value.toLongLong(&valid);
-        if (!valid) return suppress(QStringLiteral("proactive_frequency_state_invalid"));
+        if (!valid) return QStringLiteral("proactive_frequency_state_invalid");
         if (timestamp < nowMs - dayMs) continue;
         recentValues.append(timestamp);
         latest = qMax(latest, timestamp);
@@ -634,7 +671,7 @@ bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
     const bool cooldownActive = latest > 0
         && nowMs - latest < static_cast<qint64>(cooldownMinutes) * 60 * 1000;
     if (dailyLimit == 0 || recentValues.size() >= dailyLimit || cooldownActive) {
-        return suppress(QStringLiteral("proactive_frequency_limit"));
+        return QStringLiteral("proactive_frequency_limit");
     }
 
     recentValues.append(nowMs);
@@ -642,9 +679,192 @@ bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
     settings.setValue(historyKey, recentValues);
     settings.sync();
     if (settings.status() != QSettings::NoError) {
-        return suppress(QStringLiteral("proactive_frequency_state_unavailable"));
+        return QStringLiteral("proactive_frequency_state_unavailable");
     }
-    return true;
+    return {};
+}
+
+bool AssistantRuntime::reserveProactiveNotificationSlot(qint64 nowMs,
+                                                        const QString &source,
+                                                        QString *suppressionReason)
+{
+    QString reason = proactiveGateReason(nowMs, source);
+    if (reason.isEmpty()) reason = takeProactiveFrequencySlot(nowMs);
+    if (reason.isEmpty()) return true;
+    if (suppressionReason) *suppressionReason = reason;
+    QSettings settings;
+    const QString suppressedKey = QStringLiteral("agent/proactiveNotificationSuppressedCount");
+    settings.setValue(suppressedKey, qMax(0, settings.value(suppressedKey, 0).toInt()) + 1);
+    settings.sync();
+    return false;
+}
+
+int AssistantRuntime::pendingProactiveDeliveries() const
+{
+    int count = 0;
+    for (const QVariantMap &message : m_messages)
+        if (message.value(QStringLiteral("proactiveDeliveryState")).toString()
+            == QLatin1String("pending"))
+            ++count;
+    return count;
+}
+
+QVariantList AssistantRuntime::releaseProactiveDeliveries(
+    qint64 nowMs, bool analysesPending, const ProactiveChannelResolver &channelsFor)
+{
+    using ProactiveAlertPolicy::Level;
+    if (!m_messageStoreReady) return {};
+    struct Alert {
+        QString id; QString title; QString text; QString topic;
+        Level level = Level::Important; int score = 50; qint64 completedAt = 0;
+        QVariantMap channels;
+    };
+    QList<Alert> alerts;
+    bool changed = false;
+    const auto settle = [this, &changed](const QString &id, const QString &state,
+                                         const QString &reason) {
+        QVariantMap message = m_messages.value(id);
+        message.insert(QStringLiteral("proactiveDeliveryState"), state);
+        if (!reason.isEmpty()) {
+            message.insert(QStringLiteral("notificationSuppressed"), true);
+            message.insert(QStringLiteral("notificationSuppressedReason"), reason);
+        }
+        m_messages.insert(id, message);
+        changed = true;
+    };
+
+    const QString gate = proactiveGateReason(nowMs, QStringLiteral("proactive-analysis"));
+    const bool categoryOff = gate == QLatin1String("proactive_category_muted");
+    const QStringList topics = ProactiveAlertPolicy::mutedTopicNames();
+    const QVariantList snapshot = messages();
+    for (const QVariant &value : snapshot) {
+        const QVariantMap message = value.toMap();
+        if (message.value(QStringLiteral("proactiveDeliveryState")).toString()
+            != QLatin1String("pending"))
+            continue;
+        const QVariantMap stored = message.value(QStringLiteral("proactiveAlert")).toMap();
+        Alert alert;
+        alert.id = message.value(QStringLiteral("id")).toString();
+        alert.title = stored.value(QStringLiteral("title")).toString();
+        alert.text = stored.value(QStringLiteral("text")).toString();
+        if (alert.text.isEmpty()) alert.text = message.value(QStringLiteral("response")).toString();
+        alert.level = ProactiveAlertPolicy::levelFromName(
+            stored.value(QStringLiteral("level")).toString());
+        alert.score = qBound(0, stored.value(QStringLiteral("score"), 50).toInt(), 100);
+        alert.completedAt = message.value(QStringLiteral("completedAt")).toLongLong();
+        alert.channels = channelsFor
+            ? channelsFor(message)
+            : message.value(QStringLiteral("proactiveDeliveryChannels")).toMap();
+        // Los permisos vigentes sólo pueden recortar lo autorizado al completar.
+        const QVariantMap granted = message.value(QStringLiteral("proactiveDeliveryChannels")).toMap();
+        for (const QString &key : {QStringLiteral("inApp"), QStringLiteral("push"),
+                                   QStringLiteral("voice")})
+            alert.channels.insert(key, alert.channels.value(key).toBool()
+                                           && granted.value(key).toBool());
+        if (categoryOff) {
+            settle(alert.id, QStringLiteral("suppressed"), gate);
+            continue;
+        }
+        if (!alert.channels.value(QStringLiteral("inApp")).toBool()
+            && !alert.channels.value(QStringLiteral("push")).toBool()
+            && !alert.channels.value(QStringLiteral("voice")).toBool()) {
+            settle(alert.id, QStringLiteral("suppressed"),
+                   QStringLiteral("delivery_channels_unavailable"));
+            continue;
+        }
+        // El tema se vuelve a mirar al entregar: se pudo silenciar o reactivar
+        // mientras el aviso esperaba.
+        const QString classifiedTopic = stored.value(QStringLiteral("mutedTopic")).toString();
+        alert.topic = topics.contains(classifiedTopic)
+            ? classifiedTopic : ProactiveAlertPolicy::matchingTopic(alert.title, topics);
+        if (!alert.topic.isEmpty() && alert.level != Level::Serious) {
+            settle(alert.id, QStringLiteral("suppressed"), QStringLiteral("proactive_topic_muted"));
+            continue;
+        }
+        if (!alert.topic.isEmpty())
+            alert.text = ProactiveAlertPolicy::mutedSeriousPrefix(alert.topic)
+                + QLatin1Char('\n') + alert.text;
+        alerts.append(alert);
+    }
+
+    std::stable_sort(alerts.begin(), alerts.end(), [](const Alert &a, const Alert &b) {
+        if (a.level != b.level) return a.level > b.level;
+        if (a.score != b.score) return a.score > b.score;
+        return a.completedAt < b.completedAt;
+    });
+
+    QVariantList deliveries;
+    const auto deliver = [&](const QList<Alert> &group) {
+        const Level level = group.constFirst().level;
+        QVariantList items;
+        QStringList inAppIds;
+        QStringList lines;
+        for (const Alert &alert : group) {
+            items.append(QVariantMap{{QStringLiteral("messageId"), alert.id},
+                                     {QStringLiteral("title"), alert.title},
+                                     {QStringLiteral("text"), alert.text},
+                                     {QStringLiteral("channels"), alert.channels}});
+            if (!alert.channels.value(QStringLiteral("inApp")).toBool()) continue;
+            inAppIds.append(alert.id);
+            lines.append(alert.title.isEmpty() ? clipped(alert.text, 160) : alert.title);
+        }
+        const QString heading = group.size() > 1
+            ? QStringLiteral("INGI: %1 avisos (%2)").arg(group.size())
+                  .arg(ProactiveAlertPolicy::levelName(level))
+            : (level == Level::Serious ? QStringLiteral("GRAVE: ") : QString())
+                  + (group.constFirst().title.isEmpty() ? QStringLiteral("Aviso de INGI")
+                                                        : group.constFirst().title);
+        if (!inAppIds.isEmpty()) {
+            const QString text = inAppIds.size() == 1 && group.size() == 1
+                ? group.constFirst().text
+                : QStringLiteral("• ") + lines.join(QStringLiteral("\n• "));
+            // eventId estable: si el proceso cae antes de guardar la entrega, al
+            // volver no se duplica.
+            if (!addNotification({
+                    {QStringLiteral("eventId"), QStringLiteral("proactive-alert-%1-%2")
+                         .arg(inAppIds.constFirst()).arg(inAppIds.size())},
+                    {QStringLiteral("type"), QStringLiteral("assistant.reply")},
+                    {QStringLiteral("messageId"), inAppIds.constFirst()},
+                    {QStringLiteral("messageIds"), inAppIds},
+                    {QStringLiteral("source"), QStringLiteral("proactive-analysis")},
+                    {QStringLiteral("severity"), level == Level::Serious
+                         ? QStringLiteral("warning") : QStringLiteral("info")},
+                    {QStringLiteral("level"), ProactiveAlertPolicy::levelName(level)},
+                    {QStringLiteral("title"), heading},
+                    {QStringLiteral("text"), clipped(text, 4096)}}))
+                return false;
+        }
+        for (const Alert &alert : group) settle(alert.id, QStringLiteral("delivered"), QString());
+        deliveries.append(QVariantMap{{QStringLiteral("level"), ProactiveAlertPolicy::levelName(level)},
+                                      {QStringLiteral("title"), heading},
+                                      {QStringLiteral("items"), items}});
+        return true;
+    };
+
+    // Las pausas horarias demoran, no descartan.
+    if (gate.isEmpty()) {
+        bool stored = true;
+        QList<Alert> rest;
+        for (const Alert &alert : std::as_const(alerts)) {
+            if (alert.level != Level::Serious) rest.append(alert);
+            else stored = stored && deliver({alert});
+        }
+        qint64 oldest = nowMs;
+        for (const Alert &alert : std::as_const(rest)) oldest = qMin(oldest, alert.completedAt);
+        const bool hold = analysesPending && nowMs - oldest < kMaxAlertHoldMs;
+        if (stored && !rest.isEmpty() && !hold && takeProactiveFrequencySlot(nowMs).isEmpty()) {
+            // Un lugar por nivel: primero todo lo importante, lo leve después.
+            QList<Alert> group;
+            for (const Alert &alert : std::as_const(rest))
+                if (alert.level == rest.constFirst().level) group.append(alert);
+            deliver(group);
+        }
+    }
+    if (changed) {
+        if (!persistMessages()) m_messageStoreReady = false;
+        emit messagesChanged();
+    }
+    return deliveries;
 }
 
 bool AssistantRuntime::cancelMessage(const QString &id, const QString &detail)
@@ -703,6 +923,12 @@ int AssistantRuntime::redactExpiredMessages(qint64 nowMs)
         redacted.insert(QStringLiteral("text"), kRedactedMessageText);
         redacted.insert(QStringLiteral("response"), QString());
         redacted.insert(QStringLiteral("detail"), QStringLiteral("expired_by_retention"));
+        redacted.remove(QStringLiteral("proactiveAlert"));
+        redacted.remove(QStringLiteral("proactiveEventTitle"));
+        redacted.remove(QStringLiteral("proactiveEventSummary"));
+        if (redacted.value(QStringLiteral("proactiveDeliveryState")).toString()
+            == QLatin1String("pending"))
+            redacted.insert(QStringLiteral("proactiveDeliveryState"), QStringLiteral("expired"));
         if (status == QLatin1String("queued")) {
             redacted.insert(QStringLiteral("status"), QStringLiteral("cancelled"));
             redacted.insert(QStringLiteral("cancelledAt"), static_cast<double>(now));
@@ -718,12 +944,19 @@ int AssistantRuntime::redactExpiredMessages(qint64 nowMs)
     for (QVariant &value : redactedNotifications) {
         QVariantMap notification = value.toMap();
         const QString messageId = notification.value(QStringLiteral("messageId")).toString();
-        if (!redactedIds.contains(messageId)) continue;
+        bool expired = redactedIds.contains(messageId);
+        // Un aviso agrupado lista varios títulos: alcanza con que venza uno.
+        for (const QString &member :
+             notification.value(QStringLiteral("messageIds")).toStringList())
+            expired = expired || redactedIds.contains(member);
+        if (!expired) continue;
         const QString oldText = notification.value(QStringLiteral("text")).toString();
         if (oldText.isEmpty()
             || oldText == QLatin1String("Contenido eliminado por retención.")) continue;
         notification.insert(QStringLiteral("text"), QStringLiteral("Contenido eliminado por retención."));
         notification.remove(QStringLiteral("detail"));
+        if (notification.contains(QStringLiteral("messageIds")))
+            notification.insert(QStringLiteral("title"), QStringLiteral("Aviso de INGI"));
         value = notification;
         ++changedNotifications;
     }

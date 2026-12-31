@@ -9,6 +9,7 @@
 #include "core/agent/MemoryStore.h"
 #include "core/assistant/ProactiveGoogleSources.h"
 #include "core/assistant/ProactiveLocalSources.h"
+#include "core/assistant/ProactiveAlertPolicy.h"
 #include "core/assistant/ProactiveResponseValidator.h"
 #include "core/agent/BrowserTeach.h"
 #include "core/agent/PortableSkillStore.h"
@@ -2538,8 +2539,15 @@ AppController::AppController(QObject *parent) : QObject(parent)
             [this](const QVariantMap &reminder) {
         const QString title = reminder.value(QStringLiteral("title")).toString();
         const QString note = reminder.value(QStringLiteral("note")).toString();
-        const QString body = note.isEmpty() ? title : title + QStringLiteral("\n") + note;
+        QString body = note.isEmpty() ? title : title + QStringLiteral("\n") + note;
         const QString id = reminder.value(QStringLiteral("id")).toString();
+        const QString mutedTopic = ProactiveAlertPolicy::matchingTopic(
+            body, ProactiveAlertPolicy::mutedTopicNames());
+        const bool silenced = !mutedTopic.isEmpty() && !ProactiveAlertPolicy::looksSerious(body);
+        if (silenced)
+            body += QStringLiteral("\nNo se avisó: tema silenciado «%1».").arg(mutedTopic);
+        else if (!mutedTopic.isEmpty())
+            body = ProactiveAlertPolicy::mutedSeriousPrefix(mutedTopic) + QLatin1Char('\n') + body;
         bool alreadyPresent = false;
         const bool persisted = m_assistantRuntime.addNotification({
             {QStringLiteral("eventId"), QStringLiteral("local-reminder-%1").arg(id)},
@@ -2573,7 +2581,7 @@ AppController::AppController(QObject *parent) : QObject(parent)
                 {QStringLiteral("sourceLabelStatus"), reminder.value(QStringLiteral("sourceLabelStatus"))}}}});
         if (!proactiveResults.isEmpty())
             QTimer::singleShot(0, this, &AppController::dispatchAssistantMessages);
-        if (!alreadyPresent) emit localReminderNotificationRequested(title, body);
+        if (!alreadyPresent && !silenced) emit localReminderNotificationRequested(title, body);
     });
     const QStringList applicationArguments = QCoreApplication::arguments();
     const bool headlessProcess = applicationArguments.contains(QStringLiteral("--headless"))
@@ -2601,6 +2609,7 @@ AppController::AppController(QObject *parent) : QObject(parent)
     m_proactiveDispatchTimer->setInterval(15000);
     connect(m_proactiveDispatchTimer, &QTimer::timeout, this, [this]() {
         m_proactiveCoordinator.evaluateScheduledTriggers(QDateTime::currentDateTimeUtc());
+        releaseProactiveAlerts();
         dispatchAssistantMessages();
     });
     m_proactiveGooglePollTimer = new QTimer(this);
@@ -6839,6 +6848,8 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
             }
             QVariantMap deliveryChannels = proactiveAnalysis
                 ? effectiveProactiveDeliveryChannels(proactiveMessage) : QVariantMap{};
+            const QVariantMap alert = proactiveAnalysis
+                ? takeProactiveAlert(proactiveMessage, &answer) : QVariantMap{};
             QString citationDetail;
             if (proactiveAnalysis) {
                 const QString responseLanguage = proactiveResponseLanguage(
@@ -6849,13 +6860,12 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
                 if (!citationFailure.isEmpty()) {
                     citationDetail = QStringLiteral("proactive_evidence_citations_unverified: %1")
                                          .arg(citationFailure);
-                    deliveryChannels = {{QStringLiteral("inApp"), false},
-                                        {QStringLiteral("push"), false},
-                                        {QStringLiteral("voice"), false}};
+                    deliveryChannels = unverifiedAlertChannels(alert, deliveryChannels);
                 }
             }
             const bool saved = m_assistantRuntime.completeMessage(
-                id, answer, true, citationDetail, deliveryChannels);
+                id, answer, true, citationDetail, deliveryChannels,
+                citationDetail.isEmpty() ? alert : unverifiedAlert(alert));
             if (!saved)
                 appendAgentEvent(QStringLiteral("assistant"),
                     QStringLiteral("No se pudo persistir la respuesta del mensaje %1; quedó pendiente de revisión.")
@@ -6866,8 +6876,7 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
                     saved ? (citationDetail.isEmpty() ? QStringLiteral("analysis_completed")
                                                       : citationDetail)
                           : QStringLiteral("analysis_result_not_persisted"));
-                if (analysisSucceeded && citationDetail.isEmpty())
-                    deliverProactiveChannels(id, answer);
+                if (saved) releaseProactiveAlerts();
             }
             else if (backgroundBriefing && m_proactiveCoordinator.globallyEnabled()
                      && m_backgroundAgentEnabled && m_backgroundDailyBriefingEnabled
@@ -13496,32 +13505,88 @@ QVariantMap AppController::effectiveProactiveDeliveryChannels(const QVariantMap 
     return channels;
 }
 
-void AppController::deliverProactiveChannels(const QString &messageId, const QString &response)
+QVariantMap AppController::takeProactiveAlert(const QVariantMap &message, QString *answer)
 {
-    if (messageId.trimmed().isEmpty() || m_privacyModeEnabled
-        || !m_proactiveCoordinator.globallyEnabled() || !m_backgroundAgentEnabled)
-        return;
+    const QString title = message.value(QStringLiteral("proactiveEventTitle")).toString();
+    const QString summary = message.value(QStringLiteral("proactiveEventSummary")).toString();
+    const ProactiveAlertPolicy::Assessment assessment = ProactiveAlertPolicy::parseClassification(
+        *answer, message.value(QStringLiteral("proactiveMutedTopics")).toStringList());
+    *answer = assessment.cleanResponse;
+    ProactiveAlertPolicy::Level level = assessment.level;
+    // Sin clasificación del modelo decide la regla de palabras: importante o
+    // grave, nunca leve, y nunca silencia por suposición del modelo.
+    if (!assessment.classified
+        && ProactiveAlertPolicy::looksSerious(title + QLatin1Char(' ') + summary))
+        level = ProactiveAlertPolicy::Level::Serious;
+    return {{QStringLiteral("classified"), assessment.classified},
+            {QStringLiteral("level"), ProactiveAlertPolicy::levelName(level)},
+            {QStringLiteral("score"), assessment.score},
+            {QStringLiteral("mutedTopic"), assessment.mutedTopic},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("summary"), summary}};
+}
 
-    QVariantMap message;
-    for (const QVariant &value : m_assistantRuntime.messages()) {
-        const QVariantMap candidate = value.toMap();
-        if (candidate.value(QStringLiteral("id")).toString() == messageId) {
-            message = candidate;
-            break;
+QVariantMap AppController::unverifiedAlert(QVariantMap alert)
+{
+    const QString summary = alert.value(QStringLiteral("summary")).toString();
+    alert.insert(QStringLiteral("text"),
+        (summary.isEmpty() ? QString() : summary + QLatin1Char('\n'))
+        + QStringLiteral("Dato de la fuente. El análisis quedó en Actividad sin citas verificadas."));
+    return alert;
+}
+
+QVariantMap AppController::unverifiedAlertChannels(const QVariantMap &alert,
+                                                   const QVariantMap &channels)
+{
+    // Un análisis sin citas no se difunde. Pero algo grave no puede perderse por
+    // un error de formato: se avisa sólo en esta PC y sólo con el dato original.
+    const bool serious = alert.value(QStringLiteral("level")).toString() == QLatin1String("grave");
+    return {{QStringLiteral("inApp"), serious && channels.value(QStringLiteral("inApp")).toBool()},
+            {QStringLiteral("push"), false},
+            {QStringLiteral("voice"), false}};
+}
+
+void AppController::releaseProactiveAlerts()
+{
+    if (m_privacyModeEnabled || !m_proactiveCoordinator.globallyEnabled()
+        || !m_backgroundAgentEnabled || m_assistantRuntime.pendingProactiveDeliveries() == 0)
+        return;
+    const QVariantList deliveries = m_assistantRuntime.releaseProactiveDeliveries(
+        QDateTime::currentMSecsSinceEpoch(), m_proactiveCoordinator.pendingAnalysisCount() > 0,
+        [this](const QVariantMap &message) { return effectiveProactiveDeliveryChannels(message); });
+    for (const QVariant &value : deliveries) deliverProactiveChannels(value.toMap());
+}
+
+void AppController::deliverProactiveChannels(const QVariantMap &delivery)
+{
+    const QString heading = delivery.value(QStringLiteral("title")).toString();
+    const QVariantList items = delivery.value(QStringLiteral("items")).toList();
+    // Un aviso solo lleva su texto; varios, la lista de títulos.
+    const auto bodyFor = [&items](const QString &channel) {
+        QStringList titles;
+        QString text;
+        for (const QVariant &value : items) {
+            const QVariantMap item = value.toMap();
+            if (!item.value(QStringLiteral("channels")).toMap().value(channel).toBool()) continue;
+            text = item.value(QStringLiteral("text")).toString();
+            const QString title = item.value(QStringLiteral("title")).toString();
+            titles << (title.isEmpty() ? text.left(160) : title);
         }
-    }
-    if (message.value(QStringLiteral("source")).toString()
-            != QLatin1String("proactive-analysis")
-        || m_assistantRuntime.notificationSuppressed(messageId))
-        return;
+        return items.size() == 1 ? text : titles.join(QLatin1Char('\n'));
+    };
 
-    const QVariantMap channels = effectiveProactiveDeliveryChannels(message);
-    if (channels.value(QStringLiteral("push")).toBool() && m_barkPushEnabled) {
+    const QString inApp = bodyFor(QStringLiteral("inApp"));
+    if (!inApp.isEmpty()) emit proactiveNotificationRequested(heading, inApp.left(400));
+
+    const QString push = bodyFor(QStringLiteral("push"));
+    if (!push.isEmpty() && m_barkPushEnabled) {
         QString error;
         if (m_barkPushClient.sendNotification(
                 m_barkPushEndpoint, m_barkPushDeviceKey,
-                QStringLiteral("INGI-Charla encontró una actualización"),
-                response.left(1200), m_barkPushIncludeContent, &error)) {
+                delivery.value(QStringLiteral("level")).toString() == QLatin1String("grave")
+                    ? QStringLiteral("INGI-Charla: aviso grave")
+                    : QStringLiteral("INGI-Charla encontró una actualización"),
+                push.left(1200), m_barkPushIncludeContent, &error)) {
             m_barkPushStatus = QStringLiteral("Enviando…");
             emit barkPushConfigurationChanged();
         } else if (!error.isEmpty()) {
@@ -13530,15 +13595,55 @@ void AppController::deliverProactiveChannels(const QString &messageId, const QSt
         }
     }
 
-    if (channels.value(QStringLiteral("voice")).toBool()
+    const QString voice = bodyFor(QStringLiteral("voice"));
+    if (!voice.trimmed().isEmpty()
         && shouldAnnounceBackgroundBriefingVoice(
             m_backgroundVoiceAnnouncementsEnabled, m_backgroundAgentEnabled,
-            m_privacyModeEnabled, m_charlaActive)
-        && !response.trimmed().isEmpty()) {
+            m_privacyModeEnabled, m_charlaActive)) {
         ensureVoice();
         applyVoiceConfig();
-        if (m_voice) m_voice->announceProactively(response.left(1200));
+        if (m_voice) m_voice->announceProactively(voice.left(1200));
     }
+}
+
+QVariantList AppController::mutedAlertTopics() const
+{
+    return ProactiveAlertPolicy::mutedTopics();
+}
+
+bool AppController::muteAlertTopic(const QString &topic)
+{
+    if (!ProactiveAlertPolicy::muteTopic(topic)) return false;
+    emit mutedAlertTopicsChanged();
+    return true;
+}
+
+bool AppController::unmuteAlertTopic(const QString &topic)
+{
+    if (!ProactiveAlertPolicy::unmuteTopic(topic)) return false;
+    emit mutedAlertTopicsChanged();
+    return true;
+}
+
+QString AppController::handleAlertMuteCommand(const QString &text)
+{
+    using Kind = ProactiveAlertPolicy::MuteCommand::Kind;
+    ProactiveAlertPolicy::MuteCommand command = ProactiveAlertPolicy::parseMuteCommand(text);
+    if (command.kind == Kind::None) return {};
+    bool changed = false;
+    if (command.kind == Kind::Mute) {
+        changed = ProactiveAlertPolicy::muteTopic(command.topic);
+        // La lista llena no puede confirmarse como "ya estaba silenciado".
+        if (!changed && ProactiveAlertPolicy::mutedTopics().size() >= 64)
+            return QStringLiteral("No pude silenciarlo: ya hay 64 temas. Sacá alguno en Configuración.");
+    } else if (command.kind == Kind::Unmute) {
+        QString removed;
+        changed = ProactiveAlertPolicy::unmuteTopic(command.topic, &removed);
+        if (changed) command.topic = removed;
+    }
+    if (changed) emit mutedAlertTopicsChanged();
+    return ProactiveAlertPolicy::muteReply(command, changed, ProactiveAlertPolicy::mutedTopicNames(),
+                                           m_language.startsWith(QLatin1String("en")));
 }
 
 QString AppController::proactiveComputePlacement() const
@@ -13909,9 +14014,12 @@ void AppController::enqueueNextProactiveAnalysis(const QString &preferredJobId)
                          "Saved next step: %5\nEvent (JSON):\n%6")
         : QStringLiteral("Responsabilidad: %1\nObjetivo: %2\nCriterio de éxito: %3\nAvance guardado: %4\n"
                          "Próximo paso guardado: %5\nEvento (JSON):\n%6");
+    const QStringList mutedTopics = ProactiveAlertPolicy::mutedTopicNames();
     QString prompt = promptHeader.arg(headingLabels, citationInstruction, detailInstruction,
                                      nextStepInstruction)
-        + QLatin1Char(' ') + analysisInstruction + QStringLiteral("\n\n")
+        + QLatin1Char(' ') + analysisInstruction + QLatin1Char(' ')
+        + ProactiveAlertPolicy::classificationInstruction(mutedTopics, english)
+        + QStringLiteral("\n\n")
         + responsibilityFields.arg(
             responsibility.value(QStringLiteral("title")).toString().left(160),
             responsibility.value(QStringLiteral("objective")).toString().left(4096),
@@ -14048,6 +14156,12 @@ void AppController::enqueueNextProactiveAnalysis(const QString &preferredJobId)
         {QStringLiteral("proactiveRetentionDays"), retentionDays},
         {QStringLiteral("proactiveDeliveryChannels"), deliveryChannels},
         {QStringLiteral("proactiveModelRole"), modelRole},
+        {QStringLiteral("proactiveEventTitle"),
+         evidence.value(QStringLiteral("title")).toString().left(300)},
+        {QStringLiteral("proactiveEventSummary"),
+         evidence.value(QStringLiteral("summary")).toString().left(1000)},
+        // Congela la numeración que ve el modelo.
+        {QStringLiteral("proactiveMutedTopics"), mutedTopics},
         {QStringLiteral("proactiveComputePlacement"), computePlacement}};
     const bool queued = previousMessage.isEmpty()
         ? m_assistantRuntime.enqueueLocalMessage(
@@ -14278,19 +14392,20 @@ void AppController::finishAuxiliaryProactiveMessage(const QString &requestId, bo
         }
         QVariantMap deliveryChannels =
             effectiveProactiveDeliveryChannels(proactiveMessage);
+        QString answer = response;
+        const QVariantMap alert = takeProactiveAlert(proactiveMessage, &answer);
         const QString responseLanguage = proactiveResponseLanguage(
             proactiveMessage, m_proactiveCoordinator, m_language);
         const QString citationFailure = ProactiveResponseValidator::evidenceCitationFailure(
-            response, {QStringLiteral("E1")}, responseLanguage);
+            answer, {QStringLiteral("E1")}, responseLanguage);
         if (!citationFailure.isEmpty()) {
             citationDetail = QStringLiteral("proactive_evidence_citations_unverified: %1")
                                  .arg(citationFailure);
-            deliveryChannels = {{QStringLiteral("inApp"), false},
-                                {QStringLiteral("push"), false},
-                                {QStringLiteral("voice"), false}};
+            deliveryChannels = unverifiedAlertChannels(alert, deliveryChannels);
         }
         persisted = m_assistantRuntime.completeMessage(
-            messageId, response, true, citationDetail, deliveryChannels);
+            messageId, answer, true, citationDetail, deliveryChannels,
+            citationDetail.isEmpty() ? alert : unverifiedAlert(alert));
         if (!persisted)
             m_assistantRuntime.markMessageUncertain(
                 messageId, QStringLiteral("La respuesta local no pudo guardarse; requiere revisión."));
@@ -14305,8 +14420,8 @@ void AppController::finishAuxiliaryProactiveMessage(const QString &requestId, bo
                              : QStringLiteral("analysis_result_not_persisted"))
                 : QStringLiteral("local_inference_uncertain: %1").arg(detail));
     restoreAssistantMessagePolicy();
+    if (persisted) releaseProactiveAlerts();
     if (success && persisted && citationDetail.isEmpty()) {
-        deliverProactiveChannels(messageId, response);
         appendAgentEvent(QStringLiteral("assistant"),
                          QStringLiteral("Análisis proactivo local completado (%1).")
                              .arg(messageId));
@@ -30588,6 +30703,15 @@ bool AppController::dispatchCharlaTranscript(const QString &text)
     // Pregunta de aprobación abierta: este turno es la respuesta ("sí"/"no").
     if (!m_charlaPendingApproval.isEmpty() && handleCharlaApprovalAnswer(text))
         return true;
+
+    // "No me avises más de X", "volvé a avisarme de X", "¿qué temas silencié?":
+    // se contesta local y confirma qué se silenció.
+    const QString muteReply = handleAlertMuteCommand(text);
+    if (!muteReply.isEmpty()) {
+        m_charlaLastPrompt = muteReply;
+        if (m_voice) m_voice->speak(muteReply);
+        return true;
+    }
 
     // Comando de cursor por voz (opt-in): se resuelve local y NO va al LLM.
     if (tryVoiceCursorCommand(text)) return false;
