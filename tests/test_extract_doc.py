@@ -38,18 +38,29 @@ def reader_python():
     return None
 
 
-def pdf(pages, rotate=0):
-    """PDF mínimo; cada página es una lista de (x, y, texto) o ('l', x0, y0, x1, y1)."""
+def pdf(pages, rotate=0, stamp=None):
+    """PDF mínimo; cada página es una lista de (x, y, texto) o ('l', x0, y0, x1, y1).
+    stamp: texto de un sello de firma (campo de formulario) en todas las páginas."""
     objects = ["<</Type/Catalog/Pages 2 0 R>>",
                "<</Type/Pages/Count %d/Kids[%s]>>" % (len(pages), " ".join(
                    "%d 0 R" % (4 + 2 * n) for n in range(len(pages)))),
                "<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>"]
+    base = 4 + 2 * len(pages)
+    if stamp:
+        objects[0] = "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[%d 0 R]>>>>" % base
     for n, page in enumerate(pages):
         body = "".join("%d %d m %d %d l S\n" % i[1:] if i[0] == "l"
                        else "BT /F1 9 Tf %d %d Td (%s) Tj ET\n" % i for i in page)
         objects.append("<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Rotate %d"
-                       "/Resources<</Font<</F1 3 0 R>>>>/Contents %d 0 R>>" % (rotate, 5 + 2 * n))
+                       "/Resources<</Font<</F1 3 0 R>>>>/Contents %d 0 R%s>>"
+                       % (rotate, 5 + 2 * n, "/Annots[%d 0 R]" % base if stamp else ""))
         objects.append("<</Length %d>>stream\n%sendstream" % (len(body.encode("cp1252")), body))
+    if stamp:
+        body = "BT /F1 9 Tf 2 10 Td (%s) Tj ET\n" % stamp
+        objects.append("<</Type/Annot/Subtype/Widget/FT/Sig/T(f)/F 4/Rect[40 40 340 70]/AP<</N %d 0 R>>>>"
+                       % (base + 1))
+        objects.append("<</Type/XObject/Subtype/Form/BBox[0 0 300 30]/Resources<</Font<</F1 3 0 R>>>>"
+                       "/Length %d>>stream\n%sendstream" % (len(body), body))
     out, offsets = b"%PDF-1.4\n", []
     for n, o in enumerate(objects):
         offsets.append(len(out))
@@ -136,6 +147,11 @@ class WholePdf(unittest.TestCase):
         text = self.read(pdf([page]))
         self.assertLess(text.index("izq renglon numero 9"), text.index("der renglon numero 0"))
         self.assertNotIn("|", text)
+
+    def test_signature_stamp_is_read(self):
+        text = self.read(pdf([[(50, 700, "Informe")]], stamp="Firmado por Ana Ficticia"))
+        self.assertIn("Informe", text)
+        self.assertIn("Firmado por Ana Ficticia", text)
 
     def test_rotated_page_reads_the_same(self):
         rows = [["Rubro", "Mes", "Valor"], ["Techos", "Mayo", "7,00"], ["Pisos", "Junio", "8,00"]]

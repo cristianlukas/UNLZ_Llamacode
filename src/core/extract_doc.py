@@ -24,11 +24,12 @@ def markdown(rows):
     return "\n".join(out)
 
 
-def upright(path):
-    """PDF con cada pagina girada para que su texto quede derecho."""
+def prepared(path):
+    """PDF con el texto derecho y con los sellos de firma y formularios completados
+    (van en una capa aparte) pasados a la pagina."""
     import pdfplumber
     import pypdfium2
-    turns = {}
+    turns, stamped = {}, []
     with pdfplumber.open(path) as pdf:
         for number, page in enumerate(pdf.pages):
             if time.time() - START > MAX_SECONDS / 3:
@@ -39,13 +40,19 @@ def upright(path):
                 a, b = c["matrix"][:2]      # ya incluye la rotacion declarada
                 angle = (0 if a > 0 else 180) if abs(a) >= abs(b) else (90 if b > 0 else 270)
                 votes[angle] = votes.get(angle, 0) + 1
+            if any(a["data"].get("AP") and "Widget" in str(a["data"].get("Subtype")) for a in page.annots):
+                stamped.append(number)
             page.close()
             angle = max(votes, key=votes.get) if votes else 0
             if angle:
                 turns[number] = ((page.rotation or 0) + angle) % 360
-    if not turns:
+    if not turns and not stamped:
         return path
     doc = pypdfium2.PdfDocument(path)
+    if stamped:
+        doc.init_forms()
+        for number in stamped:
+            doc[number].flatten()
     for number, rotation in turns.items():
         doc[number].set_rotation(rotation)
     out = io.BytesIO()
@@ -273,7 +280,7 @@ def same_columns(a, b):
 
 def read_pdf(path):
     import pdfplumber
-    source = upright(path)
+    source = prepared(path)
     pages, total, cut = [], 0, False
     with pdfplumber.open(source) as pdf:
         for page in pdf.pages:
