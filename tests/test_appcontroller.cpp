@@ -4039,6 +4039,14 @@ void AppControllerTests::charlaRunsRequestsInParallelWithFreeSlots()
     QCOMPARE(fake->bodyRuns(), 1);
 
     // Termina el agente de fondo: el resultado queda para decirse (o ya se dijo).
+    // Mientras el usuario habla el pedido de fondo se corta (todavía no escribió nada) y
+    // no sale otro; pasado el tope sigue solo y termina igual.
+    app.holdCharlaBackgroundForTest(500);
+    QTest::qWait(250);
+    const int whileHeld = requests;
+    QTest::qWait(150);
+    QCOMPARE(requests, whileHeld);
+    QCOMPARE(app.charlaBackgroundCountForTest(), 1);
     QTRY_COMPARE_WITH_TIMEOUT(app.charlaBackgroundCountForTest(), 0, 10000);
     QVERIFY(requests >= 1);
     const QString said = app.charlaAnnouncementsForTest().isEmpty()

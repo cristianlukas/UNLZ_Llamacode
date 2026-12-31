@@ -284,6 +284,7 @@ void VoiceController::beginCapture()
     endCapture();
     m_silenceMs = 0;
     m_peak = 0.0;
+    m_speechAnnounced = false;
     m_monitorOnly = false;
     m_monitorSpeechMs = 0;
     m_monitorPeak = 0.0;
@@ -470,6 +471,11 @@ void VoiceController::processCapturedChunk(const QByteArray &chunk)
             emit interruptRequested();
         }
         return;
+    }
+
+    if (speech && sawVoice && !m_speechAnnounced) {
+        m_speechAnnounced = true;
+        emit speechStarted();
     }
 
     if (m_streamingTurn) m_stt.pushStreamingAudio(chunk);

@@ -1,5 +1,6 @@
 #include "CharlaTuning.h"
 #include <QVariantMap>
+#include <algorithm>
 
 namespace CharlaTuning {
 
@@ -80,6 +81,18 @@ QList<Change> recommend(const QStringList &args, double vramGb)
                     QStringLiteral("cada slot recibe %1 tokens: no entra el agente de voz")
                         .arg(effectiveCtx / slotCount)});
 
+    // ── Bloque de lectura con tareas en paralelo ── El server no atiende la voz hasta
+    // terminar el bloque que está leyendo: con 2048 la primera palabra tardaba 3,5 s,
+    // con 512, 1,2 s (Qwen3.8-27B en una 3090). Sólo si los slots se conservan.
+    const bool keepsSlots = slotCount > 1
+        && std::none_of(out.cbegin(), out.cend(), [](const Change &c) { return c.flag == QLatin1String("--parallel"); });
+    if (keepsSlots) {
+        out.removeIf([](const Change &c) { return c.flag == QLatin1String("--batch-size"); });
+        const int block = qMax(512, ubatch.toInt());
+        if (batch.isEmpty() || batch.toInt() > block)
+            out.append({QStringLiteral("--batch-size"), batch, QString::number(block),
+                        QStringLiteral("la voz no espera a que termine de leer la tarea de fondo")});
+    }
     return out;
 }
 

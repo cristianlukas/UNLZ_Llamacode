@@ -225,6 +225,8 @@ signals:
     // Transcripción parcial en vivo (segmentos ya reconocidos del turno en curso).
     void partialTranscript(const QString &text);
     void latencyUpdated(const QVariantMap &sample);
+    // Primera voz del usuario en esta escucha: lo que compita por el modelo se corre.
+    void speechStarted();
     // El usuario pidió hablar mientras el asistente estaba reproduciendo. El
     // dueño del backend debe abortar también la generación, no sólo el audio.
     void interruptRequested();
@@ -244,6 +246,7 @@ private:
     // Procesa un bloque PCM16 mono capturado (mic real o entrada sintética).
     void processCapturedChunk(const QByteArray &chunk);
     void feedSyntheticFrame();
+    bool m_speechAnnounced = false;
     bool m_syntheticInput = false;
     QByteArray m_syntheticQueue;
     QTimer *m_syntheticTimer = nullptr;

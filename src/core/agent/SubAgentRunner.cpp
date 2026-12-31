@@ -166,9 +166,29 @@ void SubAgentRunner::stopWith(const QString &reason)
     finishUp(reason, false);
 }
 
+void SubAgentRunner::setPaused(bool on)
+{
+    if (m_paused == on || m_done) return;
+    m_paused = on;
+    if (on) {
+        if (!m_reply || !m_streamContent.isEmpty() || !m_streamToolCalls.isEmpty()) return;
+        QNetworkReply *r = m_reply;
+        m_reply = nullptr;
+        r->disconnect(this);
+        r->abort();
+        r->deleteLater();
+        --m_iters;
+        m_waiting = true;
+    } else if (m_waiting) {
+        m_waiting = false;
+        runCompletion();
+    }
+}
+
 void SubAgentRunner::runCompletion()
 {
     if (m_done) return;
+    if (m_paused) { m_waiting = true; return; }
     if (++m_iters > kMaxIters) { finishUp(m_lastAssistantText + QStringLiteral("\n[corte: límite de iteraciones]"), false); return; }
 
     QJsonArray tools = filteredToolSchemas(m_readOnly, m_readOnlyShell, m_desktopBlocked);

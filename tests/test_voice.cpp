@@ -665,7 +665,7 @@ void TestVoice::charlaTuningRecommendations()
     QVERIFY(!fixed.contains("-np"));
     QCOMPARE(CharlaTuning::argValue(fixed, "--parallel"), QString("1"));
     // ...salvo con --kv-unified (comparten el pool).
-    const QStringList unified{"--ctx-size", "16384", "--parallel", "4", "--kv-unified",
+    const QStringList unified{"--ctx-size", "16384", "--parallel", "4", "--kv-unified", "--batch-size", "512",
                               "--cache-reuse", "512", "--predict", "1024"};
     QVERIFY(CharlaTuning::recommend(unified, 8.0).isEmpty());
 }
@@ -926,7 +926,7 @@ void TestVoice::charlaMultitaskPolicy()
 // 4 slots de 4k (no entra el agente de voz) bajan a 1.
 void TestVoice::charlaTuningKeepsMultitaskSlots()
 {
-    const QStringList multi{"--ctx-size", "131072", "--batch-size", "2048", "--ubatch-size", "512",
+    const QStringList multi{"--ctx-size", "131072", "--batch-size", "512", "--ubatch-size", "512",
                             "--cache-reuse", "512", "--predict", "1024", "--parallel", "4"};
     QVERIFY(CharlaTuning::recommend(multi, 24.0).isEmpty());
     const QStringList huge{"--ctx-size", "524288", "--batch-size", "2048", "--ubatch-size", "512",
@@ -934,6 +934,8 @@ void TestVoice::charlaTuningKeepsMultitaskSlots()
     const QStringList tuned = CharlaTuning::apply(huge, CharlaTuning::recommend(huge, 24.0));
     QCOMPARE(CharlaTuning::argValue(tuned, "--ctx-size"), QStringLiteral("131072"));
     QCOMPARE(CharlaTuning::argValue(tuned, "--parallel"), QStringLiteral("4"));
+    // Bloque de lectura chico: con 2048 la voz esperaba a la tarea de fondo.
+    QCOMPARE(CharlaTuning::argValue(tuned, "--batch-size"), QStringLiteral("512"));
 }
 
 // Un aviso de tarea terminada no pisa al usuario: escuchando con voz en curso,
@@ -967,8 +969,10 @@ void TestVoice::announceWaitsForTheUserToFinish()
         const int16_t v = (i / 20) % 2 ? 12000 : -12000;
         audio.append(reinterpret_cast<const char *>(&v), 2);
     }
+    QSignalSpy speech(&vc, &VoiceController::speechStarted);
     vc.queueSyntheticAudio(audio);
     QTRY_VERIFY_WITH_TIMEOUT(vc.userIsSpeaking(), 3000);
+    QCOMPARE(speech.count(), 1);   // un solo aviso por escucha: con eso se corre el trabajo de fondo
     QVERIFY(!vc.announce(QStringLiteral("Listo lo del clima.")));
     vc.stop();
 

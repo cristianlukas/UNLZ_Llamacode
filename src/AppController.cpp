@@ -30584,6 +30584,11 @@ void AppController::ensureVoice()
         if (m_agentBackend && m_agentBackend->running()) { m_agentBackend->prefillWarmup(); warmCharlaBackgroundSlots(); }
         else if (m_chatBackend) m_chatBackend->prefillWarmup();
     });
+    connect(m_voice, &VoiceController::speechStarted, this, [this]() { holdCharlaBackground(20000); });
+    connect(m_voice, &VoiceController::stateChanged, this, [this]() {
+        if (m_voice->state() == VoiceController::Transcribing) holdCharlaBackground(8000);
+        else if (m_voice->state() != VoiceController::Thinking) releaseCharlaBackground();
+    });
     connect(m_voice, &VoiceController::errorChanged, this, &AppController::voiceStateChanged);
     connect(m_voice, &VoiceController::levelChanged, this, &AppController::voiceLevelChanged);
     connect(m_voice, &VoiceController::latencyUpdated, this,
@@ -31340,8 +31345,28 @@ bool AppController::startCharlaBackgroundTask(const QString &text)
     qInfo().noquote() << QStringLiteral("[charla] pedido en paralelo (%1 de %2 slots de fondo): %3")
                              .arg(m_charlaBackground.size()).arg(charlaParallelSlots() - 1).arg(text.left(80));
     charlaSpeakCue(CharlaMultitask::startCue(m_charlaBackground.size(), m_language));
+    sub->setPaused(m_charlaHoldTimer.isActive());
     sub->start();
     return true;
+}
+
+void AppController::holdCharlaBackground(int maxMs)
+{
+    if (!m_charlaActive) return;
+    m_charlaHoldTimer.setSingleShot(true);
+    connect(&m_charlaHoldTimer, &QTimer::timeout, this, &AppController::releaseCharlaBackground,
+            Qt::UniqueConnection);
+    m_charlaHoldTimer.start(maxMs);
+    for (const CharlaBackgroundTask &t : std::as_const(m_charlaBackground))
+        if (t.runner) t.runner->setPaused(true);
+}
+
+void AppController::releaseCharlaBackground()
+{
+    m_charlaHoldTimer.stop();
+    const auto tasks = m_charlaBackground;
+    for (const CharlaBackgroundTask &t : tasks)
+        if (t.runner) t.runner->setPaused(false);
 }
 
 void AppController::onCharlaBackgroundFinished(const QString &id, const QString &result, bool ok)
@@ -31382,6 +31407,7 @@ void AppController::cancelCharlaBackgroundTasks()
         if (t.runner) { t.runner->disconnect(this); t.runner->cancel(); t.runner->deleteLater(); }
     m_charlaAnnouncements.clear();
     m_charlaAnnounceTimer.stop();
+    m_charlaHoldTimer.stop();
 }
 
 // Medido: sin esto el primer pedido en paralelo esperaba ~20 s el prefill de los

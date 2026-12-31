@@ -27,6 +27,11 @@ public:
     QString cwd() const { return m_cwd; }
     void start();
     void cancel();
+    // La voz tiene prioridad: en pausa no sale ningún pedido nuevo y se corta el que
+    // todavía está LEYENDO el prompt (eso es lo que demora a los demás; escribir casi no).
+    // El server conserva lo ya leído. Al soltarla sigue donde estaba.
+    void setPaused(bool on);
+    bool isPaused() const { return m_paused; }
 
     // Guardrail Zero-Autonomy en el sub-agente: como corre headless (sin HITL), no
     // puede pedir aprobación. Con el guardrail ON, una tool destructiva/irreversible
@@ -130,5 +135,7 @@ private:
 
     int  m_iters = 0;
     bool m_done = false;
+    bool m_paused = false;
+    bool m_waiting = false;   // hay un pedido esperando a que se suelte la pausa
     static constexpr int kMaxIters = 40;
 };

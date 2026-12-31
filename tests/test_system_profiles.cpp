@@ -2257,7 +2257,8 @@ void SystemProfilesTests::bundle_charlaJarvisMultitaskProfileKeepsItsSlots()
     const QStringList extra = lp.value("extraArgs").toStringList();
     QVERIFY(!extra.contains(QStringLiteral("--parallel")));
     QVERIFY(!extra.contains(QStringLiteral("draft-mtp")));
-    const QStringList effective = QStringList{"--ctx-size", "131072", "--batch-size", "2048",
+    const QStringList effective = QStringList{"--ctx-size", "131072",
+                                              "--batch-size", rt.value("batch").toString(),
                                               "--ubatch-size", "512", "--parallel", "4"} + extra;
     QVERIFY(CharlaTuning::recommend(effective, 24.0).isEmpty());
 }

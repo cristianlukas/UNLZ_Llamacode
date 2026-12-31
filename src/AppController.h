@@ -1125,6 +1125,7 @@ public:
     void setCharlaParallelSlotsForTest(int count) { m_charlaSlotsOverrideForTest = count; }
     void setCharlaBackgroundServerForTest(const QString &url) { m_charlaBgServerForTest = url; }
     int charlaBackgroundCountForTest() const { return m_charlaBackground.size(); }
+    void holdCharlaBackgroundForTest(int maxMs) { holdCharlaBackground(maxMs); }
     QStringList charlaAnnouncementsForTest() const { return m_charlaAnnouncements; }
     // Regresión "Iniciando agente" trabado tras swap/restart de server: arma el
     // estado previo (pending + starting) y dispara el ready-branch. Con un agente
@@ -2642,6 +2643,12 @@ private:
     QTimer m_charlaAnnounceTimer;
     int m_charlaSlotsOverrideForTest = 0;
     QString m_charlaBgServerForTest;
+    // Voz primero: mientras el usuario habla y hasta la primera palabra de la respuesta,
+    // las tareas de fondo no leen prompts. Con tope de tiempo, para no frenarlas si el
+    // agente principal se queda trabajando.
+    QTimer m_charlaHoldTimer;
+    void holdCharlaBackground(int maxMs);
+    void releaseCharlaBackground();
     bool m_charlaBgWarmed = false;       // slots de fondo ya precalentados
     int charlaParallelSlots() const;
     bool startCharlaBackgroundTask(const QString &text);

@@ -3926,7 +3926,7 @@
     "alias": "CHARLA 27B MULTI",
     "minVramGb": 24, "minRamGb": 32, "cpuOk": false, "folder": "Qwen3.8-27B-GGUF", "agentProfileId": "agent-jarvis", "chatTemplate": "qwen38-tools-fixed.jinja",
     "model": { "repo": "unsloth/Qwen3.8-27B-GGUF", "file": "Qwen3.8-27B-UD-Q4_K_XL.gguf", "mmprojRepo": "unsloth/Qwen3.8-27B-GGUF", "mmprojFile": "mmproj-BF16.gguf", "quant": "UD-Q4_K_XL" },
-    "runtime": { "ctx": 131072, "gpuLayers": 999, "batch": 2048, "ubatch": 512, "threads": 8, "kv": "q4_0", "flashAttn": true, "mlock": false, "mmap": true, "parallelSlots": 4 },
+    "runtime": { "ctx": 131072, "gpuLayers": 999, "batch": 512, "ubatch": 512, "threads": 8, "kv": "q4_0", "flashAttn": true, "mlock": false, "mmap": true, "parallelSlots": 4 },
     "extraArgs": ["--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--temp", "0.60", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0", "--repeat-penalty", "1.0", "--presence-penalty", "0.0", "--no-context-shift", "--metrics", "--no-warmup", "--jinja", "--cache-reuse", "512", "--predict", "1024", "--reasoning", "off"],
     "binaryKind": "official", "minimumBinaryBuild": 10331, "contextPresets": [131072],
     "vision": true,
