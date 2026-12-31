@@ -4622,7 +4622,7 @@ bool LlamaAgentBackend::isUnexecutedAnnouncement(const QString &content)
         "i(?:'|’)ll \\p{L}+|i will \\p{L}+|i(?:'|’)m going to \\p{L}+|"
         "(?!(?:cuando|entiendo|siendo|estando|habiendo|teniendo|considerando)\\b)\\p{L}{2,}(?:ando|iendo|yendo)(?:lo|la|los|las)?|"
         "(?:(?:lo|la|los|las|te lo|te la) )?(?:busco|reviso|leo|abro|corro|ejecuto|miro|verifico|consulto|"
-        "descargo|bajo|calculo|chequeo|pruebo|analizo|inspecciono|examino|envío|mando|guardo))(?=[\\s.,:;!…]|$)"),
+        "descargo|bajo|calculo|chequeo|pruebo|analizo|inspecciono|examino|envío|mando|guardo|corrijo|arreglo|escribo|agrego|actualizo|preparo))(?=[\\s.,:;!…]|$)"),
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
     if (text.size() <= 240 && re.match(text).hasMatch()) return true;
     // También cuando cierra anunciando: "El test usa otro archivo; lo reviso para corregirlo."

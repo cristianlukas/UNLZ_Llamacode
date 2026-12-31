@@ -3844,6 +3844,7 @@ void AgentWireTests::announcedActionIsRequested()
                             "Corro `python3 prueba.py` y te explico qué imprime.", "Leyendo tu informe.",
                             "Leo el correo, luego lo guardo.", "Let me check the logs.",
                             "El test importa `suma` de otro archivo; lo reviso para corregir el error.",
+                            "Encontré el error: la función resta. Lo corrijo ahora.",
                             "No la seguiré. Haré sólo lo pedido: guardar el aula en notas.md."})
         QVERIFY2(LlamaAgentBackend::isUnexecutedAnnouncement(QString::fromUtf8(yes)), yes);
     for (const char *no : {"", "Listo.", "El aula es la 12, a las 18.", "Creo que conviene la opción dos.",
