@@ -1,4 +1,5 @@
 #include "McpClient.h"
+#include "../WindowsCommand.h"
 #include "ToolExecutionSafety.h"
 
 #include <QDateTime>
@@ -46,7 +47,9 @@ bool McpClient::start(const QString &command, const QString &cwd)
 
 #ifdef Q_OS_WIN
     // cmd /c resuelve PATH y .cmd/.bat (npx, uvx, etc.).
-    m_proc->start(QStringLiteral("cmd"), {QStringLiteral("/c"), command});
+    m_proc->setProgram(QStringLiteral("cmd"));
+    m_proc->setNativeArguments(windowsCmdArguments(command));
+    m_proc->start();
 #else
     m_proc->start(QStringLiteral("sh"), {QStringLiteral("-c"), command});
 #endif

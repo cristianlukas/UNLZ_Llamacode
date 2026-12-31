@@ -712,6 +712,29 @@ def ingestar_archivo(db_path, archivo, materia):
         return 6
 
 
+def quitar_documento(cur, doc_id):
+    cur.execute('DELETE FROM fragmentos_fts WHERE rowid IN '
+                '(SELECT id FROM fragmentos WHERE doc_id=?)', (doc_id,))
+    cur.execute('DELETE FROM fragmentos WHERE doc_id=?', (doc_id,))
+    cur.execute('DELETE FROM documentos WHERE id=?', (doc_id,))
+
+
+def unificar_rutas(con):
+    """Pasa las rutas a su forma normal. Si el documento estaba dos veces (indices
+    actualizados en Windows) queda el ultimo indexado."""
+    cur = con.cursor()
+    por_ruta = {}
+    for doc_id, ruta in cur.execute('SELECT id, ruta FROM documentos').fetchall():
+        por_ruta.setdefault(os.path.normpath(ruta) if ruta else ruta, []).append((doc_id, ruta))
+    for normal, filas in por_ruta.items():
+        filas.sort()
+        for doc_id, _r in filas[:-1]:
+            quitar_documento(cur, doc_id)
+        if filas[-1][1] != normal:
+            cur.execute('UPDATE documentos SET ruta=? WHERE id=?', (normal, filas[-1][0]))
+    con.commit()
+
+
 def podar(con, corpus):
     """Saca del indice los documentos del corpus que ya no estan en disco.
 
@@ -728,10 +751,7 @@ def podar(con, corpus):
                 if r and os.path.abspath(r).startswith(prefijo)
                 and not os.path.exists(r)]
     for doc_id, _r in ausentes:
-        cur.execute('DELETE FROM fragmentos_fts WHERE rowid IN '
-                    '(SELECT id FROM fragmentos WHERE doc_id=?)', (doc_id,))
-        cur.execute('DELETE FROM fragmentos WHERE doc_id=?', (doc_id,))
-        cur.execute('DELETE FROM documentos WHERE id=?', (doc_id,))
+        quitar_documento(cur, doc_id)
     con.commit()
     return len(ausentes)
 
@@ -806,6 +826,9 @@ def main():
         print('ERROR: no existe la carpeta %s' % args.corpus)
         return 2
 
+    # Siempre la misma forma: la app indexa "C:/x" la primera vez y actualiza con
+    # "C:\\x"; con rutas distintas cada documento quedaba dos veces.
+    args.corpus = os.path.abspath(args.corpus)
     print('Corpus : %s' % args.corpus)
     print('Indice : %s' % args.db)
     if args.materia:
@@ -818,6 +841,7 @@ def main():
     print('Documentos a procesar: %d\n' % len(archivos), flush=True)
 
     con = abrir_db(args.db, args.limpiar)
+    unificar_rutas(con)
     if args.podar:
         n = podar(con, args.corpus)
         print('PODADOS %d' % n, flush=True)

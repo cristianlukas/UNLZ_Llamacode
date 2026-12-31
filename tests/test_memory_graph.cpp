@@ -296,6 +296,7 @@ void MemoryGraphTests::memory_forgetDelete()
     const QString content = QString::fromUtf8(f.readAll());
     QVERIFY(!content.contains("borrar esta linea"));
     QVERIFY(content.contains("conservar esta"));
+    f.close();
 
     MemoryStore::save(dir.path(), "hecho stale todavía eliminable", "project", "fact", 0.5, "");
     QVERIFY(MemoryStore::forget(dir.path(), "stale", "project", "stale")

@@ -1830,7 +1830,8 @@ void AppControllerTests::backgroundAgentPreferencePersistsAndUsesDaemonCommand()
     QCOMPARE(spy.count(), 1);
     QCOMPARE(AgentDaemonRegistration::startupCommand(
                  QStringLiteral("/opt/Llama Code/LlamaCode")),
-             QStringLiteral("\"/opt/Llama Code/LlamaCode\" --agent-daemon"));
+             QStringLiteral("\"%1\" --agent-daemon")
+                 .arg(QDir::toNativeSeparators(QStringLiteral("/opt/Llama Code/LlamaCode"))));
 
     app.setBackgroundAgentEnabled(false);
     QVERIFY(!app.backgroundAgentEnabled());

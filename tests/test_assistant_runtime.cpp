@@ -50,6 +50,7 @@ private slots:
     void alertPolicyMatchesTopicsAndClassification();
     void alertsDeliverSeriousFirstAndIgnoreLimits();
     void alertsWaitForPendingAnalysesWithoutBlockingSerious();
+    void alertHistoryReadBackFromDiskKeepsWorking();
     void alertsMutedByTopicStaySilentUnlessSerious();
     void alertsPendingSurviveRestartAndQuietHours();
     void notificationEventIdIsIdempotentAcrossRestart();
@@ -1047,6 +1048,30 @@ void AssistantRuntimeTests::alertsWaitForPendingAnalysesWithoutBlockingSerious()
     // Un análisis trabado no puede retener los avisos para siempre.
     QCOMPARE(runtime.releaseProactiveDeliveries(now + 11LL * 60 * 1000, true).size(), 1);
     QCOMPARE(noticeTitles(runtime).last(), QStringLiteral("Planta"));
+}
+
+// QSettings devuelve la lista como texto o lista de textos al releerla: después de
+// reiniciar sólo salían los avisos graves.
+void AssistantRuntimeTests::alertHistoryReadBackFromDiskKeepsWorking()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const QString old = QString::number(now - 3600 * 1000), older = QString::number(now - 7200 * 1000);
+    const auto delivered = [&](const QVariant &history, int maxPerDay) {
+        resetAlertSettings(maxPerDay, 0);
+        QSettings().setValue(QStringLiteral("agent/proactiveNotificationTimes"), history);
+        AssistantRuntime runtime;
+        static int n = 0;
+        if (!completeAlert(runtime, QStringLiteral("d-%1").arg(++n), QStringLiteral("leve"), 10,
+                           QStringLiteral("Planta"))) return -1;
+        const int size = runtime.releaseProactiveDeliveries(now, false).size();
+        runtime.releaseProactiveDeliveries(now + 48LL * 3600 * 1000, false);   // no deja pendientes
+        return size;
+    };
+    QCOMPARE(delivered(old, 6), 1);
+    QCOMPARE(delivered(QStringList{old, older}, 6), 1);
+    QCOMPARE(delivered(QStringList{old, older}, 2), 0);     // el tope se sigue respetando
+    QCOMPARE(delivered(QStringLiteral("basura"), 6), 0);
+    QCOMPARE(delivered(QString(), 6), 1);
 }
 
 void AssistantRuntimeTests::alertsMutedByTopicStaySilentUnlessSerious()

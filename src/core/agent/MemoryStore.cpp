@@ -995,6 +995,7 @@ QString maintain(const QString &cwd, const QString &scope, int intervalHours)
     QFile previous(marker);
     if (previous.open(QIODevice::ReadOnly | QIODevice::Text)) {
         const QJsonObject state = QJsonDocument::fromJson(previous.readAll()).object();
+        previous.close();   // en Windows no se puede reemplazar un archivo abierto
         const QDateTime last = QDateTime::fromString(
             state.value(QStringLiteral("lastRun")).toString(), Qt::ISODate);
         if (last.isValid() && last.secsTo(QDateTime::currentDateTime())

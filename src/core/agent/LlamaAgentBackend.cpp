@@ -4614,17 +4614,20 @@ bool LlamaAgentBackend::isUnexecutedAnnouncement(const QString &content)
 {
     const QString text = content.trimmed();
     // Una respuesta de verdad es más larga, trae varias líneas o pregunta algo.
-    if (text.isEmpty() || text.size() > 240 || text.contains(QLatin1Char('\n'))
+    if (text.isEmpty() || text.size() > 400 || text.contains(QLatin1Char('\n'))
         || text.contains(QLatin1Char('?'))) return false;
     static const QRegularExpression re(QStringLiteral(
         "^(?:(?:dale|ok|okay|bueno|claro|perfecto|listo|bien|sí|ahora|primero|sure|now|first)[,.:!]?\\s+)*"
-        "(?:voy a \\p{L}+|vamos a \\p{L}+|(?:déjame|dejame|permitime|permíteme) \\p{L}+|let me \\p{L}+|"
+        "(?:(?:lo |la |los |las )?\\p{L}+(?:aré|eré|iré)|voy a \\p{L}+|vamos a \\p{L}+|(?:déjame|dejame|permitime|permíteme) \\p{L}+|let me \\p{L}+|"
         "i(?:'|’)ll \\p{L}+|i will \\p{L}+|i(?:'|’)m going to \\p{L}+|"
         "(?!(?:cuando|entiendo|siendo|estando|habiendo|teniendo|considerando)\\b)\\p{L}{2,}(?:ando|iendo|yendo)(?:lo|la|los|las)?|"
         "(?:(?:lo|la|los|las|te lo|te la) )?(?:busco|reviso|leo|abro|corro|ejecuto|miro|verifico|consulto|"
         "descargo|bajo|calculo|chequeo|pruebo|analizo|inspecciono|examino|envío|mando|guardo))(?=[\\s.,:;!…]|$)"),
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
-    return re.match(text).hasMatch();
+    if (text.size() <= 240 && re.match(text).hasMatch()) return true;
+    // También cuando cierra anunciando: "El test usa otro archivo; lo reviso para corregirlo."
+    static const QRegularExpression sentence(QStringLiteral("[.;!…]\\s+"));
+    return re.match(text.section(sentence, -1).trimmed()).hasMatch();
 }
 
 // Sin los nombres, el modelo buscaba "el servidor notas" con la consola por la PC.

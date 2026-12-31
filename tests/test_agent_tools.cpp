@@ -9,6 +9,7 @@
 #include <QtTest>
 #include <algorithm>
 #include <QElapsedTimer>
+#include "core/WindowsCommand.h"
 #include "core/automation/DesktopAutomationBackend.h"
 #include "core/automation/DesktopComputerUse.h"
 #include <QTemporaryDir>
@@ -2408,6 +2409,7 @@ for line in sys.stdin:
     QJsonObject r = search(R"({"query":"texto"})");
     QCOMPARE(r["matched"].toInt(), 1);
     QVERIFY(!r.contains("note"));
+    QCOMPARE(windowsCmdArguments(R"("C:\a b\p.exe" "x")"), QStringLiteral(R"(/s /c ""C:\a b\p.exe" "x"")"));
     r = search(R"({"query":"list notes","server":"notas"})");
     QCOMPARE(r["matched"].toInt(), 0);
     QCOMPARE(r["tools"].toArray().size(), 2);

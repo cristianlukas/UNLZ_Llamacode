@@ -649,13 +649,19 @@ QString AssistantRuntime::takeProactiveFrequencySlot(qint64 nowMs)
     constexpr qint64 dayMs = 24LL * 60 * 60 * 1000;
     const QString historyKey = QStringLiteral("agent/proactiveNotificationTimes");
     QSettings settings;
+    // Al releerla del disco la lista vuelve como texto (uno solo) o lista de textos.
+    // Exigir QVariantList dejaba sin avisos, salvo los graves, después de reiniciar.
     const QVariant stored = settings.value(historyKey, QVariantList{});
-    if (stored.metaType().id() != QMetaType::QVariantList) {
+    const int storedType = stored.metaType().id();
+    if (storedType != QMetaType::QVariantList && storedType != QMetaType::QStringList
+        && storedType != QMetaType::QString) {
         return QStringLiteral("proactive_frequency_state_invalid");
     }
+    const QVariantList history = storedType == QMetaType::QString
+        ? (stored.toString().isEmpty() ? QVariantList{} : QVariantList{stored}) : stored.toList();
     QVariantList recentValues;
     qint64 latest = 0;
-    for (const QVariant &value : stored.toList()) {
+    for (const QVariant &value : history) {
         bool valid = false;
         const qint64 timestamp = value.toLongLong(&valid);
         if (!valid) return QStringLiteral("proactive_frequency_state_invalid");
@@ -1161,6 +1167,9 @@ void AssistantRuntime::loadMessages()
     }
     QJsonParseError parseError{};
     const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    // Abajo se vuelve a guardar si había algo en marcha: en Windows no se puede
+    // reemplazar un archivo abierto y el almacén quedaba inutilizado.
+    file.close();
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         m_messageStoreReady = false;
         return;

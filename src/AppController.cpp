@@ -1,4 +1,5 @@
 #include "AppController.h"
+#include "core/WindowsCommand.h"
 #include "core/OllamaImporter.h"
 #include "core/profiles/ProfileHealthChecker.h"
 #include "core/profiles/AstraStrataConfig.h"
@@ -7252,7 +7253,9 @@ QString AppController::recordBrowserSkill(const QString &name, const QString &ur
         if (m_browserRecordProc == p) { m_browserRecordProc = nullptr; emit browserSkillsChanged(); }
     });
 #ifdef Q_OS_WIN
-    p->start(QStringLiteral("cmd"), {QStringLiteral("/c"), full});
+    p->setProgram(QStringLiteral("cmd"));
+    p->setNativeArguments(windowsCmdArguments(full));
+    p->start();
 #else
     p->start(QStringLiteral("sh"), {QStringLiteral("-c"), full});
 #endif

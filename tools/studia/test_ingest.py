@@ -28,7 +28,7 @@ from ingest import (DIRS_IGNORADOS, EXT_SOPORTADAS, MIN_CHARS_FRAGMENTO,
                     extraer_texto_plano, fragmentar, guardar, ingestar_archivo,
                     listar, normalizar, normalizar_rel, pagina_en, partes_ruta,
                     podar, procesar, quitar_archivo, ruta_ignorada, sin_acentos,
-                    unir_paginas)
+                    unificar_rutas, unir_paginas)
 from ocr import original_ya_procesado
 
 
@@ -335,6 +335,38 @@ class TestPodar(unittest.TestCase):
         n = con.execute("SELECT COUNT(*) FROM fragmentos_fts "
                         "WHERE fragmentos_fts MATCH '\"h2\"'").fetchone()[0]
         self.assertEqual(n, 0)
+        con.close()
+
+    def test_actualizar_con_la_carpeta_escrita_distinto_no_duplica(self):
+        """La app indexa "C:/x" y actualiza "C:\\x": son la misma carpeta."""
+        doc = os.path.join(self.corpus, 'Fisica', 'a.txt')
+        frase = 'La bomba ficticia trabaja a %d bar. ' + 'Texto de relleno del manual. ' * 20
+        def indexar(carpeta, *extra):
+            r = subprocess.run([sys.executable, ingest.__file__, '--corpus', carpeta,
+                                '--db', self.db, *extra], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(doc, 'w') as f:
+            f.write(frase % 17)
+        indexar(self.corpus + '/../corpus')
+        with open(doc, 'w') as f:
+            f.write(frase % 131)
+        indexar(self.corpus, '--podar')
+        con = abrir_db(self.db)
+        self.assertEqual(con.execute('SELECT ruta FROM documentos').fetchall(), [(doc,)])
+        textos = ' '.join(t for (t,) in con.execute('SELECT texto FROM fragmentos'))
+        self.assertIn('131 bar', textos)
+        self.assertNotIn('17 bar', textos)
+        con.close()
+
+    def test_unifica_los_que_ya_quedaron_dobles(self):
+        doc = os.path.join(self.corpus, 'Fisica', 'a.txt')
+        con = abrir_db(self.db)
+        self._doc(con, os.path.join(self.corpus, '.', 'Fisica', 'a.txt'), 'viejo')
+        self._doc(con, doc, 'nuevo')
+        unificar_rutas(con)
+        self.assertEqual(con.execute('SELECT ruta, huella FROM documentos').fetchall(),
+                         [(doc, 'nuevo')])
+        self.assertEqual(con.execute('SELECT COUNT(*) FROM fragmentos').fetchone()[0], 1)
         con.close()
 
     def test_no_toca_lo_que_esta_fuera_del_corpus(self):

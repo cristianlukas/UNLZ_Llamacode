@@ -1,4 +1,5 @@
 #include "AgentToolRunner.h"
+#include "../WindowsCommand.h"
 #include "ShellNetwork.h"
 #include "../SecretStore.h"
 #include "McpClient.h"
@@ -1211,7 +1212,7 @@ QStringList AgentToolRunner::accountServerPaths(const QVariantList &servers, con
                 word = word.section(QLatin1Char('='), 1);
             if (word.isEmpty()) continue;
             const QString path = QFileInfo(QDir(cwd), word).canonicalFilePath();
-            if (path.isEmpty() || path == QLatin1String("/") || system.match(path).hasMatch()) continue;
+            if (path.isEmpty() || QDir(path).isRoot() || system.match(path).hasMatch()) continue;
             // Una carpeta que contiene el proyecto o el home dejaría al agente sin trabajar.
             if (project.startsWith(path + QLatin1Char('/')) || home.startsWith(path + QLatin1Char('/')))
                 continue;
@@ -5329,7 +5330,7 @@ void AgentToolRunner::startShell(const QString &callId, const QString &command,
 #ifdef Q_OS_WIN
     // cmd con setNativeArguments: no re-citar args (rompe comillas anidadas).
     m_shellProc->setProgram(QStringLiteral("cmd"));
-    m_shellProc->setNativeArguments(QStringLiteral("/c ") + command);
+    m_shellProc->setNativeArguments(windowsCmdArguments(command));
     m_shellProc->start();
 #else
     // Sesión propia: al vencer o cancelar se corta el comando con todos sus hijos.
