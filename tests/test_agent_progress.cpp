@@ -13,6 +13,7 @@ private slots:
     void stagnantVariantsReplanThenStop();
     void explicitMultiLanguageTaskAllowsVariants();
     void namedArtifactTriggersEarlyClosureHint();
+    void editingManyExistingFilesIsNotARenameLoop();
     void repeatedEditsToSameFileCanMakeProgress();
     void repeatedIdenticalWriteToSameFileIsNotProgress();
     void repeatedIdenticalFailureCostsDouble();
@@ -142,6 +143,18 @@ void AgentProgressTests::renameLoopStopsAtDistinctWriteCeiling()
             QStringLiteral("{\"path\":\"mod%1.py\",\"content\":\"def f%1(): return %1\"}").arg(i);
         QVERIFY(ok.record("write_file", args, true, QStringLiteral("escrito %1").arg(i), true).action
                 != AgentProgressGovernor::Stop);
+    }
+}
+
+// T53 v2: un arreglo que tocó 25 archivos del proyecto se cortó como "bucle de renombres".
+void AgentProgressTests::editingManyExistingFilesIsNotARenameLoop()
+{
+    AgentProgressGovernor g;
+    for (int i = 0; i < 60; ++i) {
+        const QString args = QStringLiteral("{\"path\":\"mod%1.py\",\"content\":\"v = %1\"}").arg(i);
+        const auto d = g.record("write_file", args, true, QStringLiteral("escrito %1").arg(i),
+                                true, false, false);
+        QVERIFY2(d.action == AgentProgressGovernor::Continue && d.progress, qPrintable(d.reason));
     }
 }
 

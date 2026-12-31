@@ -162,6 +162,8 @@ private slots:
     void toolCallsPutThePathFirst();
     void cutToolCallIsNotExecuted();
     void codeRequestDoesNotCloseWithoutSavedTests();
+    void repeatedCallIsRescuedBeforeAbandoningTheTurn();
+    void editingManyProjectFilesDoesNotStopTheTurn();
     void compactionRejectsUnverifiedClosures();
     void compactionWithoutCarryKeepsSummaryUnchanged();
     void deterministicPruningDeduplicatesOnlyWorkingContext();
@@ -2135,6 +2137,136 @@ void AgentWireTests::cutToolCallIsNotExecuted()
     QVERIFY(!QFile::exists(cwd.path() + QStringLiteral("/a.py")));
     QVERIFY(turns >= 2);
     QVERIFY2(second.contains("NO se ejecut"), second.right(600).constData());
+}
+
+// Servidor que responde según la cantidad de pedidos: {tool, args} o texto final.
+struct ScriptedRun { int turns = 0; QList<QJsonArray> messages; QString last; bool finished = false; };
+static ScriptedRun runScripted(const QString &cwd,
+                               const std::function<QPair<QString, QJsonObject>(int, const QJsonArray &)> &next)
+{
+    ScriptedRun run;
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost, 0)) return run;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        QTcpSocket *sock = server.nextPendingConnection();
+        auto buf = std::make_shared<QByteArray>();
+        QObject::connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+            buf->append(sock->readAll());
+            const int headerEnd = buf->indexOf("\r\n\r\n");
+            if (headerEnd < 0) return;
+            int length = 0;
+            for (const QByteArray &line : buf->left(headerEnd).split('\n'))
+                if (line.trimmed().toLower().startsWith("content-length:"))
+                    length = line.trimmed().mid(15).trimmed().toInt();
+            if (buf->size() < headerEnd + 4 + length) return;
+            const QJsonArray messages = QJsonDocument::fromJson(buf->mid(headerEnd + 4, length))
+                                            .object().value(QStringLiteral("messages")).toArray();
+            const auto step = next(run.turns, messages);
+            run.messages.append(messages);
+            QJsonObject delta;
+            if (step.first.isEmpty()) {
+                delta[QStringLiteral("content")] = QStringLiteral("Listo.");
+            } else {
+                delta[QStringLiteral("tool_calls")] = QJsonArray{QJsonObject{
+                    {QStringLiteral("index"), 0},
+                    {QStringLiteral("id"), QStringLiteral("c%1").arg(run.turns)},
+                    {QStringLiteral("type"), QStringLiteral("function")},
+                    {QStringLiteral("function"), QJsonObject{
+                        {QStringLiteral("name"), step.first},
+                        {QStringLiteral("arguments"), QString::fromUtf8(
+                             QJsonDocument(step.second).toJson(QJsonDocument::Compact))}}}}};
+            }
+            ++run.turns;
+            const QByteArray data = "data: " + QJsonDocument(QJsonObject{{QStringLiteral("choices"),
+                QJsonArray{QJsonObject{{QStringLiteral("delta"), delta},
+                    {QStringLiteral("finish_reason"), step.first.isEmpty() ? QStringLiteral("stop")
+                                                                           : QStringLiteral("tool_calls")}}}}})
+                .toJson(QJsonDocument::Compact) + "\n\ndata: [DONE]\n\n";
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: "
+                        + QByteArray::number(data.size()) + "\r\nConnection: close\r\n\r\n" + data);
+            sock->disconnectFromHost();
+        });
+    });
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd;
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 131072;
+    ctx.externalEndpoint = true;
+    LlamaAgentBackend backend;
+    backend.setEphemeralSessions(true);
+    backend.start(ctx);
+    QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+    backend.setApprovalPolicy(QStringLiteral("super"));
+    backend.sendMessage(QStringLiteral("Arreglá el proyecto."));
+    run.finished = QTest::qWaitFor([&] { return finished.count() >= 1; }, 30000);
+    for (const QVariant &m : backend.messages())   // último texto del asistente
+        if (m.toMap().value(QStringLiteral("role")).toString() == QLatin1String("assistant")
+            && !m.toMap().value(QStringLiteral("content")).toString().isEmpty())
+            run.last = m.toMap().value(QStringLiteral("content")).toString();
+    return run;
+}
+
+void AgentWireTests::repeatedCallIsRescuedBeforeAbandoningTheTurn()
+{
+    QTemporaryDir cwd;
+    QFile marker(cwd.filePath(QStringLiteral("marker.txt")));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.write("contenido estable");
+    marker.close();
+    const QJsonObject args{{QStringLiteral("path"), QStringLiteral("marker.txt")}};
+    const auto count = [](const QJsonArray &messages, const char *needle) {
+        return QJsonDocument(messages).toJson(QJsonDocument::Compact).count(needle);
+    };
+    // Repite la lectura hasta que LlamaCode le habla como usuario; ahí cambia de acción.
+    const ScriptedRun ok = runScripted(cwd.path(), [&](int, const QJsonArray &m) {
+        return count(m, "misma acci\xc3\xb3n") > 0 ? qMakePair(QString(), QJsonObject())
+                                                : qMakePair(QStringLiteral("read_file"), args);
+    });
+    QVERIFY(ok.finished);
+    QCOMPARE(ok.turns, 5);
+    QCOMPARE(count(ok.messages.at(3), "\"tool_calls\""), 3);
+    QCOMPARE(count(ok.messages.last(), "\"tool_calls\""), 1);          // las copias se fueron
+    QVERIFY2(count(ok.messages.last(), "contenido estable") >= 1,      // el resultado queda
+             QJsonDocument(ok.messages.last()).toJson().right(1500).constData());
+    // Bloquear la repetición no puede borrar lo ya leído: era lo que mantenía el bucle.
+    for (int i = 1; i < ok.messages.size(); ++i)
+        QVERIFY2(count(ok.messages.at(i), "contenido estable") >= 1, qPrintable(QString::number(i)));
+    QVERIFY2(ok.last.contains(QStringLiteral("Listo")), qPrintable(ok.last));
+
+    // Si insiste igual, corta: dos rescates y nada más.
+    const ScriptedRun stuck = runScripted(cwd.path(), [&](int, const QJsonArray &) {
+        return qMakePair(QStringLiteral("read_file"), args);
+    });
+    QVERIFY(stuck.finished);
+    QCOMPARE(stuck.turns, 6);
+}
+
+void AgentWireTests::editingManyProjectFilesDoesNotStopTheTurn()
+{
+    QTemporaryDir cwd;
+    constexpr int kFiles = 30;
+    for (int i = 0; i < kFiles; ++i) {
+        QFile f(cwd.filePath(QStringLiteral("m%1.py").arg(i)));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x = 1\n");
+    }
+    const auto script = [&](const QString &prefix) {
+        return runScripted(cwd.path(), [=](int turn, const QJsonArray &) {
+            return turn >= kFiles ? qMakePair(QString(), QJsonObject())
+                : qMakePair(QStringLiteral("write_file"), QJsonObject{
+                      {QStringLiteral("path"), QStringLiteral("%1%2.py").arg(prefix).arg(turn)},
+                      {QStringLiteral("content"), QStringLiteral("x = %1\n").arg(turn + 2)}});
+        });
+    };
+    const ScriptedRun edits = script(QStringLiteral("m"));
+    QVERIFY2(edits.finished && edits.last.contains(QStringLiteral("Listo")), qPrintable(edits.last));
+    // Crear archivos nuevos sin parar sí se corta, y dice por qué.
+    const ScriptedRun created = script(QStringLiteral("copia_v"));
+    QVERIFY(created.finished);
+    QCOMPARE(created.turns, 25);
+    QVERIFY2(created.last.contains(QStringLiteral("demasiados archivos nuevos")), qPrintable(created.last));
 }
 
 void AgentWireTests::codeRequestDoesNotCloseWithoutSavedTests()

@@ -422,6 +422,10 @@ public:
     // Firma semántica estable para anti-loop: normaliza JSON equivalente
     // (espacios y orden de claves) antes de comparar llamadas consecutivas.
     static QString toolCallSignature(const QString &tool, const QString &arguments);
+    // Saca del final de la conversación las repeticiones idénticas de una llamada y deja
+    // la primera, con su resultado. removed devuelve cuántas vueltas sacó.
+    static QJsonArray dropRepeatedCalls(const QJsonArray &messages, const QString &signature,
+                                        int *removed = nullptr);
     static int toolWatchdogSeconds(const QString &tool, const QJsonObject &arguments,
                                    int quickTimeoutSec = 15, int webTimeoutSec = 180);
     static int repeatedSuffixStart(const QString &text, int repeats = 3,
@@ -1086,6 +1090,8 @@ private:
     QString m_lastCallSignature;         // firma de la última tool_call del turno
     int m_sameCallStreak = 0;            // repeticiones consecutivas de esa firma
     QSet<QString> m_replannedCallSigs;    // firmas ya devueltas al modelo para cambiar estrategia
+    int m_loopRescues = 0;               // salidas de bucle usadas en el turno
+    static constexpr int kMaxLoopRescues = 2;
     QString m_failureFingerprint;        // error normalizado de la racha actual
     int m_equivalentFailures = 0;        // fallos consecutivos equivalentes
     bool m_turnHadDifficulty = false;    // hubo al menos una tool fallida en este turno

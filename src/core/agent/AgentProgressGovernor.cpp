@@ -38,6 +38,7 @@ void AgentProgressGovernor::reset(const QString &objective)
     m_evidence.clear();
     m_semanticSuccess.clear();
     m_exactWriteSuccess.clear();
+    m_createdFiles.clear();
     m_contentFirstPath.clear();
     m_lastWriteContentHash.clear();
     m_failedSignatures.clear();
@@ -113,7 +114,7 @@ QString AgentProgressGovernor::semanticKey(const QString &tool, const QString &a
 
 AgentProgressGovernor::Decision AgentProgressGovernor::record(
     const QString &tool, const QString &arguments, bool ok, const QString &result, bool isWrite,
-    bool contextLost)
+    bool contextLost, bool createsFile)
 {
     Decision d;
     d.semanticKey = semanticKey(tool, arguments);
@@ -204,6 +205,7 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         m_semanticSuccess.insert(d.semanticKey);
         if (isWrite) {
             m_exactWriteSuccess.insert(exactWriteTarget);
+            if (createsFile) m_createdFiles.insert(exactWriteTarget);
             m_wroteSinceReplan = true;
             m_lostRereads.clear();
             // Hubo un cambio real: volver a medir o a probar es trabajo nuevo.
@@ -253,10 +255,10 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
     // Techo duro: da igual cuánto "progreso" declare el presupuesto elástico, si el
     // turno ya generó decenas de archivos distintos está en un bucle de renombres.
     if (m_policy.maxDistinctWrites > 0
-        && m_exactWriteSuccess.size() > m_policy.maxDistinctWrites) {
+        && m_createdFiles.size() > m_policy.maxDistinctWrites) {
         d.action = Stop;
-        d.reason = QStringLiteral("demasiados archivos distintos en un turno (%1): bucle de renombres")
-                       .arg(m_exactWriteSuccess.size());
+        d.reason = QStringLiteral("demasiados archivos nuevos en un turno (%1): bucle de renombres")
+                       .arg(m_createdFiles.size());
     } else if ((m_replans == 0 && (m_stagnant >= m_policy.replanAfter || m_credits <= 0))
                || (m_replans > 0 && m_replans < kMaxReplans
                    && (m_wroteSinceReplan || (thrash && !m_thrashWarned))

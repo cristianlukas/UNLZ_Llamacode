@@ -16,7 +16,9 @@ public:
         int maxCredits = 16;
         int replanAfter = 3;
         int stopAfterReplan = 5;
-        // Techo duro de archivos DISTINTOS escritos en un turno. El chequeo de
+        // Techo duro de archivos NUEVOS distintos creados en un turno. Editar los que ya
+        // existían no cuenta: en T53 un arreglo legítimo tocó 25 archivos del proyecto y
+        // el turno se cortó ahí mismo. El chequeo de
         // contenido duplicado no alcanza cuando el modelo cambia una línea en cada
         // vuelta (prime_checker.py, prime_checker_v2.py, …_v10.py): ahí cada
         // escritura es "nueva" y el presupuesto elástico nunca cierra. Ningún
@@ -48,7 +50,8 @@ public:
     // (poda o compactación). Releerlo es necesario, así que no suma ni resta; con
     // tope por archivo entre escrituras, para que compactar y releer no sea infinito.
     Decision record(const QString &tool, const QString &arguments,
-                    bool ok, const QString &result, bool isWrite, bool contextLost = false);
+                    bool ok, const QString &result, bool isWrite, bool contextLost = false,
+                    bool createsFile = true);
 
     static QString semanticKey(const QString &tool, const QString &arguments);
 
@@ -70,6 +73,7 @@ private:
     QSet<QString> m_evidence;
     QSet<QString> m_semanticSuccess;
     QSet<QString> m_exactWriteSuccess;
+    QSet<QString> m_createdFiles;
     // contenido ya escrito -> primer path donde se escribio. Re-escribir lo mismo
     // con otro nombre no es progreso: es el bucle de "prime_checker_v10.py".
     QHash<QString, QString> m_contentFirstPath;

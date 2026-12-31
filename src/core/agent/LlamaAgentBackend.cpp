@@ -961,6 +961,15 @@ bool LlamaAgentBackend::isProtectedContextMessage(const QJsonObject &message) co
 // Aviso que reemplaza a una relectura idéntica (ver onToolExecuted).
 static const QString kReadDedupPrefix = QStringLiteral("[read_file: relectura sin cambios de ");
 
+// ¿Es un aviso de LlamaCode puesto en lugar del resultado (relectura, bloqueo por
+// repetición, llamada omitida, rechazo, error)? No trae la evidencia que reemplaza.
+static bool isNoticeResult(const QString &content)
+{
+    const QString t = content.trimmed();
+    return t.size() < 1500 && t.startsWith(QLatin1Char('[')) && t.endsWith(QLatin1Char(']'))
+        && !t.startsWith(QLatin1String("[archivo sha256="));
+}
+
 // ¿Sigue entero en la conversación el resultado que se entregó para callId?
 // Con herramientas nativas es un mensaje tool; en modo texto, "TOOL_RESULT <id>".
 bool LlamaAgentBackend::toolResultStillVisible(const QJsonArray &messages,
@@ -1024,10 +1033,11 @@ int LlamaAgentBackend::pruneWorkingContext()
                 rewrittenCalls.replace(ci, call);
                 assistantChanged = true;
                 ++changed;
-            } else if (content.startsWith(kReadDedupPrefix)) {
-                // El aviso remite a la lectura anterior: no cuenta como la más
-                // reciente. Si contara, la original se podaría apuntando al aviso y
-                // el aviso apuntando a la original, y el archivo desaparecería.
+            } else if (isNoticeResult(content)) {
+                // Un aviso no cuenta como el resultado más reciente. Si contara, el
+                // original se podaría apuntando al aviso y el contenido desaparecería:
+                // bloquear la tercera lectura igual borraba el archivo, el modelo lo
+                // volvía a pedir y el turno se cortaba por repetición.
                 continue;
             } else if (newestSignature.contains(signature)) {
                 result[QStringLiteral("content")] =
@@ -3795,6 +3805,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_lastCallSignature.clear();
     m_sameCallStreak = 0;
     m_replannedCallSigs.clear();
+    m_loopRescues = 0;
     m_turnHadDifficulty = false;
     m_turnRecovered = false;
     m_progressGovernor.reset(visibleTrimmed);
@@ -6005,6 +6016,34 @@ void LlamaAgentBackend::processPendingCalls()
                 "o enfoque materialmente diferente; si el objetivo ya está resuelto, "
                 "entregá el resultado final.]").arg(name);
         appendToolResult(id, name, notice);
+        if (alreadyReplanned && !desktopMutation && m_pendingCalls.isEmpty()
+            && m_loopRescues < kMaxLoopRescues) {
+            // Cada copia de la misma llamada empuja al modelo a escribirla otra vez, sobre
+            // todo sin razonamiento. Antes el turno se abandonaba acá, a veces sin haber
+            // cambiado nada: se sacan las copias y sigue con otra indicación.
+            ++m_loopRescues;
+            int removed = 0;
+            if (!m_textToolFallback) m_apiMessages = dropRepeatedCalls(m_apiMessages, sig, &removed);
+            m_sentPayload = {};
+            m_sameCallStreak = qMax(1, m_loopPolicy.sameCallLimit - 1); // otra igual no se ejecuta
+            appendApiMessage(QJsonObject{
+                {QStringLiteral("role"), QStringLiteral("user")},
+                {QStringLiteral("content"), QStringLiteral(
+                    "[Control de LlamaCode: pediste %1 veces seguidas la misma acción: %2 %3. "
+                    "Su resultado ya está arriba y no va a cambiar. No la repitas. Decí en una "
+                    "línea qué parte del pedido falta y hacé AHORA otra acción que la acerque: "
+                    "editar un archivo, leer otro tramo o archivo, o correr otro comando. Si no "
+                    "falta nada, respondé con el resultado final.]")
+                     .arg(sigCnt).arg(name, argStr.simplified().left(200))}});
+            AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("loop_rescue"),
+                                  QJsonObject{{QStringLiteral("tool"), name},
+                                              {QStringLiteral("rescue"), m_loopRescues},
+                                              {QStringLiteral("removed"), removed}});
+            emit logAppended(QStringLiteral("[anti-loop] copias sacadas de la conversación: %1; "
+                                            "el turno sigue con otra indicación\n").arg(removed));
+            runCompletion();
+            return;
+        }
         if (alreadyReplanned) {
             emit logAppended(QStringLiteral("[anti-loop] el modelo ignoró el replanteo; "
                                             "cerrando turno\n"));
@@ -7427,7 +7466,8 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
     if (isWrite && ok) noteSeenFile(result.value(QStringLiteral("relPath")).toString());
     const AgentProgressGovernor::Decision progress = m_progressGovernor.record(
         name, executedArgs, ok, rereadAfterLoss ? readResult : res,
-        isWrite || externalWrite, rereadAfterLoss);
+        isWrite || externalWrite, rereadAfterLoss,
+        !result.value(QStringLiteral("existed")).toBool());
     if (progress.progress) ++m_progressEvents; else ++m_stagnationEvents;
     AgentEventLog::append(m_cwd, m_sessionId,
                           progress.progress ? QStringLiteral("progress")
@@ -7477,10 +7517,13 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
 
     if (progress.action == AgentProgressGovernor::Stop) {
         const QString notice = QStringLiteral(
-            "[turno detenido: no hubo progreso verificable después de replantear; "
-            "se preservaron todos los resultados y archivos obtenidos]");
+            "[turno detenido: %1; se preservaron todos los resultados y archivos obtenidos]")
+            .arg(progress.reason.startsWith(QLatin1String("demasiados"))
+                     ? progress.reason
+                     : QStringLiteral("no hubo progreso verificable después de replantear"));
         AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("failure"),
                               {{QStringLiteral("reason"), QStringLiteral("semantic_stagnation")},
+                               {QStringLiteral("detail"), progress.reason},
                                {QStringLiteral("semanticKey"), progress.semanticKey}});
         finishTurn(notice, true, QStringLiteral("failed"));
         return;
@@ -7580,6 +7623,43 @@ QString LlamaAgentBackend::failureFingerprint(const QString &tool, const QString
     return tool.section(QLatin1Char('_'), 0, 0) + QLatin1Char('|')
         + QString::fromLatin1(QCryptographicHash::hash(normalized.toUtf8(),
                                                        QCryptographicHash::Sha256).toHex());
+}
+
+QJsonArray LlamaAgentBackend::dropRepeatedCalls(const QJsonArray &messages,
+                                                const QString &signature, int *removed)
+{
+    // Una vuelta = assistant con esa única llamada + su tool_result.
+    const auto isRound = [&](int i) {
+        if (i < 0 || i + 1 >= messages.size()) return false;
+        const QJsonArray calls = messages.at(i).toObject().value(QStringLiteral("tool_calls")).toArray();
+        const QJsonObject result = messages.at(i + 1).toObject();
+        if (calls.size() != 1 || result.value(QStringLiteral("role")).toString() != QLatin1String("tool"))
+            return false;
+        const QJsonObject call = calls.first().toObject();
+        const QJsonObject fn = call.value(QStringLiteral("function")).toObject();
+        return result.value(QStringLiteral("tool_call_id")) == call.value(QStringLiteral("id"))
+            && toolCallSignature(fn.value(QStringLiteral("name")).toString(),
+                                 toolArgumentsToString(fn.value(QStringLiteral("arguments")))) == signature;
+    };
+    int first = messages.size();
+    while (isRound(first - 2)) first -= 2;
+    const int extra = qMax(0, int(messages.size()) - first - 2);
+    QJsonArray out = messages;
+    // Queda la primera llamada con el resultado más completo de todas: las otras copias
+    // suelen traer sólo un aviso, pero la primera pudo haberse podado.
+    QString best;
+    for (int i = first + 1; i < messages.size(); i += 2) {
+        const QString text = messages.at(i).toObject().value(QStringLiteral("content")).toString();
+        if (best.isEmpty() || (isNoticeResult(best) && !isNoticeResult(text))) best = text;
+    }
+    for (int i = 0; i < extra; ++i) out.removeLast();
+    if (extra > 0) {
+        QJsonObject kept = out.last().toObject();
+        kept[QStringLiteral("content")] = best;
+        out.replace(out.size() - 1, kept);
+    }
+    if (removed) *removed = extra / 2;
+    return out;
 }
 
 QString LlamaAgentBackend::toolCallSignature(const QString &tool, const QString &arguments)

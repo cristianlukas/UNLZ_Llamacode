@@ -265,7 +265,8 @@ Presupuesto **elástico** de créditos por turno, no un contador de pasos.
 `Policy{initialCredits=8, maxCredits=16, replanAfter=3, stopAfterReplan=5,
 maxDistinctWrites=24}`. Decide sólo al terminar una acción: la evidencia nueva
 premia créditos, la repetición de la misma *familia semántica* (aunque cambien
-los argumentos superficiales) los quema. `maxDistinctWrites` es el techo duro que
+los argumentos superficiales) los quema. `maxDistinctWrites` cuenta sólo archivos
+nuevos (editar los que ya existían no suma) y es el techo duro que
 mata el patrón `prime_checker.py`, `prime_checker_v2.py`, …`_v10.py`, donde cada
 escritura parece "nueva" y el presupuesto elástico nunca cerraría.
 
