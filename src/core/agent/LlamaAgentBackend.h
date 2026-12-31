@@ -386,6 +386,7 @@ public:
     // de runtime: setean caches/campos que normalmente llena el worker.
     QJsonArray toolSchemasForTest() const { return buildToolSchemas(); }
     void setMcpToolsForTest(const QVariantList &tools) { m_mcpTools = tools; }
+    void setMcpHoldMsForTest(int ms) { m_mcpHoldMs = ms; }
     void setCwdForTest(const QString &dir) { m_cwd = dir; }
     // Hooks para testear planCompaction (decide si compactar según budget). El
     // budget depende de si las tools viajan como payload nativo (reservan tokens)
@@ -716,6 +717,10 @@ private:
     // Worker de ejecución de tools (hilo aparte; no bloquea UI).
     void ensureWorker();
     void configureWorker();
+    QString connectedMcpServers() const;
+    void initMcpServers();             // arranca los servidores MCP (ninguno en Modo privacidad)
+    bool holdForMcpServers();          // true = el primer pedido espera a los servidores MCP
+    void releaseMcpHold();
     void restartWorkerAfterTimeout();
     void abandonWorkerAfterTimeout();
     void teardownWorker();
@@ -994,6 +999,12 @@ private:
     }
 
     QVariantList m_mcpConfig;        // config de servers MCP (de AppController)
+    int          m_mcpInits = 0;            // initServers pedidos y sin responder
+    bool         m_mcpExpected = false;     // la última configuración tiene servidores para arrancar
+    bool         m_mcpHold = false;         // turno retenido hasta que respondan (o venza el tope)
+    bool         m_mcpHoldExpired = false;  // ya se esperó el tope una vez: no volver a retener
+    int          m_mcpHoldToken = 0;
+    int          m_mcpHoldMs = 5000;
     QVariantList m_mailAccounts;     // cuentas de correo (password resuelto)
     QString m_googleAccessToken;     // sólo memoria; no se serializa ni se agrega al prompt
     QStringList m_googleGrantedScopes;

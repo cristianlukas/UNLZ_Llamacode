@@ -801,10 +801,7 @@ void LlamaAgentBackend::start(const AgentContext &ctx)
                               Q_ARG(QStringList, m_skillPolicy.include),
                               Q_ARG(QStringList, m_skillPolicy.exclude),
                               Q_ARG(bool, m_skillPolicy.set));
-    QMetaObject::invokeMethod(m_worker, "initServers", Qt::QueuedConnection,
-                              Q_ARG(QVariantList, m_privacyModeEnabled
-                                                       ? QVariantList{} : m_mcpConfig),
-                              Q_ARG(QString, m_cwd));
+    initMcpServers();
     startHarnessWorker();
     emit runningChanged();
     emit logAppended(QStringLiteral("[LlamaAgent backend listo · cwd: %1]\n")
@@ -2193,6 +2190,7 @@ void LlamaAgentBackend::finishMemoryConsolidation(const QString &jobId, bool ok,
 
 void LlamaAgentBackend::stop()
 {
+    m_mcpHold = false;
     m_toolWatchdog->stop();
     if (!m_isSessionRuntime) {
         const auto runtimes = m_sessionRuntimes;
@@ -2271,6 +2269,7 @@ void LlamaAgentBackend::cancelGeneration()
         }
     }
     const bool hadTurn = isBusy();
+    m_mcpHold = false;
     emit desktopActivityChanged(false, QString(), QString());
     if (m_compactReply) {
         QNetworkReply *cr = m_compactReply;
@@ -3908,7 +3907,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     }
     m_pendingObservations.clear();   // descartar observaciones de un turno previo abortado
     m_pendingObservationEvidence.clear();
-    runCompletion();
+    if (!holdForMcpServers()) runCompletion();
 }
 
 // Snapshot del estado actual (antes de un turno de usuario) para poder rebobinar.
@@ -4061,7 +4060,7 @@ void LlamaAgentBackend::editMessage(int msgIndex, const QString &newText)
 // aprobación, o tool_calls pendientes de procesar).
 bool LlamaAgentBackend::isBusy() const
 {
-    return m_reply || m_compactReply || m_compacting
+    return m_reply || m_compactReply || m_compacting || m_mcpHold
            || !m_awaitId.isEmpty() || !m_execCallId.isEmpty()
            || !m_pendingCalls.isEmpty() || subsActive();
 }
@@ -4171,6 +4170,7 @@ void LlamaAgentBackend::clearQueue()
 // request no sea inválido.
 void LlamaAgentBackend::interruptForSteer()
 {
+    m_mcpHold = false;
     if (m_compactReply) {
         QNetworkReply *cr = m_compactReply; m_compactReply = nullptr;
         cr->disconnect(this); cr->abort(); cr->deleteLater();
@@ -4605,6 +4605,24 @@ void LlamaAgentBackend::runCompletion()
                           usingTextTools() ? TextTools : NativeFull);
 }
 
+// Sin los nombres, el modelo buscaba "el servidor notas" con la consola por la PC.
+QString LlamaAgentBackend::connectedMcpServers() const
+{
+    static const QRegularExpression safeName(QStringLiteral("^[\\w.-]{1,40}$"),
+                                             QRegularExpression::UseUnicodePropertiesOption);
+    QStringList servers;
+    for (const QVariant &tool : m_mcpTools) {
+        const QString server = tool.toMap().value(QStringLiteral("server")).toString();
+        if (servers.size() < 12 && !servers.contains(server) && safeName.match(server).hasMatch())
+            servers << server;
+    }
+    if (servers.isEmpty()) return {};
+    servers.sort();
+    return QStringLiteral("Servidores conectados: %1. Si el usuario nombra uno, usalo por acá (query con lo "
+                          "que necesitás, server con su nombre); no lo busques con la consola ni en archivos.")
+        .arg(servers.join(QStringLiteral(", ")));
+}
+
 QJsonObject LlamaAgentBackend::buildTextToolPayload(const QJsonObject &nativePayload) const
 {
     QJsonArray messages = nativePayload.value(QStringLiteral("messages")).toArray();
@@ -4641,6 +4659,9 @@ QJsonObject LlamaAgentBackend::buildTextToolPayload(const QJsonObject &nativePay
         "devolverá TOOL_RESULT como mensaje del usuario. Luego continuá. Cuando el "
         "objetivo esté cumplido, respondé normalmente con el resultado final.")
         .arg(tools.join(QStringLiteral("; ")));
+    const QString mcpNames = connectedMcpServers();
+    if (!requireDesktopObservation && !mcpNames.isEmpty() && tools.contains(QStringLiteral("mcp_search_tools(query)")))
+        protocol += QStringLiteral("\nmcp_search_tools: ") + mcpNames;
     if (requireDesktopObservation) {
         protocol += QStringLiteral(
             "\nCHECKPOINT OBLIGATORIO: llama ahora a una herramienta desktop de observación "
@@ -10637,10 +10658,7 @@ void LlamaAgentBackend::setMcpServers(const QVariantList &servers)
 {
     m_mcpConfig = servers;
     if (m_running && m_worker)
-        QMetaObject::invokeMethod(m_worker, "initServers", Qt::QueuedConnection,
-                                  Q_ARG(QVariantList, m_privacyModeEnabled
-                                                           ? QVariantList{} : m_mcpConfig),
-                                  Q_ARG(QString, m_cwd));
+        initMcpServers();
 }
 
 void LlamaAgentBackend::setPrivacyModeEnabled(bool enabled)
@@ -10649,9 +10667,7 @@ void LlamaAgentBackend::setPrivacyModeEnabled(bool enabled)
     m_privacyModeEnabled = enabled;
     if (enabled) cancelMemoryConsolidation();
     if (m_running && m_worker)
-        QMetaObject::invokeMethod(m_worker, "initServers", Qt::QueuedConnection,
-                                  Q_ARG(QVariantList, enabled ? QVariantList{} : m_mcpConfig),
-                                  Q_ARG(QString, m_cwd));
+        initMcpServers();
     if (enabled) {
         failExternalWorkerCalls(QStringLiteral("[worker externo detenido: Modo privacidad activo]"));
         stopHarnessWorker();
@@ -10793,8 +10809,7 @@ void LlamaAgentBackend::configureWorker()
                               Q_ARG(QStringList, m_skillPolicy.include),
                               Q_ARG(QStringList, m_skillPolicy.exclude),
                               Q_ARG(bool, m_skillPolicy.set));
-    QMetaObject::invokeMethod(m_worker, "initServers", Qt::QueuedConnection,
-                              Q_ARG(QVariantList, m_mcpConfig), Q_ARG(QString, m_cwd));
+    initMcpServers();
 }
 
 void LlamaAgentBackend::restartWorkerAfterTimeout()
@@ -10812,6 +10827,7 @@ void LlamaAgentBackend::restartWorkerAfterTimeout()
         delete m_workerThread;
         m_workerThread = nullptr;
     }
+    m_mcpInits = 0;
     ensureWorker();
     configureWorker();
 }
@@ -10830,6 +10846,7 @@ void LlamaAgentBackend::abandonWorkerAfterTimeout()
         m_worker = nullptr;
         m_workerThread = nullptr;
     }
+    m_mcpInits = 0;
     ensureWorker();
     configureWorker();
 }
@@ -10853,12 +10870,63 @@ void LlamaAgentBackend::teardownWorker()
     m_worker = nullptr;
     m_workerThread = nullptr;
     m_mcpTools.clear();
+    m_mcpInits = 0;
 }
 
 void LlamaAgentBackend::onServersReady(const QVariantList &toolDefs)
 {
     m_mcpTools = toolDefs;   // cache para buildToolSchemas
     emit logAppended(QStringLiteral("[mcp] %1 tool(s) descubiertas\n").arg(toolDefs.size()));
+    // Cada initServers responde una vez: sólo cuenta la última configuración.
+    if (m_mcpInits > 0 && --m_mcpInits > 0) return;
+    m_mcpHoldExpired = false;
+    releaseMcpHold();
+}
+
+void LlamaAgentBackend::initMcpServers()
+{
+    if (!m_worker) return;
+    const QVariantList servers = m_privacyModeEnabled ? QVariantList{} : m_mcpConfig;
+    ++m_mcpInits;
+    m_mcpHoldExpired = false;
+    m_mcpExpected = std::any_of(servers.cbegin(), servers.cend(), [](const QVariant &v) {
+        const QVariantMap s = v.toMap();
+        return s.value(QStringLiteral("enabled"), true).toBool()
+            && s.value(QStringLiteral("type"), QStringLiteral("local")).toString() == QLatin1String("local")
+            && !s.value(QStringLiteral("name")).toString().isEmpty()
+            && !s.value(QStringLiteral("command")).toString().isEmpty();
+    });
+    QMetaObject::invokeMethod(m_worker, "initServers", Qt::QueuedConnection,
+                              Q_ARG(QVariantList, servers), Q_ARG(QString, m_cwd));
+}
+
+// El primer pedido salía antes de que los servidores MCP terminaran de arrancar:
+// el modelo no veía sus tools, buscaba "el servidor notas" con la consola y, al
+// aparecer después, cambiaba el prefijo y se perdía la caché del prompt.
+bool LlamaAgentBackend::holdForMcpServers()
+{
+    if (m_mcpInits <= 0 || !m_mcpExpected || !m_mcpToolsEnabled || m_privacyModeEnabled
+        || m_mcpHoldExpired || !m_running)
+        return false;
+    m_mcpHold = true;
+    const int token = ++m_mcpHoldToken;
+    setAssistantStatus(QStringLiteral("Conectando servidores externos..."));
+    // Con tope: un servidor lento (npx descargando) no puede trabar el chat.
+    QTimer::singleShot(m_mcpHoldMs, this, [this, token]() {
+        if (!m_mcpHold || token != m_mcpHoldToken) return;
+        m_mcpHoldExpired = true;
+        emit logAppended(QStringLiteral("[mcp] los servidores siguen arrancando; sigo sin esperarlos\n"));
+        releaseMcpHold();
+    });
+    return true;
+}
+
+void LlamaAgentBackend::releaseMcpHold()
+{
+    if (!m_mcpHold) return;
+    m_mcpHold = false;
+    setAssistantStatus(QStringLiteral("Pensando..."));
+    runCompletion();
 }
 
 // Built-in + catálogo MCP lazy. El catálogo completo queda fuera del contexto:
@@ -10948,20 +11016,8 @@ QJsonArray LlamaAgentBackend::buildToolSchemas() const
                                {QStringLiteral("function"), workerFunction}});
     }
     if (m_mcpToolsEnabled && !m_privacyModeEnabled && !m_mcpTools.isEmpty()) {
-        // Sin los nombres, el modelo buscaba "el servidor notas" con la consola por la PC.
-        static const QRegularExpression safeName(QStringLiteral("^[\\w.-]{1,40}$"),
-                                                 QRegularExpression::UseUnicodePropertiesOption);
-        QStringList servers;
-        for (const QVariant &tool : m_mcpTools) {
-            const QString server = tool.toMap().value(QStringLiteral("server")).toString();
-            if (servers.size() < 12 && !servers.contains(server) && safeName.match(server).hasMatch())
-                servers << server;
-        }
-        servers.sort();
-        const QString connected = servers.isEmpty() ? QString()
-            : QStringLiteral(" Servidores conectados: %1. Si el usuario nombra uno, usalo por acá (query con lo "
-                             "que necesitás, server con su nombre); no lo busques con la consola ni en archivos.")
-                  .arg(servers.join(QStringLiteral(", ")));
+        const QString names = connectedMcpServers();
+        const QString connected = names.isEmpty() ? QString() : QLatin1Char(' ') + names;
         const QJsonObject searchProperties{
             {"query", QJsonObject{{"type", "string"}, {"description", "Qué capacidad necesitás"}}},
             {"server", QJsonObject{{"type", "string"}, {"description", "Filtro opcional por servidor"}}},

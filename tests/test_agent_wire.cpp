@@ -112,6 +112,7 @@ private slots:
     void thirdIdenticalToolCallReplansWithoutExecuting();
     void stoppingDuringCompletionReleasesTurn();
     void differentProjectsRunTurnsConcurrently();
+    void firstRequestWaitsForMcpServers();
     void restartRepublishesPersistedMessages();
     void taskSessionIsEphemeralAndRestoresPrevious();
     void newSessionDropsPreviousEmptySession();
@@ -3797,6 +3798,103 @@ protected:
         connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
     }
 };
+
+// Los servidores MCP arrancan con la sesión: el primer pedido los espera (con
+// tope), porque sin sus tools el modelo busca "el servidor notas" con la consola.
+void AgentWireTests::firstRequestWaitsForMcpServers()
+{
+    QString python = QStandardPaths::findExecutable(QStringLiteral("python3"));
+    if (python.isEmpty()) python = QStandardPaths::findExecutable(QStringLiteral("python"));
+    if (python.isEmpty()) QSKIP("sin Python");
+    FakeHangingServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    const QString script = cwd.filePath(QStringLiteral("srv.py"));
+    QFile f(script);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(R"(import json,sys,time
+time.sleep(float(sys.argv[1]))
+for line in sys.stdin:
+    m = json.loads(line)
+    if 'id' not in m: continue
+    r = {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'n', 'version': '1'}}
+    if m['method'] == 'tools/list':
+        r = {'tools': [{'name': 'leer', 'description': 'Lee notas', 'inputSchema': {'type': 'object', 'properties': {}}}]}
+    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)
+)");
+    f.close();
+    const auto servers = [&](const char *delay) {
+        return QVariantList{QVariantMap{
+            {QStringLiteral("name"), QStringLiteral("notas")},
+            {QStringLiteral("type"), QStringLiteral("local")},
+            {QStringLiteral("command"),
+             QStringLiteral("\"%1\" \"%2\" %3").arg(python, script, QLatin1String(delay))}}};
+    };
+    AgentContext ctx;
+    ctx.adapter = QStringLiteral("llamaagent");
+    ctx.cwd = cwd.path();
+    ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    ctx.modelId = QStringLiteral("test-model");
+    ctx.ctxOverride = 65536;
+    const QByteArray named = QByteArrayLiteral("Servidores conectados: notas.");
+
+    {   // El primer pedido ya trae el servidor.
+        LlamaAgentBackend backend;
+        backend.setEphemeralSessions(true);
+        backend.setMcpHoldMsForTest(20000);
+        backend.setMcpServers(servers("0.7"));
+        backend.start(ctx);
+        backend.sendMessage(QStringLiteral("leé mi nota del servidor notas"));
+        QVERIFY(backend.isBusy());
+        QTRY_COMPARE_WITH_TIMEOUT(server.postRequests, 1, 20000);
+        const QByteArray first = server.completionBodies.constFirst();
+        QVERIFY2(first.contains(named), qPrintable(QString::fromUtf8(first.left(300))));   // también en modo texto
+        backend.stop();
+    }
+    {   // Cancelar durante la espera: el pedido no sale cuando el servidor conecta.
+        LlamaAgentBackend backend;
+        backend.setEphemeralSessions(true);
+        backend.setMcpHoldMsForTest(20000);
+        backend.setMcpServers(servers("0.7"));
+        QSignalSpy logs(&backend, &LlamaAgentBackend::logAppended);
+        backend.start(ctx);
+        backend.sendMessage(QStringLiteral("hola"));
+        QVERIFY(backend.isBusy());
+        backend.cancelGeneration();
+        QVERIFY(!backend.isBusy());
+        const auto connected = [&] {
+            for (const auto &l : logs) if (l.at(0).toString().contains(QStringLiteral("tool(s) descubiertas"))) return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(connected(), 20000);
+        QTest::qWait(150);
+        QCOMPARE(server.postRequests, 1);
+        backend.stop();
+    }
+    {   // Un servidor lento no traba el chat: vence el tope y el pedido sale igual.
+        LlamaAgentBackend backend;
+        backend.setEphemeralSessions(true);
+        backend.setMcpHoldMsForTest(100);
+        backend.setMcpServers(servers("3"));
+        backend.start(ctx);
+        backend.sendMessage(QStringLiteral("hola"));
+        QTRY_COMPARE_WITH_TIMEOUT(server.postRequests, 2, 2500);
+        QVERIFY(!server.completionBodies.constLast().contains(named));
+        backend.stop();
+    }
+    {   // Modo privacidad: no arranca servidores ni espera.
+        LlamaAgentBackend backend;
+        backend.setEphemeralSessions(true);
+        backend.setMcpHoldMsForTest(20000);
+        backend.setPrivacyModeEnabled(true);
+        backend.setMcpServers(servers("3"));
+        backend.start(ctx);
+        backend.sendMessage(QStringLiteral("hola"));
+        QTRY_COMPARE_WITH_TIMEOUT(server.postRequests, 3, 2500);
+        backend.stop();
+    }
+}
 
 void AgentWireTests::differentProjectsRunTurnsConcurrently()
 {
