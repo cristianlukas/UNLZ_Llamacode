@@ -1107,6 +1107,7 @@ private:
     int m_ctxLimit = -1;                 // n_ctx del server (vía /props)
     QString m_lastDesktopTool;           // última tool desktop_* ejecutada (nudge text-tools)
     QString m_lastDesktopResult;
+    QStringList userWrittenTexts() const;
     QString m_lastDesktopTypeText;        // última entrada por desktop_type (guardrail teclado)
     QSet<QString> m_desktopLaunchApps;    // apps lanzadas, para errores de args malformados
     QSet<QString> m_desktopLaunchTargets; // pares app+args ya ejecutados en la sesión/Task

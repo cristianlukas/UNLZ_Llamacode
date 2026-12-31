@@ -134,6 +134,7 @@ set(CORE_SOURCES
     src/core/agent/AgentToolRunner.cpp
     src/core/agent/SubAgentRunner.cpp
     src/core/agent/DecisionJudge.cpp
+    src/core/agent/OutboundGuard.cpp
     src/core/agent/AgentEventLog.cpp
     src/core/agent/AgentRunStore.cpp
     src/core/agent/AgentDeliverableStore.cpp

@@ -1,4 +1,5 @@
 #include "SubAgentRunner.h"
+#include "OutboundGuard.h"
 #include "AgentToolRunner.h"
 #include "LlamaAgentBackend.h"   // toolSchemas() (built-in)
 #include "ReasoningWire.h"
@@ -322,6 +323,17 @@ bool SubAgentRunner::dispatchCall(const QJsonObject &call)
         QJsonParseError perr;
         const QJsonObject args =
             QJsonDocument::fromJson(argStr.toUtf8(), &perr).object();
+        const QString outbound = OutboundGuard::approvalReason(name, args, {});
+        if (!outbound.isEmpty()) {
+            emit progressed(m_id, QStringLiteral("⛔ %1 (bloqueada: envía datos afuera)").arg(name));
+            m_messages.append(QJsonObject{
+                {QStringLiteral("role"), QStringLiteral("tool")},
+                {QStringLiteral("tool_call_id"), id},
+                {QStringLiteral("content"), QStringLiteral(
+                    "[guardrail: %1 Un sub-agente no puede pedir aprobación, así que NO se "
+                    "ejecutó. Reportáselo al agente principal y seguí con lo demás.]").arg(outbound)}});
+            return false;
+        }
         if (LlamaAgentBackend::isDestructiveAction(name, args)) {
             emit progressed(m_id, QStringLiteral("⛔ %1 (bloqueada: destructiva)").arg(name));
             m_messages.append(QJsonObject{

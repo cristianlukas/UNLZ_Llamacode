@@ -3,6 +3,7 @@
 #include "core/google/ProactiveDigest.h"
 #include "ReasoningWire.h"
 #include "DecisionJudge.h"
+#include "OutboundGuard.h"
 #include "AgentToolRunner.h"
 #include "ContextPreflight.h"
 #include "ContextIndex.h"
@@ -3406,6 +3407,19 @@ void LlamaAgentBackend::clearTaskScope()
 void LlamaAgentBackend::setTaskAutoApprove(bool on) { m_taskAutoApprove = on; }
 
 // ───────────────────────────── Conversación ──────────────────────────────
+QStringList LlamaAgentBackend::userWrittenTexts() const
+{
+    // Texto visible, no el que ve el modelo: los adjuntos y resultados de tools no
+    // pueden autorizar un envío.
+    QStringList texts;
+    for (const QVariant &value : m_messages) {
+        const QVariantMap message = value.toMap();
+        if (message.value(QStringLiteral("role")).toString() == QLatin1String("user"))
+            texts.append(message.value(QStringLiteral("content")).toString());
+    }
+    return texts;
+}
+
 void LlamaAgentBackend::sendMessage(const QString &text)
 {
     sendMessageImpl(text, text);
@@ -6594,6 +6608,14 @@ void LlamaAgentBackend::processPendingCalls()
                                    && (isDestructiveAction(guardName, guardArgs, m_lastDesktopResult)
                                        || discoveredMcpSafety.value(
                                               QStringLiteral("destructive")).toBool()));
+    // Envíos a destinos que el usuario no pidió (contenido con instrucciones ajenas).
+    QString outboundReason;
+    if (m_hitlDestructive && m_approvalMode != QLatin1String("super"))
+        outboundReason = OutboundGuard::approvalReason(guardName, guardArgs, userWrittenTexts());
+    if (!outboundReason.isEmpty())
+        emit logAppended(QStringLiteral("[guardrail] '%1': %2 → aprobación requerida\n")
+                             .arg(name, outboundReason));
+    const bool outboundGated = !outboundReason.isEmpty();
     const QVariantMap mcpSafety = discoveredMcpSafety;
     const bool mcpApprovalGated = (!mcpSafety.isEmpty()
                                    && mcpSafety.value(QStringLiteral("approvalRequired"), true).toBool())
@@ -6601,7 +6623,7 @@ void LlamaAgentBackend::processPendingCalls()
     // Segunda opinión del juez (Mica): sólo para lo que se iba a auto-aprobar y
     // las reglas fijas no marcaron. Si el juez no responde, no cambia nada.
     if (m_hitlDestructive && !m_decisionJudgeUrl.isEmpty()
-        && judgeAppliesTo(kind, destructiveGated || forceAsk || googleWriteGated || emailGated
+        && judgeAppliesTo(kind, destructiveGated || outboundGated || forceAsk || googleWriteGated || emailGated
                                     || mcpApprovalGated,
                           autoAll || autoRead || always || emailAuto, m_approvalMode)) {
         const std::optional<double> p = DecisionJudge::askNoul(
@@ -6618,7 +6640,8 @@ void LlamaAgentBackend::processPendingCalls()
     if (destructiveGated)
         emit logAppended(QStringLiteral("[guardrail] '%1' es destructiva → aprobación requerida\n").arg(name));
 
-    if (!forceAsk && !googleWriteGated && !emailGated && !destructiveGated && !mcpApprovalGated
+    if (!forceAsk && !googleWriteGated && !emailGated && !destructiveGated && !outboundGated
+        && !mcpApprovalGated
         && (autoAll || autoRead || always || emailAuto)) {
         emit logAppended(QStringLiteral("[tool] auto-approving %1\n").arg(name));
         approveAndContinue(call.value(QStringLiteral("id")).toString(), QStringLiteral("once"));
@@ -6733,6 +6756,10 @@ void LlamaAgentBackend::processPendingCalls()
         detail = QStringLiteral("Descartar compromiso local %1\nMotivo: %2")
                      .arg(args.value(QStringLiteral("reminder_id")).toString(),
                           args.value(QStringLiteral("reason")).toString());
+    if (outboundGated) {
+        if (detail.isEmpty()) detail = args.value(QStringLiteral("url")).toString();
+        detail = outboundReason + QLatin1Char('\n') + detail;
+    }
     QString diff;
     if (name == QLatin1String("write_file") || name == QLatin1String("edit_file")) {
         const QString rel = QDir::cleanPath(args.value(QStringLiteral("path")).toString().trimmed());
@@ -6776,7 +6803,8 @@ void LlamaAgentBackend::processPendingCalls()
         // (una destructiva puede además ser write). "" = aprobación normal.
         {QStringLiteral("reason"),    destructiveGated ? QStringLiteral("destructive")
                                     : emailGated       ? QStringLiteral("email")
-                                    : googleWriteGated ? QStringLiteral("external_write")
+                                    : googleWriteGated || outboundGated
+                                          ? QStringLiteral("external_write")
                                     : mcpNavigationGated ? QStringLiteral("browser_navigation")
                                     : mcpApprovalGated ? QStringLiteral("external_write")
                                                        : QString()}
