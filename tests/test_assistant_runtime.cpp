@@ -962,6 +962,9 @@ void AssistantRuntimeTests::alertPolicyMatchesTopicsAndClassification()
     QVERIFY(looksSerious(QStringLiteral("Tomar la medicación de las 21")));
     QVERIFY(looksSerious(QStringLiteral("Pagar la factura vencida")));
     QVERIFY(!looksSerious(QStringLiteral("Regar las plantas")));
+    QVERIFY(alwaysSerious(QStringLiteral("Tomar la medicación de las 21")));
+    QVERIFY(alwaysSerious(QStringLiteral("Dos cirugías en el mismo quirófano")));
+    QVERIFY(!alwaysSerious(QStringLiteral("ÚLTIMO AVISO: tu cupón vence hoy")));
 
     Assessment a = parseClassification(
         QStringLiteral("**Clasificación:** grave | 92 | 2\nDatos reportados\n- x [E1]"), topics);
@@ -1034,15 +1037,21 @@ void AssistantRuntimeTests::alertsMutedByTopicStaySilentUnlessSerious()
     QVERIFY(ProactiveAlertPolicy::muteTopic(QStringLiteral("plantas")));
     QVERIFY(ProactiveAlertPolicy::muteTopic(QStringLiteral("facturas")));
     QVERIFY(completeAlert(runtime, QStringLiteral("m-palabra"), QStringLiteral("leve"), 10, QStringLiteral("Regar la planta")));
-    QVERIFY(completeAlert(runtime, QStringLiteral("m-modelo"), QStringLiteral("importante"), 50,
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-modelo"), QStringLiteral("leve"), 20,
                           QStringLiteral("Fertilizante"), QStringLiteral("plantas")));
+    // Importante y sin nombrar el tema: la suposición del modelo no alcanza.
+    QVERIFY(completeAlert(runtime, QStringLiteral("m-supuesto"), QStringLiteral("importante"), 50,
+                          QStringLiteral("Inspección cancelada"), QStringLiteral("plantas")));
     QVERIFY(completeAlert(runtime, QStringLiteral("m-grave"), QStringLiteral("grave"), 90, QStringLiteral("Factura rechazada")));
     QVERIFY(completeAlert(runtime, QStringLiteral("m-otro"), QStringLiteral("leve"), 10, QStringLiteral("Revista")));
     // Tema que se reactivó después de que el modelo lo clasificara.
     QVERIFY(completeAlert(runtime, QStringLiteral("m-viejo"), QStringLiteral("leve"), 5,
                           QStringLiteral("Torta"), QStringLiteral("cumpleaños")));
+    // Un grupo no grave por pasada: primero lo importante, en la siguiente lo leve.
+    runtime.releaseProactiveDeliveries(QDateTime::currentMSecsSinceEpoch(), false);
     runtime.releaseProactiveDeliveries(QDateTime::currentMSecsSinceEpoch(), false);
     QCOMPARE(noticeTitles(runtime), (QStringList{QStringLiteral("GRAVE: Factura rechazada"),
+                                                 QStringLiteral("Inspección cancelada"),
                                                  QStringLiteral("INGI: 2 avisos (leve)")}));
     QVERIFY(runtime.notifications().first().toMap().value(QStringLiteral("text")).toString()
                 .startsWith(QStringLiteral("Tenías silenciado «facturas», pero esto es grave.")));
@@ -1052,6 +1061,15 @@ void AssistantRuntimeTests::alertsMutedByTopicStaySilentUnlessSerious()
     QVERIFY(completeAlert(runtime, QStringLiteral("m-vuelve"), QStringLiteral("leve"), 10, QStringLiteral("Regar la planta")));
     runtime.releaseProactiveDeliveries(QDateTime::currentMSecsSinceEpoch(), false);
     QCOMPARE(noticeTitles(runtime).last(), QStringLiteral("Regar la planta"));
+
+    // Tope 0: sólo sale lo grave y nada queda acumulado.
+    resetAlertSettings(0, 0);
+    QVERIFY(completeAlert(runtime, QStringLiteral("z-leve"), QStringLiteral("leve"), 10, QStringLiteral("Revista 2")));
+    QVERIFY(completeAlert(runtime, QStringLiteral("z-grave"), QStringLiteral("grave"), 90, QStringLiteral("Multa 2")));
+    QCOMPARE(runtime.releaseProactiveDeliveries(QDateTime::currentMSecsSinceEpoch(), false).size(), 1);
+    QCOMPARE(noticeTitles(runtime).last(), QStringLiteral("GRAVE: Multa 2"));
+    QCOMPARE(runtime.pendingProactiveDeliveries(), 0);
+    QCOMPARE(suppressedReason(runtime, QStringLiteral("z-leve")), QStringLiteral("proactive_frequency_limit"));
 }
 
 void AssistantRuntimeTests::alertsPendingSurviveRestartAndQuietHours()

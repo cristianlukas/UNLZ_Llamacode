@@ -734,6 +734,8 @@ QVariantList AssistantRuntime::releaseProactiveDeliveries(
     };
 
     const QString gate = proactiveGateReason(nowMs, QStringLiteral("proactive-analysis"));
+    const bool nonSeriousOff = QSettings()
+        .value(QStringLiteral("agent/proactiveNotificationMaxPer24h"), 6).toInt() <= 0;
     const bool categoryOff = gate == QLatin1String("proactive_category_muted");
     const QStringList topics = ProactiveAlertPolicy::mutedTopicNames();
     const QVariantList snapshot = messages();
@@ -774,11 +776,19 @@ QVariantList AssistantRuntime::releaseProactiveDeliveries(
         }
         // El tema se vuelve a mirar al entregar: se pudo silenciar o reactivar
         // mientras el aviso esperaba.
+        // El modelo sólo puede silenciar algo leve: medido con el modelo de Charla,
+        // metía cancelaciones y cambios de hora en temas ajenos. Lo importante se
+        // silencia únicamente si el título nombra el tema.
         const QString classifiedTopic = stored.value(QStringLiteral("mutedTopic")).toString();
-        alert.topic = topics.contains(classifiedTopic)
+        alert.topic = alert.level == Level::Minor && topics.contains(classifiedTopic)
             ? classifiedTopic : ProactiveAlertPolicy::matchingTopic(alert.title, topics);
         if (!alert.topic.isEmpty() && alert.level != Level::Serious) {
             settle(alert.id, QStringLiteral("suppressed"), QStringLiteral("proactive_topic_muted"));
+            continue;
+        }
+        // Tope 0 = sólo lo grave: el resto se cierra, si no se acumularía sin fin.
+        if (nonSeriousOff && alert.level != Level::Serious) {
+            settle(alert.id, QStringLiteral("suppressed"), QStringLiteral("proactive_frequency_limit"));
             continue;
         }
         if (!alert.topic.isEmpty())

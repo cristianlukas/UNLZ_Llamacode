@@ -154,11 +154,19 @@ Assessment parseClassification(const QString &response, const QStringList &topic
     return result;
 }
 
+bool alwaysSerious(const QString &text)
+{
+    static const QRegularExpression serious(QStringLiteral(
+        "\\b(?:medicacion|insulina|oxigeno|cirugias?|emergencias?|incendio|robo|fraude"
+        "|medication|insulin|oxygen|surgery|surgeries|emergency)\\b"));
+    return serious.match(folded(text)).hasMatch();
+}
+
 bool looksSerious(const QString &text)
 {
     static const QRegularExpression serious(QStringLiteral(
         "\\b(?:medicacion(?:es)?|medicamentos?|remedios?|pastillas?|insulina|oxigeno|vacunas?"
-        "|medic[oa]s?|hospital|cirugia|operacion|urgencias?|emergencias?|alergias?"
+        "|medic[oa]s?|hospital|cirugias?|operacion|urgencias?|emergencias?|alergias?"
         "|vencimientos?|vence[n]?|vencid[oa]s?|multas?|intimacion|juicio|audiencia|afip|arca"
         "|impuestos?|sueldos?|alquiler|deudas?|embargo|incendio|gas|fraude|robo|hackeo"
         "|vuelo|pasaporte|medication|medicine|doctor|surgery|emergency|overdue|flight)\\b"));

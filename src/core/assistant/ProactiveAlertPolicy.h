@@ -33,6 +33,9 @@ Assessment parseClassification(const QString &response, const QStringList &muted
 // Sin modelo (recordatorios locales): palabras de salud, dinero con
 // vencimiento, seguridad o trámites legales. Ante la duda no es grave.
 bool looksSerious(const QString &text);
+// Salud y seguridad sin discusión: es grave aunque el modelo diga otra cosa.
+// Más corta que looksSerious a propósito: "vence" también lo dice un cupón.
+bool alwaysSerious(const QString &text);
 // Coincidencia por palabras con tolerancia a plural y tildes. Vacío si ninguna.
 QString matchingTopic(const QString &text, const QStringList &mutedTopics);
 

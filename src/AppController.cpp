@@ -13514,9 +13514,11 @@ QVariantMap AppController::takeProactiveAlert(const QVariantMap &message, QStrin
     *answer = assessment.cleanResponse;
     ProactiveAlertPolicy::Level level = assessment.level;
     // Sin clasificación del modelo decide la regla de palabras: importante o
-    // grave, nunca leve, y nunca silencia por suposición del modelo.
-    if (!assessment.classified
-        && ProactiveAlertPolicy::looksSerious(title + QLatin1Char(' ') + summary))
+    // grave, nunca leve, y nunca silencia por suposición del modelo. Con ella,
+    // salud y seguridad siguen siendo graves aunque el modelo las baje.
+    const QString source = title + QLatin1Char(' ') + summary;
+    if (assessment.classified ? ProactiveAlertPolicy::alwaysSerious(source)
+                              : ProactiveAlertPolicy::looksSerious(source))
         level = ProactiveAlertPolicy::Level::Serious;
     return {{QStringLiteral("classified"), assessment.classified},
             {QStringLiteral("level"), ProactiveAlertPolicy::levelName(level)},

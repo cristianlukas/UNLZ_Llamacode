@@ -2536,6 +2536,10 @@ void AppControllerTests::proactiveAnalysisUsesLocalRoleAndLeaseBudget()
     QTRY_COMPARE_WITH_TIMEOUT(desktopAlerts.size(), 2, 3000);
     QVERIFY(desktopAlerts.at(1).at(1).toString().contains(QStringLiteral("Dato original grave-sin-citas")));
     QVERIFY(!desktopAlerts.at(1).at(1).toString().contains(QStringLiteral("Texto suelto")));
+    // El modelo la baja a leve, pero salud es grave siempre.
+    runSerious(QStringLiteral("con insulina"), QStringLiteral("Clasificación: leve | 5 | 0\n") + citedBody);
+    QTRY_COMPARE_WITH_TIMEOUT(desktopAlerts.size(), 3, 3000);
+    QCOMPARE(desktopAlerts.at(2).at(0).toString(), QStringLiteral("GRAVE: Pago rechazado con insulina"));
     QSettings().remove(QStringLiteral("agent/proactiveNotificationMaxPer24h"));
 
     server.requestBody.clear();
