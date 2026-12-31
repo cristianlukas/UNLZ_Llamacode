@@ -610,7 +610,12 @@ QVariantList LinuxDesktopBackend::controls(const QString &windowTargetId, const 
     if (AgentDesktopCli::available()) {
         QString adError;
         const QVariantList rows = AgentDesktopCli::controlsForPid(windowPid(windowTargetId), query, max, &adError);
-        if (!rows.isEmpty()) return rows;
+        // Sólo textos y sin buscar nada: capaz AT-SPI sí ve los controles.
+        const bool useful = std::any_of(rows.cbegin(), rows.cend(), [&](const QVariant &row) {
+            return !query.trimmed().isEmpty()
+                || !row.toMap().value(QStringLiteral("controlId")).toString().isEmpty();
+        });
+        if (useful) return rows;
         if (!adError.isEmpty()) qInfo().noquote() << QStringLiteral("[desktop] agent-desktop sin controles (%1); AT-SPI").arg(adError);
     }
     if (atspiAddress().isEmpty()) { if (error) *error = QStringLiteral("AT-SPI no está disponible; iniciá at-spi2-registryd."); return {}; }
@@ -636,7 +641,8 @@ bool LinuxDesktopBackend::clickElement(const QString &windowTargetId, const QStr
         return controlAction(windowTargetId, controlId, QStringLiteral("invoke"), {}, error, trace);
     // Un nombre en vez de un id: resolverlo sobre el árbol de agent-desktop.
     if (allowFuzzy && AgentDesktopCli::available()) {
-        const QVariantList rows = AgentDesktopCli::controlsForPid(windowPid(windowTargetId), QString(), 400, nullptr);
+        const QVariantList rows = AgentDesktopCli::controlsForPid(windowPid(windowTargetId), QString(), 400, nullptr,
+                                                                   /*includeTexts=*/false);
         QStringList names;
         for (const QVariant &v : rows) names << v.toMap().value(QStringLiteral("name")).toString();
         const FuzzyMatch::Match match = FuzzyMatch::extractOne(controlId, names);

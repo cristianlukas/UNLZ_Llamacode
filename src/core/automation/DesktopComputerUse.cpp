@@ -768,6 +768,28 @@ QString LaunchDocumentGuard::blockedActionMessage(const QString &tool) const
         .arg(tool, m_expectedName, m_targetId);
 }
 
+QList<TextLine> splitColumns(const OcrLine &line)
+{
+    QList<OcrWord> words = line.words;
+    std::sort(words.begin(), words.end(),
+              [](const OcrWord &a, const OcrWord &b) { return a.rect.left() < b.rect.left(); });
+    QList<int> heights;
+    for (const OcrWord &w : std::as_const(words)) heights << w.rect.height();
+    if (heights.size() < 2) return {};
+    std::sort(heights.begin(), heights.end());
+    const double gap = qMax(6.0, 1.5 * heights.at(heights.size() / 2));
+    QList<TextLine> columns;
+    for (const OcrWord &w : std::as_const(words)) {
+        if (columns.isEmpty() || w.rect.left() - columns.last().rect.right() > gap) {
+            columns.append({w.text, w.rect});
+            continue;
+        }
+        columns.last().text += QLatin1Char(' ') + w.text;
+        columns.last().rect = columns.last().rect.united(w.rect);
+    }
+    return columns.size() > 1 ? columns : QList<TextLine>{};
+}
+
 QString formatReadText(const QList<TextLine> &lines, const QRect &bounds,
                        const QString &query, int maxLines)
 {
@@ -781,15 +803,24 @@ QString formatReadText(const QList<TextLine> &lines, const QRect &bounds,
         if (!q.isEmpty() && !foldForMatch(text).contains(q)) continue;
         ++matched;
         if (out.size() >= cap) continue;
-        // QRectF: QRect::center() redondea hacia abajo (convención de píxeles
-        // inclusivos) y corre el punto medio un píxel.
-        const QPointF c = QRectF(l.rect).center();
-        const double nx = bounds.width() > 0 ? (c.x() - bounds.x()) / double(bounds.width()) : 0.0;
-        const double ny = bounds.height() > 0 ? (c.y() - bounds.y()) / double(bounds.height()) : 0.0;
-        out << QStringLiteral("(%1, %2)  %3")
-                   .arg(qBound(0.0, nx, 1.0), 0, 'f', 3)
-                   .arg(qBound(0.0, ny, 1.0), 0, 'f', 3)
-                   .arg(text);
+        const auto point = [&bounds](const TextLine &part) {
+            // QRectF: QRect::center() redondea hacia abajo (convención de píxeles
+            // inclusivos) y corre el punto medio un píxel.
+            const QPointF c = QRectF(part.rect).center();
+            const double nx = bounds.width() > 0 ? (c.x() - bounds.x()) / double(bounds.width()) : 0.0;
+            const double ny = bounds.height() > 0 ? (c.y() - bounds.y()) / double(bounds.height()) : 0.0;
+            return QStringLiteral("(%1, %2)  %3")
+                .arg(qBound(0.0, nx, 1.0), 0, 'f', 3)
+                .arg(qBound(0.0, ny, 1.0), 0, 'f', 3)
+                .arg(part.text.simplified());
+        };
+        if (l.columns.isEmpty()) {
+            out << point(l);
+            continue;
+        }
+        QStringList parts;
+        for (const TextLine &column : l.columns) parts << point(column);
+        out << parts.join(QStringLiteral("  |  "));
     }
     QString head = QStringLiteral("%1 renglón(es)").arg(matched);
     if (matched > out.size())

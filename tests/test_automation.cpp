@@ -251,6 +251,20 @@ void AutomationTests::readTextFormatsNormalizedCentersAndFilters()
     QVERIFY(!filtered.contains(QStringLiteral("Guardar")));
 
     const QString capped = DesktopComputerUse::formatReadText(lines, bounds, QString(), 1);
+
+    // Fila de una tabla: un punto por columna, no uno en el medio (que era "Rechazar").
+    const OcrLine row{QStringLiteral("A-1886 Ada Pons Aprobar Rechazar"),
+                      {{QStringLiteral("A-1886"), QRect(12, 100, 36, 9)}, {QStringLiteral("Ada"), QRect(102, 100, 16, 9)},
+                       {QStringLiteral("Pons"), QRect(121, 100, 22, 9)}, {QStringLiteral("Aprobar"), QRect(240, 100, 50, 11)},
+                       {QStringLiteral("Rechazar"), QRect(335, 100, 55, 9)}}};
+    const auto columns = DesktopComputerUse::splitColumns(row);
+    QCOMPARE(columns.size(), 4);
+    QCOMPARE(columns.at(1).text, QStringLiteral("Ada Pons"));
+    const QString table = DesktopComputerUse::formatReadText(
+        {{row.text, QRect(12, 100, 378, 11), columns}}, QRect(0, 0, 1000, 1000), QStringLiteral("ada pons"), 5);
+    QVERIFY2(table.contains(QStringLiteral("(0.265, 0.")) && table.contains(QStringLiteral("|")), qPrintable(table));
+    QVERIFY(DesktopComputerUse::splitColumns({QStringLiteral("Guardar como"),
+        {{QStringLiteral("Guardar"), QRect(0, 0, 50, 12)}, {QStringLiteral("como"), QRect(55, 0, 30, 12)}}}).isEmpty());
     QVERIFY(capped.contains(QStringLiteral("mostrando 1")));
 
     // Teclear sólo en la ventana que el agente eligió.
@@ -1668,6 +1682,17 @@ void AutomationTests::agentDesktopParsesEnvelopeWindowsAndSnapshot()
         {QStringLiteral("name"), QStringLiteral("Mayorista")},
         {QStringLiteral("available_actions"), QStringList{QStringLiteral("Click")}},
         {QStringLiteral("states"), QStringList{QStringLiteral("offscreen")}}}}};
+    // Textos fijos: se leen (para ver el resultado de una acción) y no se accionan.
+    const QVariant withText = QVariantMap{{"tree", QVariantMap{{"role", "window"}, {"name", "Facturas"}, {"children", QVariantList{
+        QVariantMap{{"role", "statictext"}, {"name", "A-1886: aprobada. Comprobante 11609"}},
+        QVariantMap{{"role", "statictext"}},
+        QVariantMap{{"role", "button"}, {"name", "Aprobar"}, {"ref_id", "@s:e1"}, {"available_actions", QStringList{"Click"}}}}}}}};
+    const QVariantList mixed = AgentDesktopCli::rowsFromSnapshot(withText, QString(), 1);
+    QCOMPARE(mixed.size(), 2);
+    QCOMPARE(mixed.at(0).toMap().value("role").toString(), QStringLiteral("text"));
+    QVERIFY(mixed.at(0).toMap().value("controlId").toString().isEmpty());
+    QVERIFY(!mixed.at(0).toMap().value("invokable").toBool());
+    QCOMPARE(AgentDesktopCli::rowsFromSnapshot(withText, QString(), 5, false).size(), 1);
     const QVariantMap option = AgentDesktopCli::rowsFromSnapshot(combo, QString(), 5).value(0).toMap();
     QCOMPARE(option.value("name").toString(), QStringLiteral("Mayorista"));
     QVERIFY(!option.value("invokable").toBool());

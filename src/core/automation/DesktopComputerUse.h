@@ -1,5 +1,7 @@
 #pragma once
 
+#include "OcrTypes.h"
+
 #include <QImage>
 #include <QJsonObject>
 #include <QList>
@@ -252,7 +254,11 @@ QString computerUseChoice(const QString &approvalMode, const QString &sessionMod
 // desktop_click / desktop_hover). Filtra por `query` (contiene, sin acentos ni
 // mayúsculas) y corta a maxLines. Así un modelo SIN visión puede leer la
 // pantalla y apuntar.
-struct TextLine { QString text; QRect rect; };
+struct TextLine { QString text; QRect rect; QList<TextLine> columns = {}; };
+// Corta un renglón donde hay un hueco de columna (más de 1,5 veces el alto de la
+// letra). Sin esto una fila "A-1042 | Aprobar | Rechazar" daba un solo punto y el
+// clic del agente caía en el botón de al lado. Vacío si el renglón es uno solo.
+QList<TextLine> splitColumns(const OcrLine &line);
 QString formatReadText(const QList<TextLine> &lines, const QRect &bounds,
                        const QString &query, int maxLines);
 // Texto que la ventana expone por UI Automation (role text/edit, no botones):

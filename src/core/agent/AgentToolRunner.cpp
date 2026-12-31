@@ -2468,6 +2468,13 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         QStringList lines;
         for (const QVariant &v : rows) {
             const QVariantMap c = v.toMap();
+            if (c.value(QStringLiteral("controlId")).toString().isEmpty()) {
+                lines << QStringLiteral("texto @(%1,%2)  \"%3\"")
+                             .arg(c.value(QStringLiteral("x")).toInt())
+                             .arg(c.value(QStringLiteral("y")).toInt())
+                             .arg(c.value(QStringLiteral("name")).toString().simplified().left(300));
+                continue;
+            }
             const QString focusState = c.contains(QStringLiteral("keyboardFocusable"))
                     || c.contains(QStringLiteral("hasKeyboardFocus"))
                 ? QStringLiteral(" focusable=%1 keyboard_focus=%2")
@@ -2995,12 +3002,13 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         for (const OcrLine &l : lines) {
             QRect r;
             for (const OcrWord &w : l.words) r = r.isNull() ? w.rect : r.united(w.rect);
-            rows.append({l.text, r});
+            rows.append({l.text, r, DesktopComputerUse::splitColumns(l)});
         }
         if (ok) *ok = true;
         QString result = QStringLiteral("[desktop_read_text: %1 '%2']\n%3%4"
                               "OCR — coordenadas (x, y) normalizadas en ese alcance: pasalas tal cual a "
-                              "desktop_click/desktop_hover con el mismo scope_kind y target_id.\n%5")
+                              "desktop_click/desktop_hover con el mismo scope_kind y target_id. Una fila "
+                              "con columnas trae un punto por columna, separadas con |.\n%5")
             .arg(kind, target, titleLine, uiaBlock,
                  DesktopComputerUse::formatReadText(rows, bounds, query,
                      args.value(QStringLiteral("max")).toInt(32)));

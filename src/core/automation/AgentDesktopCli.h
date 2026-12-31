@@ -34,7 +34,8 @@ QVariant parseEnvelope(const QByteArray &json, QString *error);
 QString windowIdForPid(const QVariant &listWindowsData, qint64 pid);
 // Árbol de `snapshot --include-bounds` → filas con el formato de
 // DesktopAutomationBackend::controls() (controlId "ad:@snap:eN").
-QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query, int max);
+QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query, int max,
+                              bool includeTexts = true);
 // Comando y argumentos de agent-desktop para una acción de desktop_control_action.
 // Vacío si la acción no tiene equivalente.
 QStringList actionArgs(const QString &ref, const QString &action, const QString &value);
@@ -43,7 +44,8 @@ inline bool isControlId(const QString &id) { return id.startsWith(QLatin1String(
 inline QString refFromControlId(const QString &id) { return id.mid(3); }
 
 // ── Con el binario ──
-QVariantList controlsForPid(qint64 pid, const QString &query, int max, QString *error);
+QVariantList controlsForPid(qint64 pid, const QString &query, int max, QString *error,
+                            bool includeTexts = true);
 bool controlAction(const QString &controlId, const QString &action, const QString &value,
                    QString *error, QVariantMap *trace);
 

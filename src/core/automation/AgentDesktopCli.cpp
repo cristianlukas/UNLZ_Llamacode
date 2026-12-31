@@ -11,8 +11,14 @@ namespace {
 
 void collectRefs(const QVariantMap &node, QVariantList *out)
 {
-    if (node.contains(QStringLiteral("ref_id"))) out->append(node);
-    for (const QVariant &c : node.value(QStringLiteral("children")).toList())
+    const QVariantList children = node.value(QStringLiteral("children")).toList();
+    // Los textos fijos no tienen ref_id (no se accionan), pero sin ellos el agente
+    // no veía "aprobada. Comprobante 123" y volvía a apretar el botón.
+    const bool text = children.isEmpty()
+        && (!node.value(QStringLiteral("name")).toString().trimmed().isEmpty()
+            || !node.value(QStringLiteral("value")).toString().trimmed().isEmpty());
+    if (text || node.contains(QStringLiteral("ref_id"))) out->append(node);
+    for (const QVariant &c : children)
         collectRefs(c.toMap(), out);
 }
 
@@ -66,15 +72,19 @@ QString windowIdForPid(const QVariant &listWindowsData, qint64 pid)
     return fallback;
 }
 
-QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query, int max)
+QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query, int max,
+                              bool includeTexts)
 {
     QVariantList nodes;
     collectRefs(snapshotData.toMap().value(QStringLiteral("tree")).toMap(), &nodes);
     const QString needle = query.trimmed().toLower();
     QVariantList out;
+    int controls = 0, texts = 0;
     for (const QVariant &v : std::as_const(nodes)) {
-        if (out.size() >= max) break;
         const QVariantMap n = v.toMap();
+        // Cada grupo tiene su tope: muchos rótulos no pueden tapar los botones.
+        const bool isText = !n.contains(QStringLiteral("ref_id"));
+        if (isText ? !includeTexts || texts >= max : controls >= max) continue;
         const QString name = n.value(QStringLiteral("name")).toString();
         const QString value = n.value(QStringLiteral("value")).toString();
         if (!needle.isEmpty() && !name.toLower().contains(needle) && !value.toLower().contains(needle))
@@ -85,6 +95,22 @@ QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query
         // pulsarlas falla siempre (ACTION_FAILED) y ese fallo bloquea el turno.
         const bool offscreen = states.contains(QStringLiteral("offscreen"));
         const QVariantMap b = n.value(QStringLiteral("bounds")).toMap();
+        if (isText) {
+            if (offscreen) continue;
+            ++texts;
+            out << QVariantMap{{QStringLiteral("controlId"), QString()},
+                               {QStringLiteral("name"), name.isEmpty() ? value : name},
+                               {QStringLiteral("role"), QStringLiteral("text")},
+                               {QStringLiteral("x"), qRound(b.value(QStringLiteral("x")).toDouble())},
+                               {QStringLiteral("y"), qRound(b.value(QStringLiteral("y")).toDouble())},
+                               {QStringLiteral("width"), qRound(b.value(QStringLiteral("width")).toDouble())},
+                               {QStringLiteral("height"), qRound(b.value(QStringLiteral("height")).toDouble())},
+                               {QStringLiteral("enabled"), true},
+                               {QStringLiteral("invokable"), false},
+                               {QStringLiteral("backend"), QStringLiteral("agent-desktop")}};
+            continue;
+        }
+        ++controls;
         QVariantMap row{{QStringLiteral("controlId"), QStringLiteral("ad:") + n.value(QStringLiteral("ref_id")).toString()},
                         {QStringLiteral("name"), name},
                         {QStringLiteral("role"), n.value(QStringLiteral("role")).toString()},
@@ -140,7 +166,8 @@ QVariant run(const QStringList &args, QString *error, int timeoutMs)
     return parseEnvelope(p.readAllStandardOutput(), error);
 }
 
-QVariantList controlsForPid(qint64 pid, const QString &query, int max, QString *error)
+QVariantList controlsForPid(qint64 pid, const QString &query, int max, QString *error,
+                            bool includeTexts)
 {
     if (pid <= 0) {
         if (error) *error = QStringLiteral("La ventana no publica _NET_WM_PID.");
@@ -154,10 +181,10 @@ QVariantList controlsForPid(qint64 pid, const QString &query, int max, QString *
         return {};
     }
     const QVariant snap = run({QStringLiteral("snapshot"), QStringLiteral("--window-id"), windowId,
-                               QStringLiteral("-i"), QStringLiteral("--compact"),
+                               QStringLiteral("--compact"),
                                QStringLiteral("--include-bounds"), QStringLiteral("--max-depth"),
                                QStringLiteral("30")}, error);
-    return rowsFromSnapshot(snap, query, max);
+    return rowsFromSnapshot(snap, query, max, includeTexts);
 }
 
 bool controlAction(const QString &controlId, const QString &action, const QString &value,
