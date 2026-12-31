@@ -1,12 +1,19 @@
 """Documento -> markdown por stdout. Lo corre DocumentExtractor (va embebido en la app).
 
 PDF: tablas con y sin bordes, texto a dos columnas y paginas giradas, con pdfplumber.
+Paginas escaneadas: OCR local con Indra si esta instalado y, si no, con Tesseract.
 Lo demas, y cualquier PDF que ese lector no pueda abrir: markitdown.
 """
 import io
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import threading
 import time
+import unicodedata
 
 MAX_CHARS = 240000   # el mismo tope que DocumentExtractor: no leer paginas que se van a cortar
 MAX_SECONDS = 90     # la app corta a los 120
@@ -235,7 +242,8 @@ def split_columns(items, width):
     return [g for g in groups + [left, right] if g]
 
 
-def page_blocks(page):
+def ruled_tables(page):
+    """Tablas con bordes dibujados."""
     # Un fondo de color no es un borde (filas alternadas); los navegadores si dibujan
     # los bordes como rectangulos muy finos.
     lined = page.filter(lambda o: o["object_type"] != "rect" or o.get("stroke")
@@ -249,14 +257,17 @@ def page_blocks(page):
             x0, top, x1, bottom = t.bbox
             tables.append({"rows": rows, "top": top, "bottom": bottom, "x0": x0, "x1": x1,
                            "spans": [[x0, x1]]})
+    return tables
 
+
+def page_blocks(words, tables, width):
     def outside(w):
         x, y = (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2
         return not any(t["x0"] <= x <= t["x1"] and t["top"] <= y <= t["bottom"] for t in tables)
-    lines = text_lines([w for w in page.extract_words(x_tolerance_ratio=WORD) if outside(w)])
+    lines = text_lines([w for w in words if outside(w)])
     items = sorted(lines + tables, key=lambda i: i["top"])
     blocks = []
-    for group in split_columns(items, page.width):
+    for group in split_columns(items, width):
         run = []
         for item in group:
             if "rows" in item or run and item["top"] - run[-1]["bottom"] > 2.2 * item["size"]:
@@ -268,6 +279,305 @@ def page_blocks(page):
                 run.append(item)
         blocks += borderless(run)
     return blocks
+
+
+# --- Paginas escaneadas: OCR local. Devuelve palabras con su posicion, y de ahi en
+# mas se arman tablas y columnas igual que en un PDF digital.
+
+DPI = 300
+TIGHT = 0.74          # la caja del OCR incluye un margen alrededor de la letra
+LANGUAGES = []        # los de Tesseract; vacio si no esta
+LOOKALIKE = str.maketrans("АВЕКМНОРСТХаеорсухłŁıđ", "ABEKMHOPCTXaeopcyxlLid")   # cirilico y otras
+READ = []             # paginas leidas con OCR (desde 1)
+UNREAD = []           # paginas escaneadas que quedaron sin leer (desde 1)
+
+# Indra corre en su propio entorno: recibe "ancho alto\n" y los grises, devuelve una linea JSON.
+INDRA = """
+import json, sys
+import indra_ocr, numpy
+engine = indra_ocr.load(threads=int(sys.argv[1]), math=False, mode="ocr", words=True).ocr
+out, sys.stdout = sys.stdout, sys.stderr
+while True:
+    head = sys.stdin.buffer.readline().split()
+    if len(head) != 2:
+        break
+    w, h = map(int, head)
+    image = numpy.frombuffer(sys.stdin.buffer.read(w * h), dtype="uint8").reshape(h, w).copy()
+    words = []
+    for line in getattr(engine(image, turn=False), "lines", None) or []:
+        boxes = [(x.text, [float(v) for v in x.box]) for x in getattr(line, "words", None) or [] if x.text]
+        boxes = boxes or [(line.text, [float(v) for v in line.box])]
+        top, bottom = min(b[1] for _, b in boxes), max(b[3] for _, b in boxes)
+        words += [{"text": t.strip(), "x0": b[0], "x1": b[2], "top": top, "bottom": bottom} for t, b in boxes]
+    out.write(json.dumps(words) + "\\n")
+    out.flush()
+"""
+
+
+def tesseract(*args, **kw):
+    env = dict(os.environ, OMP_THREAD_LIMIT="1")
+    return subprocess.run(["tesseract", *args], env=env, capture_output=True, timeout=60, **kw).stdout
+
+
+def straighten(image):
+    """Endereza un escaneo torcido: el angulo en que los renglones quedan mas marcados."""
+    import numpy
+    small = image.resize((image.width // 4, image.height // 4))
+    dark = 255 - numpy.asarray(small, dtype="float32")
+    from PIL import Image
+    base = Image.fromarray(numpy.where(dark > dark.mean() + 1.5 * dark.std(), 255, 0).astype("uint8"))
+
+    def sharpness(angle):
+        rows = numpy.asarray(base.rotate(angle), dtype="float32").sum(axis=1)
+        return float(((rows[1:] - rows[:-1]) ** 2).sum())
+    best = max((a / 2 for a in range(-8, 9)), key=sharpness)
+    best = max((best + a / 10 for a in range(-4, 5)), key=sharpness)
+    return image.rotate(best, Image.BICUBIC, fillcolor=255) if abs(best) >= 0.1 else image
+
+
+def drawn_lines(image):
+    """Bordes de tabla dibujados: (imagen sin ellos, tablas como listas de celdas en puntos)."""
+    import numpy
+    from PIL import Image
+    from pdfplumber import table as finder
+    gray = numpy.asarray(image, dtype="float32")
+    dark = gray < min(170.0, float(numpy.median(gray)) - 40)
+    clean, edges, scale, run = gray.copy(), [], 72 / DPI, DPI // 3
+    for flip in (False, True):
+        m = dark.T if flip else dark
+        m = m | numpy.roll(m, 1, 0) | numpy.roll(m, -1, 0)
+        total = numpy.pad(m.cumsum(axis=1, dtype="int32"), ((0, 0), (1, 0)))
+        full = (total[:, run:] - total[:, :-run]) >= 0.97 * run
+        paint = numpy.zeros(m.shape, bool)
+        for y in numpy.flatnonzero(full.any(axis=1)):
+            hits = numpy.flatnonzero(full[y])
+            for part in numpy.split(hits, numpy.flatnonzero(numpy.diff(hits) > run) + 1):
+                a, b = int(part[0]), int(part[-1]) + run
+                paint[y, a:b] = True
+                edges.append({"x0": a, "x1": b, "y": int(y), "flip": flip})
+        target = clean.T if flip else clean
+        target[paint] = 255
+    lines = []
+    for flip in (False, True):          # franjas de varios pixeles -> una sola linea
+        for e in sorted((e for e in edges if e["flip"] == flip), key=lambda e: e["y"]):
+            for old in reversed(lines):
+                if old["flip"] != flip or e["y"] - old["y1"] > 3:
+                    continue
+                if e["x0"] < old["x1"] and e["x1"] > old["x0"]:
+                    old.update(y1=e["y"], x0=min(old["x0"], e["x0"]), x1=max(old["x1"], e["x1"]))
+                    break
+            else:
+                lines.append(dict(e, y0=e["y"], y1=e["y"]))
+    ready = []
+    for l in lines:
+        if l["y1"] - l["y0"] > DPI // 12:       # una mancha o un recuadro lleno, no una linea
+            continue
+        at, a, b = (l["y0"] + l["y1"]) / 2 * scale, l["x0"] * scale, l["x1"] * scale
+        ready.append({"orientation": "v", "x0": at, "x1": at, "top": a, "bottom": b, "height": b - a}
+                     if l["flip"] else
+                     {"orientation": "h", "x0": a, "x1": b, "top": at, "bottom": at, "width": b - a})
+    grids = []
+    if ready:
+        ready = finder.merge_edges(ready, 3, 3, 4, 4)
+        cells = finder.intersections_to_cells(finder.edges_to_intersections(ready, 5, 5))
+        for group in finder.cells_to_tables(cells):
+            grids.append(finder.Table(None, group))
+    return Image.fromarray(clean.clip(0, 255).astype("uint8")), grids
+
+
+def fill_grid(grid, words):
+    rows = []
+    for row in grid.rows:
+        out = []
+        for box in row.cells:
+            inside = [w for w in words if box and box[0] <= (w["x0"] + w["x1"]) / 2 <= box[2]
+                      and box[1] <= (w["top"] + w["bottom"]) / 2 <= box[3]]
+            out.append(cell(" ".join(p[2] for l in text_lines(inside) for p in l["parts"])))
+        rows.append(out)
+    keep = [i for i in range(len(rows[0])) if any(r[i] for r in rows)]
+    rows = [[r[i] for i in keep] for r in rows if any(r)]
+    if len(rows) < 2 or len(keep) < 2:
+        return None
+    x0, top, x1, bottom = grid.bbox
+    return {"rows": rows, "top": top, "bottom": bottom, "x0": x0, "x1": x1, "spans": [[x0, x1]]}
+
+
+def tesseract_words(png, mode="3"):
+    lang = "+".join(l for l in ("spa", "eng") if l in LANGUAGES) or "eng"
+    tsv = tesseract("-", "-", "--dpi", str(DPI), "--psm", mode, "-l", lang, "tsv", input=png).decode("utf-8", "replace")
+    words, line = [], None
+    for row in tsv.splitlines()[1:]:
+        c = row.split("\t")
+        if len(c) < 12:
+            continue
+        x, y, w, h = map(int, c[6:10])
+        if c[0] == "4":
+            line = (y, y + h)
+        elif c[0] == "5" and c[11].strip() and float(c[10]) >= 0:
+            if not re.search(r"\w", c[11]) and float(c[10]) < 60 or h > DPI:
+                continue
+            words.append({"text": c[11].strip(), "x0": x, "x1": x + w, "top": line[0], "bottom": line[1]})
+    return words
+
+
+def tidy(words):
+    """El OCR ajusta cada caja a sus letras ("a" es mas baja que "Ag") y lee manchas como
+    puntos: se emparejan las alturas y se descarta la puntuacion suelta."""
+    words = [w for w in words if re.search(r"[\w%$]", w["text"])]
+    if not words:
+        return []
+    size = sorted(w["bottom"] - w["top"] for w in words)[len(words) // 2]
+    out = []
+    for w in words:
+        height = w["bottom"] - w["top"]
+        height = (size if height < 1.5 * size else height) * TIGHT
+        middle = (w["top"] + w["bottom"]) / 2
+        out.append(dict(w, top=middle - height / 2, bottom=middle + height / 2))
+    return out
+
+
+def read_scan(image):
+    turned = 0
+    if "osd" in LANGUAGES:
+        found = re.search(rb"Rotate: (\d+)[\s\S]*?confidence: ([\d.]+)",
+                          tesseract("-", "-", "--psm", "0", "--dpi", str(DPI), input=png_bytes(image)))
+        if found and float(found[2]) >= 1.5:
+            turned = int(found[1])
+    if turned:
+        image = image.rotate(-turned, expand=True, fillcolor=255)
+    image = straighten(image)
+    image, grids = drawn_lines(image)
+    scale = 72 / DPI
+    found = OCR(image)
+    if found is None:
+        return None
+    words = [dict(w, x0=w["x0"] * scale, x1=w["x1"] * scale, top=w["top"] * scale, bottom=w["bottom"] * scale)
+             for w in tidy(found)]
+    tables = [t for t in (fill_grid(g, words) for g in grids) if t]
+    return words, tables, image.width * scale, image.height * scale, bool(turned)
+
+
+def png_bytes(image):
+    out = io.BytesIO()
+    image.save(out, "PNG", compress_level=1)
+    return out.getvalue()
+
+
+class Indra:
+    """Un solo proceso para todas las paginas: carga el modelo una vez."""
+
+    def __init__(self):
+        root = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                            "llamacode", "indra-ocr")
+        self.python = os.environ.get("LLAMACODE_INDRA_PYTHON", os.path.join(root, "venv", "bin", "python"))
+        self.available = os.access(self.python, os.X_OK)
+        self.home, self.process, self.lock = os.path.join(root, "hf"), None, threading.Lock()
+
+    def words(self, image):
+        """None si no pudo: esa pagina y las que siguen van a Tesseract."""
+        with self.lock:
+            if not self.available:
+                return None
+            guard = None
+            try:
+                if not self.process:
+                    env = dict(os.environ, HF_HUB_OFFLINE="1")
+                    env.setdefault("HF_HOME", self.home)
+                    threads = max(1, min(8, (os.cpu_count() or 4) // 2))
+                    self.process = subprocess.Popen(
+                        [self.python, "-I", "-c", INDRA, str(threads)], env=env, stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                guard = threading.Timer(20, self.process.kill)
+                guard.start()
+                self.process.stdin.write(b"%d %d\n" % image.size + image.tobytes())
+                self.process.stdin.flush()
+                return json.loads(self.process.stdout.readline())
+            except (OSError, ValueError):
+                self.available = False
+                self.close()
+                return None
+            finally:
+                if guard:
+                    guard.cancel()
+
+    def close(self):
+        if self.process:
+            self.process.kill()
+            self.process.wait()
+            self.process = None
+
+
+def foreign(text):
+    try:
+        text.encode("cp1252")
+        return False
+    except UnicodeEncodeError:
+        return any(c.isalpha() and ord(c) > 255 for c in text)
+
+
+def own_alphabet(words, image):
+    """Indra lee mas de 90 idiomas y cada tanto pone una letra de otro alfabeto en una
+    palabra nuestra. No se toca una pagina que de verdad esta en otro alfabeto."""
+    odd = [w for w in words if foreign(w["text"])]
+    if len(odd) > 0.1 * len(words) + 1:
+        return words
+    for w in odd:
+        text = unicodedata.normalize("NFKD", w["text"].translate(LOOKALIKE))
+        text = "".join(c for c in text if not unicodedata.combining(c) or c in "\u0301\u0303\u0308")
+        text = unicodedata.normalize("NFC", text)
+        if foreign(text) and LANGUAGES:
+            box = image.crop((int(w["x0"]) - 8, int(w["top"]) - 8, int(w["x1"]) + 8, int(w["bottom"]) + 8))
+            again = " ".join(t["text"] for t in tesseract_words(png_bytes(box), "7"))
+            text = again if again and not foreign(again) else text
+        w["text"] = text
+    return words
+
+
+def OCR(image):
+    words = ENGINE.words(image)
+    if words is not None:
+        return own_alphabet(words, image)
+    return tesseract_words(png_bytes(image)) if LANGUAGES else None
+
+
+def scanned_pages(source):
+    """{pagina: (palabras, tablas, ancho, alto, girada)} de las que son una imagen."""
+    import pypdfium2
+    from concurrent.futures import ThreadPoolExecutor
+    doc, numbers = pypdfium2.PdfDocument(source), []
+    for number in range(len(doc)):
+        page = doc[number]
+        if page.get_textpage().count_chars() < 400:
+            boxes = [o.get_bounds() for o in page.get_objects([pypdfium2.raw.FPDF_PAGEOBJ_IMAGE])]
+            width, height = page.get_size()
+            if max(((b[2] - b[0]) * (b[3] - b[1]) for b in boxes), default=0) > 0.5 * width * height:
+                numbers.append(number)
+        page.close()
+    if hasattr(source, "seek"):
+        source.seek(0)
+    if not numbers:
+        return {}
+    global ENGINE
+    ENGINE = Indra()
+    LANGUAGES[:] = tesseract("--list-langs").decode().split() if shutil.which("tesseract") else []
+    UNREAD[:] = [n + 1 for n in numbers]
+    if not LANGUAGES and not ENGINE.available:
+        return {}
+    out = {}
+    workers = max(1, min(8, (os.cpu_count() or 2) // 2))
+    with ThreadPoolExecutor(workers) as pool:
+        for i in range(0, len(numbers), workers):       # por tandas: cada pagina pesa ~9 MB
+            if time.time() - START > 0.7 * MAX_SECONDS:
+                break
+            batch = numbers[i:i + workers]
+            images = [doc[n].render(scale=DPI / 72, grayscale=True).to_pil().convert("L") for n in batch]
+            out.update((n, page) for n, page in zip(batch, pool.map(read_scan, images)) if page)
+    ENGINE.close()
+    UNREAD[:] = [n + 1 for n in numbers if n not in out]
+    READ[:] = [n + 1 for n in sorted(out)]
+    if hasattr(source, "seek"):
+        source.seek(0)
+    return out
 
 
 def same_columns(a, b):
@@ -282,14 +592,24 @@ def read_pdf(path):
     import pdfplumber
     source = prepared(path)
     pages, total, cut = [], 0, False
+    scans = scanned_pages(source)
     with pdfplumber.open(source) as pdf:
-        for page in pdf.pages:
+        for number, page in enumerate(pdf.pages):
             if total > MAX_CHARS or time.time() - START > MAX_SECONDS:
                 cut = True
                 break
-            blocks = page_blocks(page)
+            words, height = page.extract_words(x_tolerance_ratio=WORD), page.height
+            if number in scans:
+                read, tables, width, height, turned = scans[number]
+                # El texto digital que ya habia (un sello de firma) vale mas que su OCR.
+                words = read if turned else words + [w for w in read if not any(
+                    w["x0"] < o["x1"] and w["x1"] > o["x0"] and w["top"] < o["bottom"]
+                    and w["bottom"] > o["top"] for o in words)]
+                blocks = page_blocks(words, tables, width)
+            else:
+                blocks = page_blocks(words, ruled_tables(page), page.width)
             for b in blocks:
-                b["edge"] = "parts" in b and (b["bottom"] < 0.1 * page.height or b["top"] > 0.9 * page.height)
+                b["edge"] = "parts" in b and (b["bottom"] < 0.1 * height or b["top"] > 0.9 * height)
                 total += sum(len(c) + 3 for r in b["rows"] for c in r) if "rows" in b \
                     else sum(len(p[2]) for p in b["parts"])
             pages.append(blocks)
@@ -334,6 +654,16 @@ def read_pdf(path):
     return text
 
 
+def unread_notice():
+    if not UNREAD:
+        return ""
+    several = len(UNREAD) > 1
+    why = "no alcanzo el tiempo o fallo la lectura" if LANGUAGES or ENGINE.available else \
+        "falta un lector de escaneos: scripts/install-indra-ocr.sh, o Tesseract con el idioma spa"
+    return "[Sin leer: pagina%s %s, escaneada%s (%s)]" % (
+        "s" * several, ", ".join(map(str, UNREAD)), "s" * several, why)
+
+
 def main():
     if len(sys.argv) < 2:
         sys.stderr.write("NO_PATH")
@@ -346,6 +676,16 @@ def main():
             missing = True
         except Exception:
             text = ""
+        notice = unread_notice()
+        if notice and not text.strip():
+            sys.stderr.write(notice)
+            return 1
+        if READ and text.strip():
+            text += "\n\n[Leido de una imagen, puede tener errores: pagina%s %s]" % (
+                "s" * (len(READ) > 1), ", ".join(map(str, READ)))
+        if notice:
+            text += "\n\n" + notice
+            sys.stderr.write("PARCIAL")     # la app no guarda esta lectura
     if not text.strip():
         try:
             from markitdown import MarkItDown
@@ -363,6 +703,7 @@ def main():
     return 0
 
 
+ENGINE = None
 START = time.time()
 if __name__ == "__main__":
     sys.exit(main())

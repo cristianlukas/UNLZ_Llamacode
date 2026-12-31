@@ -32,6 +32,7 @@ private slots:
     void rich_usesReaderAndCaches();
     void rich_oldCacheIsDropped();
     void rich_pdfFallsBackToPoppler();
+    void rich_partialReadingIsNotCached();
     void rich_missingReaderSaysHowToInstall();
 
 private:
@@ -180,6 +181,19 @@ void DocExtractorTests::rich_pdfFallsBackToPoppler()
     QCOMPARE(plain.trimmed(), QStringLiteral("Alem    10,50"));
     QVERIFY(err.isEmpty());
     QCOMPARE(table.trimmed(), QStringLiteral("| Alem | 10,50 |"));
+}
+
+// Con páginas escaneadas sin leer: el texto llega, pero al instalar el OCR se relee.
+void DocExtractorTests::rich_partialReadingIsNotCached()
+{
+#ifdef Q_OS_WIN
+    QSKIP("lector falso en sh");
+#endif
+    const QString doc = write("p.docx", QByteArray("parcial ") + QByteArray::number(QDateTime::currentMSecsSinceEpoch()));
+    fakePython("echo '[Sin leer: pagina 2]'; printf PARCIAL >&2");
+    QVERIFY(DocumentExtractor::extract(doc).contains(QStringLiteral("Sin leer")));
+    fakePython("echo completo");
+    QCOMPARE(DocumentExtractor::extract(doc).trimmed(), QStringLiteral("completo"));
 }
 
 void DocExtractorTests::rich_missingReaderSaysHowToInstall()

@@ -214,8 +214,9 @@ void cachePut(const QByteArray &key, const QString &md)
     q.exec();
 }
 
-// Corre el lector en Python. Devuelve "" y el motivo si no pudo.
-QString runReader(const QString &path, QString *why)
+// Corre el lector en Python. Devuelve "" y el motivo si no pudo. partial: quedaron
+// páginas escaneadas sin leer (el texto lo avisa).
+QString runReader(const QString &path, QString *why, bool *partial)
 {
     const QString py = pythonExe();
     if (py.isEmpty()) {
@@ -248,9 +249,10 @@ QString runReader(const QString &path, QString *why)
         *why = stderrTxt.isEmpty() ? QStringLiteral("fallo de extracción") : stderrTxt.right(500);
         return {};
     }
+    *partial = stderrTxt.contains(QLatin1String("PARCIAL"));
     const QString text = QString::fromUtf8(pc.readAllStandardOutput());
     if (text.trimmed().isEmpty())
-        *why = QStringLiteral("sin texto extraíble (¿PDF escaneado? requeriría OCR)");
+        *why = QStringLiteral("sin texto extraíble");
     return text;
 }
 
@@ -263,10 +265,12 @@ QString extractRich(const QString &path, QString *err)
     if (!hit.isEmpty()) return hit;
 
     QString why;
-    const QString md = runReader(path, &why);
+    bool partial = false;
+    const QString md = runReader(path, &why, &partial);
     if (!md.trimmed().isEmpty()) {
         const QString out = budget(md);
-        cachePut(key, out);
+        // Al instalar el OCR tiene que volver a leerse.
+        if (!partial) cachePut(key, out);
         return out;
     }
     if (QFileInfo(path).suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) == 0) {

@@ -5,6 +5,7 @@ La lectura de un PDF entero necesita pdfplumber: usa el entorno del lector si es
 instalado y, si no, se saltea.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,21 @@ class Tables(unittest.TestCase):
         for block in (prose, numbered):
             self.assertFalse([b for b in doc.borderless(block) if "rows" in b])
 
+    def test_ocr_specks_are_dropped_and_heights_matched(self):
+        def word(text, top, bottom):
+            return {"text": text, "x0": 0, "x1": 9, "top": top, "bottom": bottom}
+        out = doc.tidy([word("Alem", 10, 20), word(".", 18, 20), word("cosa", 13, 20), word("Total", 10, 20)])
+        self.assertEqual([w["text"] for w in out], ["Alem", "cosa", "Total"])
+        self.assertEqual(len({round(w["bottom"] - w["top"], 3) for w in out}), 1)
+
+    def test_stray_letters_of_other_alphabets_are_fixed(self):
+        def read(*texts):
+            return [w["text"] for w in doc.own_alphabet([{"text": t} for t in texts], None)]
+        self.assertEqual(read("C\u1ecdcina", "\u0412\u0430\u00f1o", "m\u00b2", "Pe\u00f1a", "\u2014", *"abcdefghijklmnop")[:5],
+                         ["Cocina", "Ba\u00f1o", "m\u00b2", "Pe\u00f1a", "\u2014"])
+        russian = ["\u0412\u0430\u043d\u043d\u0430", "\u0434\u043e\u043c", "\u0441\u0430\u0434"]
+        self.assertEqual(read(*russian), russian)
+
     def test_pipe_is_escaped(self):
         self.assertEqual(doc.cell(" a |\n b "), "a \\| b")
 
@@ -156,6 +172,74 @@ class WholePdf(unittest.TestCase):
     def test_rotated_page_reads_the_same(self):
         rows = [["Rubro", "Mes", "Valor"], ["Techos", "Mayo", "7,00"], ["Pisos", "Junio", "8,00"]]
         self.assertEqual(self.read(pdf([self.grid(rows)], rotate=90)), self.read(pdf([self.grid(rows)])))
+
+
+SCAN = """
+import sys, pypdfium2
+pages = [p.render(scale=200 / 72, grayscale=True).to_pil().rotate(float(sys.argv[3]), expand=True, fillcolor=255)
+         for p in pypdfium2.PdfDocument(sys.argv[1])]
+pages[0].save(sys.argv[2], "PDF", resolution=200, save_all=True, append_images=pages[1:])
+"""
+INDRA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                     "llamacode", "indra-ocr", "venv", "bin", "python")
+SPANISH = shutil.which("tesseract") and "spa" in subprocess.run(
+    ["tesseract", "--list-langs"], capture_output=True, text=True).stdout.split()
+
+
+@unittest.skipUnless(reader_python(), "falta pdfplumber (scripts/install-doc-reader.sh)")
+class ScannedPdf(unittest.TestCase):
+    ROWS = [["Rubro", "Mes", "Valor"], ["Techos", "Mayo", "1.250,00"], ["Pisos", "Junio", "980,50"],
+            ["Pintura", "Julio", "415,75"]]
+    TABLE = "\n".join("| %s |" % " | ".join(r) for r in ROWS[1:])
+
+    def read(self, indra="", turn=0, path=None, digital=False):
+        """Pasa el PDF a imagen y lo lee. indra: el Python de Indra ("" = sin Indra)."""
+        with tempfile.TemporaryDirectory() as folder:
+            source, scan = os.path.join(folder, "a.pdf"), os.path.join(folder, "scan.pdf")
+            with open(source, "wb") as f:
+                f.write(pdf([WholePdf.grid(self, self.ROWS) + [(50, 740, "Informe de prueba")]]))
+            subprocess.run([reader_python(), "-c", SCAN, source, scan, str(turn)], check=True)
+            if digital:     # una pagina digital adelante de la escaneada
+                subprocess.run([reader_python(), "-c", "import sys, pypdfium2 as p\n"
+                                "a, b = p.PdfDocument(sys.argv[1]), p.PdfDocument(sys.argv[2])\n"
+                                "a.import_pages(b)\na.save(sys.argv[3])", source, scan, scan + "2"], check=True)
+                scan += "2"
+                os.rename(scan, scan + ".pdf")
+                scan += ".pdf"
+            env = dict(os.environ, LLAMACODE_INDRA_PYTHON=indra)
+            if path is not None:
+                env["PATH"] = path
+            run = subprocess.run([reader_python(), os.path.join(SRC, "extract_doc.py"), scan],
+                                 capture_output=True, timeout=60, env=env)
+            return run.returncode, run.stdout.decode(), run.stderr.decode()
+
+    @unittest.skipUnless(os.access(INDRA, os.X_OK), "falta Indra (scripts/install-indra-ocr.sh)")
+    def test_indra_reads_a_tilted_table_without_tesseract(self):
+        self.ROWS = [[c.replace("Julio", "Abril") for c in r] for r in self.ROWS]   # sin la J que Indra confunde
+        code, text, err = self.read(INDRA, turn=1.5, path="/nonexistent")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Informe de prueba", text)
+        self.assertIn("[Leido de una imagen, puede tener errores: pagina 1]", text)
+        self.assertIn(self.TABLE.replace("Julio", "Abril"), text)
+
+    @unittest.skipUnless(SPANISH, "falta tesseract con spa")
+    def test_broken_indra_falls_back_to_tesseract(self):
+        for turn in (0, 90):
+            code, text, err = self.read("/bin/false", turn=turn)
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn(self.TABLE, text)
+
+    def test_without_ocr_it_says_so(self):
+        code, text, err = self.read(path="/nonexistent")
+        self.assertEqual((code, text), (1, ""))
+        self.assertIn("pagina 1, escaneada", err)
+        self.assertIn("install-indra-ocr.sh", err)
+
+    def test_mixed_document_names_the_unread_page(self):
+        code, text, err = self.read(path="/nonexistent", digital=True)
+        self.assertEqual((code, err), (0, "PARCIAL"))
+        self.assertIn(self.TABLE, text)
+        self.assertIn("[Sin leer: pagina 2, escaneada", text)
 
 
 if __name__ == "__main__":

@@ -1668,7 +1668,10 @@ por md5), para inyectarlos al contexto del chat/agente. Los PDF pasan por un lec
 propio sobre **pdfplumber** (`src/core/extract_doc.py`) que devuelve las tablas como
 tablas, tengan o no bordes, sigan en varias páginas o estén giradas; Office y HTML,
 por **markitdown**. En Linux se instala una vez con `scripts/install-doc-reader.sh`;
-sin eso los PDF se leen con `pdftotext`. Con
+sin eso los PDF se leen con `pdftotext`. Las páginas **escaneadas** se leen con OCR
+local: Indra (`scripts/install-indra-ocr.sh`) o, si no está, Tesseract con `spa`; se
+enderezan solas y las tablas salen como tablas. El texto avisa qué páginas salieron de
+una imagen (conviene verificar los importes) y cuáles no se pudieron leer. Con
 un modelo de visión (server lanzado con `--mmproj`) también acepta **imágenes**.
 Antes de construir el payload multimodal, el harness normaliza sólo la copia que
 viaja al endpoint: las capturas ultraanchas se reducen a un máximo de 768 px en su
