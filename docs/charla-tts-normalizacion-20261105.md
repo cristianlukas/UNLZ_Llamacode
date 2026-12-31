@@ -97,3 +97,11 @@ CUDA cuando la GPU esté libre, porque si baja a decenas de ms conviene como def
   Charla (`charlaSimulateUtterance`) es el camino cuando se libere.
 - La calidad percibida (MOS) de la voz; el proxy es la inteligibilidad por ASR.
 - agent-desktop, LFM3-Omni, Gemma 4 Unified, Ming-3.0 TTS: ver el listado.
+
+## Comparación con NeMo-text-processing (31/12/2026)
+
+Los 482 casos en español de NeMo no son una nota: prefieren España ("$" = dólares), deletrean
+correos y leen direcciones web enteras. Sirvieron para encontrar lo que se oía mal: ordinales,
+negativos, teléfonos, IP, versiones, a. m./p. m., "3 h", "200 m", "$ 2 millones", fechas con
+guiones, miles con espacios y fracciones de medidas. Se corrigieron esas y no el resto; no se
+instaló NeMo. Regresión: `speechNormalizerWrittenFormsEs` en `tests/test_voice.cpp`.

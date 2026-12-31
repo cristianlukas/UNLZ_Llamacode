@@ -81,6 +81,7 @@ private slots:
     void ttsSanitizeForSpeech();
     void speechNormalizerAgentReplies();
     void speechNormalizerNumbersEs();
+    void speechNormalizerWrittenFormsEs();
     void speechNormalizerOtherLanguages();
     void ttsSplitKeepsUrlsAndDecimals();
     void ttsReceivesNormalizedText();
@@ -1179,6 +1180,38 @@ void TestVoice::speechNormalizerNumbersEs()
     QCOMPARE(normalize(QStringLiteral("Son las 9:00 hs.")), QStringLiteral("Son las nueve."));
     // Un número imposible de leer de corrido va dígito a dígito.
     QCOMPARE(normalize(QStringLiteral("Código 0042.")), QStringLiteral("Código cero cero cuatro dos."));
+}
+
+// Formas que se leían mal, sacadas de comparar con los casos de NeMo en español.
+void TestVoice::speechNormalizerWrittenFormsEs()
+{
+    const QList<QPair<QString, QString>> cases{
+        {QStringLiteral("$ 2,5 millones"), QStringLiteral("dos coma cinco millones de pesos")},
+        {QStringLiteral("30-4-1990"), QStringLiteral("treinta de abril de mil novecientos noventa")},
+        {QStringLiteral("1° de mayo"), QStringLiteral("primero de mayo")},
+        {QStringLiteral("hace -3 °C"), QStringLiteral("hace menos tres grados")},
+        {QStringLiteral("8-3"), QStringLiteral("ocho a tres")},
+        {QStringLiteral("3/4 de taza"), QStringLiteral("tres cuartos de taza")},
+        {QStringLiteral("2 1/2 horas"), QStringLiteral("dos horas y media")},
+        {QStringLiteral("el 1/4"), QStringLiteral("el uno sobre cuatro")},
+        {QStringLiteral("el 3er piso y la 2da puerta"), QStringLiteral("el tercer piso y la segunda puerta")},
+        {QStringLiteral("1º piso"), QStringLiteral("primer piso")},
+        {QStringLiteral("N° 25"), QStringLiteral("número veinticinco")},
+        {QStringLiteral("a la 1:00"), QStringLiteral("a la una")},
+        {QStringLiteral("a las 5:02 p.m."), QStringLiteral("a las cinco y dos de la tarde.")},
+        {QStringLiteral("(011) 4567-8901"), QStringLiteral("cero uno uno, cuatro cinco seis siete, ocho nueve cero uno")},
+        {QStringLiteral("2020-2024"), QStringLiteral("dos mil veinte a dos mil veinticuatro")},
+        {QStringLiteral("192.168.0.1"), QStringLiteral("ciento noventa y dos punto ciento sesenta y ocho punto cero punto uno")},
+        {QStringLiteral("versión 1.2.3"), QStringLiteral("versión uno punto dos punto tres")},
+        {QStringLiteral("1.234.567"), QStringLiteral("un millón doscientos treinta y cuatro mil quinientos sesenta y siete")},
+        {QStringLiteral("1 000 000"), QStringLiteral("un millón")},
+        {QStringLiteral("en 2026 123 personas"), QStringLiteral("en dos mil veintiséis ciento veintitrés personas")},
+        {QStringLiteral("siglo XIX"), QStringLiteral("siglo diecinueve")},
+        {QStringLiteral("2 h 30 min"), QStringLiteral("dos horas treinta minutos")},
+        {QStringLiteral("3 m de largo"), QStringLiteral("tres metros de largo")},
+        {QStringLiteral("28°"), QStringLiteral("veintiocho grados")}};
+    for (const auto &c : cases)
+        QCOMPARE(SpeechTextNormalizer::normalize(c.first), c.second);
 }
 
 void TestVoice::speechNormalizerOtherLanguages()
