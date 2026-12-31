@@ -518,6 +518,8 @@ public:
     // replanificar (-1 = se ejecuta entera). Ver el .cpp.
     static int toolBatchReplanCutIndex(const QJsonArray &toolCalls);
     // Tools de pura observación (sin efectos) que pueden ir juntas en una tanda.
+    // "Dale, lo busco." como respuesta completa: anunció una acción y no la hizo.
+    static bool isUnexecutedAnnouncement(const QString &content);
     static bool isBatchSafeReadTool(const QString &name);
     // Tanda mixta → lecturas primero (ver el .cpp).
     static QJsonArray readsFirst(const QJsonArray &toolCalls);
@@ -999,6 +1001,7 @@ private:
     }
 
     QVariantList m_mcpConfig;        // config de servers MCP (de AppController)
+    int          m_announceNudges = 0;      // avisos por anunciar sin actuar en este turno
     int          m_mcpInits = 0;            // initServers pedidos y sin responder
     bool         m_mcpExpected = false;     // la última configuración tiene servidores para arrancar
     bool         m_mcpHold = false;         // turno retenido hasta que respondan (o venza el tope)

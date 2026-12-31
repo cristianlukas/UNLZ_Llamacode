@@ -3887,6 +3887,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
 
     m_turnIters = 0;
     m_emptyTextRetries = 0;
+    m_announceNudges = 0;
     m_lastCallSignature.clear();
     m_sameCallStreak = 0;
     m_replannedCallSigs.clear();
@@ -4603,6 +4604,23 @@ void LlamaAgentBackend::runCompletion()
                          .arg(m_turnIters).arg(m_apiMessages.size()));
     postCompletionRequest(usingTextTools() ? buildTextToolPayload(payload) : payload,
                           usingTextTools() ? TextTools : NativeFull);
+}
+
+bool LlamaAgentBackend::isUnexecutedAnnouncement(const QString &content)
+{
+    const QString text = content.trimmed();
+    // Una respuesta de verdad es más larga, trae varias líneas o pregunta algo.
+    if (text.isEmpty() || text.size() > 240 || text.contains(QLatin1Char('\n'))
+        || text.contains(QLatin1Char('?'))) return false;
+    static const QRegularExpression re(QStringLiteral(
+        "^(?:(?:dale|ok|okay|bueno|claro|perfecto|listo|bien|sí|ahora|primero|sure|now|first)[,.:!]?\\s+)*"
+        "(?:voy a \\p{L}+|vamos a \\p{L}+|(?:déjame|dejame|permitime|permíteme) \\p{L}+|let me \\p{L}+|"
+        "i(?:'|’)ll \\p{L}+|i will \\p{L}+|i(?:'|’)m going to \\p{L}+|"
+        "(?!(?:cuando|entiendo|siendo|estando|habiendo|teniendo|considerando)\\b)\\p{L}{2,}(?:ando|iendo|yendo)(?:lo|la|los|las)?|"
+        "(?:(?:lo|la|los|las|te lo|te la) )?(?:busco|reviso|leo|abro|corro|ejecuto|miro|verifico|consulto|"
+        "descargo|bajo|calculo|chequeo|pruebo|analizo|inspecciono|examino|envío|mando|guardo))(?=[\\s.,:;!…]|$)"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    return re.match(text).hasMatch();
 }
 
 // Sin los nombres, el modelo buscaba "el servidor notas" con la consola por la PC.
@@ -5765,6 +5783,22 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
             appendApiMessage(QJsonObject{
                 {QStringLiteral("role"), QStringLiteral("assistant")},
                 {QStringLiteral("content"), apiContent}});
+        // "Dale, lo busco." y nada más: el turno terminaba sin haber hecho el pedido.
+        if (m_announceNudges < 1 && isUnexecutedAnnouncement(apiContent)
+            && !buildToolSchemas().isEmpty()) {
+            ++m_announceNudges;
+            closeAssistantBubble();
+            appendApiMessage(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                         {QStringLiteral("content"), QStringLiteral(
+                "Anunciaste una acción pero no llamaste a ninguna herramienta, así que no pasó nada. "
+                "Llamala ahora, sin volver a anunciarla. Si no hacía falta ninguna, da la respuesta final.")}});
+            emit logAppended(QStringLiteral("[turn] anunció una acción sin hacerla; se la pido\n"));
+            AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("failure"),
+                                  QJsonObject{{QStringLiteral("reason"),
+                                               QStringLiteral("announced_without_tool_call")}});
+            runCompletion();
+            return;
+        }
         const bool canTest = !m_disabledTools.contains(QStringLiteral("run_shell"))
             && !m_disabledTools.contains(QStringLiteral("write_file"));
         QString nudge = m_regressionGateEnabled && canTest && !m_voiceMode

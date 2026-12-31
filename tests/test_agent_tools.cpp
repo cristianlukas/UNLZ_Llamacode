@@ -696,19 +696,19 @@ void AgentToolsTests::editFile_whitespaceNearMissExplains()
 
 void AgentToolsTests::editFile_showsTheClosestRealBlock()
 {
-    call("write_file", {{"path", "near.py"}, {"content",
+    call("write_file", {{"path", "closest.py"}, {"content",
         "import os\n\ndef f(a):\n    total = a + 1\n    return total\n\ndef g():\n    return 2\n"}});
     const auto edit = [this](const char *old) {
-        const QVariantMap e = call("edit_file", {{"path", "near.py"}, {"old_string", old},
+        const QVariantMap e = call("edit_file", {{"path", "closest.py"}, {"old_string", old},
                                                  {"new_string", "x"}});
         return qMakePair(e.value("ok").toBool(), e.value("result").toString());
     };
     // Una línea recordada mal: devuelve las tres reales.
-    const auto near = edit("def f(a):\n    total = a + 2\n    return total");
-    QVERIFY(!near.first);
-    QVERIFY2(near.second.contains("def f(a):\n    total = a + 1\n    return total\n]"),
-             qPrintable(near.second));
-    QVERIFY(near.second.contains(QStringLiteral("línea 3")));
+    const auto closest = edit("def f(a):\n    total = a + 2\n    return total");
+    QVERIFY(!closest.first);
+    QVERIFY2(closest.second.contains("def f(a):\n    total = a + 1\n    return total\n]"),
+             qPrintable(closest.second));
+    QVERIFY(closest.second.contains(QStringLiteral("línea 3")));
     // Sin candidato claro no adivina.
     const auto none = edit("class Z:\n    pass\n    return 9");
     QVERIFY(!none.first);

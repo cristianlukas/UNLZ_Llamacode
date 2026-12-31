@@ -113,6 +113,7 @@ private slots:
     void stoppingDuringCompletionReleasesTurn();
     void differentProjectsRunTurnsConcurrently();
     void firstRequestWaitsForMcpServers();
+    void announcedActionIsRequestedOnce();
     void restartRepublishesPersistedMessages();
     void taskSessionIsEphemeralAndRestoresPrevious();
     void newSessionDropsPreviousEmptySession();
@@ -3798,6 +3799,87 @@ protected:
         connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
     }
 };
+
+// Responde cada completion con el siguiente texto del guion (el último se repite).
+class ScriptedTextServer : public QTcpServer
+{
+public:
+    QStringList replies;
+    QList<QByteArray> bodies;
+protected:
+    void incomingConnection(qintptr descriptor) override
+    {
+        auto *sock = new QTcpSocket(this);
+        sock->setSocketDescriptor(descriptor);
+        const auto buf = QSharedPointer<QByteArray>::create();
+        connect(sock, &QTcpSocket::readyRead, this, [this, sock, buf] {
+            buf->append(sock->readAll());
+            const int end = buf->indexOf("\r\n\r\n");
+            if (end < 0) return;
+            static const QRegularExpression len(QStringLiteral("content-length:\\s*(\\d+)"),
+                                                QRegularExpression::CaseInsensitiveOption);
+            const int size = len.match(QString::fromLatin1(buf->left(end))).captured(1).toInt();
+            if (buf->size() < end + 4 + size) return;
+            QByteArray type = "application/json", out = "{\"n_ctx\":65536}";
+            if (buf->startsWith("POST /v1/chat/completions")) {
+                const QString text = replies.value(qMin(bodies.size(), replies.size() - 1));
+                bodies.append(buf->mid(end + 4));
+                const QJsonObject choice{{"delta", QJsonObject{{"content", text}}}, {"finish_reason", "stop"}};
+                type = "text/event-stream";
+                out = "data: " + QJsonDocument(QJsonObject{{"choices", QJsonArray{choice}}})
+                          .toJson(QJsonDocument::Compact) + "\n\ndata: [DONE]\n\n";
+            }
+            sock->write("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: "
+                        + QByteArray::number(out.size()) + "\r\nConnection: close\r\n\r\n" + out);
+            sock->disconnectFromHost();
+        });
+        connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+    }
+};
+
+void AgentWireTests::announcedActionIsRequestedOnce()
+{
+    for (const char *yes : {"Dale, lo busco.", "Voy a leer correo.eml para buscar el aula.",
+                            "Bajando la página con curl para buscar aula y hora de la reunión.",
+                            "Corro `python3 prueba.py` y te explico qué imprime.", "Leyendo tu informe.",
+                            "Leo el correo, luego lo guardo.", "Let me check the logs."})
+        QVERIFY2(LlamaAgentBackend::isUnexecutedAnnouncement(QString::fromUtf8(yes)), yes);
+    for (const char *no : {"", "Listo.", "El aula es la 12, a las 18.", "Creo que conviene la opción dos.",
+                           "¿Busco también en el correo?", "Voy a necesitar un dato: ¿qué carpeta?",
+                           "Leo es un nombre propio y Marte un planeta.\nHay más.", "Encontré tres archivos.",
+                           "Cuando llegue Ana, avisame.", "Entiendo.", "Bajo ninguna condición borres eso?"})
+        QVERIFY2(!LlamaAgentBackend::isUnexecutedAnnouncement(QString::fromUtf8(no)), no);
+
+    QTemporaryDir cwd;
+    QVERIFY(cwd.isValid());
+    const auto requests = [&](const QStringList &replies, bool tools) {
+        ScriptedTextServer server;
+        server.replies = replies;
+        if (!server.listen(QHostAddress::LocalHost, 0)) return QList<QByteArray>{};
+        AgentContext ctx;
+        ctx.adapter = QStringLiteral("llamaagent");
+        ctx.cwd = cwd.path();
+        ctx.serverBaseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        ctx.modelId = QStringLiteral("m");
+        ctx.ctxOverride = 65536;
+        LlamaAgentBackend backend;
+        backend.setEphemeralSessions(true);
+        backend.start(ctx);
+        backend.setToolsDisabledForCurrentTurn(!tools);
+        QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
+        backend.sendMessage(QStringLiteral("buscá el aula"));
+        for (int i = 0; i < 200 && finished.isEmpty(); ++i) QTest::qWait(50);
+        backend.stop();
+        return finished.size() == 1 ? server.bodies : QList<QByteArray>{};
+    };
+    const QString promise = QStringLiteral("Dale, lo busco."), answer = QStringLiteral("El aula es la 12.");
+    const QList<QByteArray> asked = requests({promise, answer}, true);
+    QCOMPARE(asked.size(), 2);
+    QVERIFY(asked.last().contains("Anunciaste una acción"));
+    QCOMPARE(requests({promise}, true).size(), 2);      // insiste una sola vez
+    QCOMPARE(requests({answer}, true).size(), 1);
+    QCOMPARE(requests({promise}, false).size(), 1);     // sin herramientas no hay qué pedir
+}
 
 // Los servidores MCP arrancan con la sesión: el primer pedido los espera (con
 // tope), porque sin sus tools el modelo busca "el servidor notas" con la consola.
