@@ -1,3 +1,4 @@
+#include <QScopeGuard>
 #include <QtTest>
 
 #include "core/agent/McpClient.h"
@@ -555,6 +556,26 @@ void ToolExecutionSafetyTests::tenantServerOnlyServesTheBoundAccount()
         return client.start(QStringLiteral("%1 \"%2\" \"%3\" \"%4\" %5").arg(python, script,
             dir.filePath("clave"), dir.filePath("datos.json"), fault), dir.path());
     };
+    // MCP es UTF-8: LlamaCode se lo pide a Python (en Windows no es lo habitual)...
+    QVERIFY(write("cod.py", R"(import json,os,sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if 'id' not in m: continue
+    r = {'protocolVersion': '2024-11-05', 'capabilities': {}, 'serverInfo': {'name': 'n', 'version': '1'}}
+    if m['method'] == 'tools/list':
+        r = {'tools': [{'name': os.environ.get('PYTHONIOENCODING', ''), 'inputSchema': {}}]}
+    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)
+)"));
+    qunsetenv("PYTHONIOENCODING");
+    {
+        McpClient c("cod");
+        QVERIFY(c.start(QStringLiteral("%1 \"%2\"").arg(python, dir.filePath("cod.py")), dir.path()));
+        QCOMPARE(c.tools().size(), 1);
+        QCOMPARE(c.tools().first().name, QStringLiteral("utf-8"));
+    }
+    // ...y el servidor de ejemplo no depende de eso.
+    qputenv("PYTHONIOENCODING", "cp1252");
+    const auto restore = qScopeGuard([] { qunsetenv("PYTHONIOENCODING"); });
     const QString note = QStringLiteral("SECRETO-SUR");
     bool ok = false;
     {

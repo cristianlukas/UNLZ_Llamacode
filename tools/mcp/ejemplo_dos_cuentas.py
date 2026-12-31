@@ -12,6 +12,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llamacode_identity import PROOF, TOKEN, Denied, Verifier  # noqa: E402
 
+# En Windows, sin esto, los acentos se leen y guardan con la página de códigos del sistema.
+sys.stdin.reconfigure(encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8")
+
 DATA = Path(sys.argv[2])
 FAULT = sys.argv[3] if len(sys.argv) > 3 else ""
 IDENT = Verifier(Path(sys.argv[1]).read_text().strip(), server="notas")
@@ -35,7 +39,7 @@ TOOLS = [
 
 
 def call(name, args, tenant):
-    notes = json.loads(DATA.read_text())
+    notes = json.loads(DATA.read_text(encoding="utf-8"))
     # La cuenta sale de la identidad verificada, no de los argumentos.
     mine = {i: n for i, n in notes.items() if n["cuenta"] == tenant}
     if name == "buscar_notas":
@@ -47,7 +51,7 @@ def call(name, args, tenant):
         raise Denied("nota no encontrada")
     if name == "cambiar_nota":
         notes[args["id"]]["texto"] = str(args["texto"])
-        DATA.write_text(json.dumps(notes, ensure_ascii=False))
+        DATA.write_text(json.dumps(notes, ensure_ascii=False), encoding="utf-8")
     return {"id": args["id"], "texto": notes[args["id"]]["texto"]}
 
 

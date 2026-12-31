@@ -34,16 +34,20 @@ bool McpClient::start(const QString &command, const QString &cwd)
     if (!cwd.isEmpty() && QFileInfo(cwd).isDir())
         m_proc->setWorkingDirectory(cwd);
     m_proc->setProcessChannelMode(QProcess::SeparateChannels); // stderr no contamina stdout
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    // MCP es UTF-8. En Windows un servidor en Python lee la entrada con la página de
+    // códigos del sistema: los acentos llegaban cambiados y la firma no coincidía.
+    if (!env.contains(QStringLiteral("PYTHONIOENCODING")))
+        env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
     if (!m_principal.isEmpty()) {
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("LLAMACODE_PRINCIPAL_ISSUER"),
                    m_principal.value(QStringLiteral("issuer")).toString());
         env.insert(QStringLiteral("LLAMACODE_PRINCIPAL_SUBJECT_ID"),
                    m_principal.value(QStringLiteral("subjectId")).toString());
         env.insert(QStringLiteral("LLAMACODE_PRINCIPAL_WORKSPACE_ID"),
                    m_principal.value(QStringLiteral("workspaceId")).toString());
-        m_proc->setProcessEnvironment(env);
     }
+    m_proc->setProcessEnvironment(env);
 
 #ifdef Q_OS_WIN
     // cmd /c resuelve PATH y .cmd/.bat (npx, uvx, etc.).
