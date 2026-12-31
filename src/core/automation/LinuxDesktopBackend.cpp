@@ -388,12 +388,19 @@ QVariantMap findControl(const QString &windowTargetId, const QString &controlId,
         }
     }
     if (!fuzzy) return {};
+    // Un texto no es un control: Chrome acepta la "acción" sobre él, no hace nada y el
+    // agente creía que había apretado el botón de esa fila.
     QStringList names;
-    for (const QVariant &v : all) names << v.toMap().value(QStringLiteral("name")).toString();
+    QVariantList candidates;
+    for (const QVariant &v : all) {
+        if (DesktopComputerUse::isStaticTextRole(v.toMap().value(QStringLiteral("role")).toString())) continue;
+        candidates << v;
+        names << v.toMap().value(QStringLiteral("name")).toString();
+    }
     const FuzzyMatch::Match match = FuzzyMatch::extractOne(controlId, names);
-    if (!match.ok() || match.index < 0 || match.index >= all.size()) return {};
-    if (resolvedId) *resolvedId = all.at(match.index).toMap().value(QStringLiteral("controlId")).toString();
-    return all.at(match.index).toMap();
+    if (!match.ok() || match.index < 0 || match.index >= candidates.size()) return {};
+    if (resolvedId) *resolvedId = candidates.at(match.index).toMap().value(QStringLiteral("controlId")).toString();
+    return candidates.at(match.index).toMap();
 }
 
 } // namespace
@@ -656,7 +663,7 @@ bool LinuxDesktopBackend::clickElement(const QString &windowTargetId, const QStr
     }
     QString resolved;
     const QVariantMap info = findControl(windowTargetId, controlId, allowFuzzy, &resolved);
-    if (info.isEmpty()) { if (error) *error = QStringLiteral("No se encontró el control AT-SPI; generá un snapshot nuevo."); return false; }
+    if (info.isEmpty()) { if (error) *error = QStringLiteral("No hay un control accionable con ese id o nombre (los textos no se aprietan). Pedí desktop_controls y usá el controlId del botón."); return false; }
     if (info.value(QStringLiteral("interfaces")).toString().contains(QStringLiteral("EditableText"))) {
         QString focusError;
         if (controlAction(windowTargetId, resolved, QStringLiteral("focus"), {}, &focusError, trace)) {

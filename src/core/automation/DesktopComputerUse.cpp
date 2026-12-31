@@ -212,6 +212,17 @@ QVariantList snapshotIdentityWindows(const QString &scopeKind,
     return target.isEmpty() ? QVariantList{} : QVariantList{target};
 }
 
+bool isStaticTextRole(const QString &role)
+{
+    static const QStringList roles{
+        QStringLiteral("static"), QStringLiteral("static text"), QStringLiteral("label"),
+        QStringLiteral("paragraph"), QStringLiteral("heading"),
+        QStringLiteral("table cell"), QStringLiteral("table row"), QStringLiteral("table"),
+        QStringLiteral("section"), QStringLiteral("document web"), QStringLiteral("status bar")};
+    // "text" no está: en AT-SPI es también un campo editable.
+    return roles.contains(role.trimmed().toLower());
+}
+
 bool controlUnderPointUnchanged(const QVariantList &before, const QRect &beforeBounds,
                                 const QVariantList &after, const QRect &afterBounds,
                                 double xNorm, double yNorm)
@@ -834,8 +845,20 @@ QList<TextLine> splitColumns(const OcrLine &line)
     std::sort(heights.begin(), heights.end());
     const double gap = qMax(6.0, 1.5 * heights.at(heights.size() / 2));
     QList<TextLine> columns;
-    for (const OcrWord &w : std::as_const(words)) {
-        if (columns.isEmpty() || w.rect.left() - columns.last().rect.right() > gap) {
+    // El OCR lee los bordes de botones y celdas como "|" y "—": separan, no son texto.
+    static const QRegularExpression border(QStringLiteral("^[|¦\\[\\]]+|[|¦\\[\\]]+$"));
+    static const QRegularExpression onlyBorder(QStringLiteral("^[|¦\\[\\]]+$"));
+    static const QRegularExpression dash(QStringLiteral("^[-–—_]+$"));
+    bool cut = true, sawBorder = false;
+    for (OcrWord w : std::as_const(words)) {
+        if (onlyBorder.match(w.text).hasMatch()) { cut = sawBorder = true; continue; }
+        if (dash.match(w.text).hasMatch() && (cut || sawBorder)) { cut = true; continue; }
+        const bool closes = w.text.endsWith(QLatin1Char('|')) || w.text.endsWith(QStringLiteral("¦"));
+        w.text.remove(border);
+        const bool fresh = cut;
+        cut = closes;
+        if (closes) sawBorder = true;
+        if (fresh || columns.isEmpty() || w.rect.left() - columns.last().rect.right() > gap) {
             columns.append({w.text, w.rect});
             continue;
         }

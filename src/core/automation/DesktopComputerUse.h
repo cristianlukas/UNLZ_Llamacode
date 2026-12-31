@@ -126,6 +126,8 @@ QVariantList snapshotIdentityWindows(const QString &scopeKind,
                                      const QVariantList &visibleWindows);
 // Presentation may filter the controls sent to the model; snapshot identity
 // uses the canonical full-tree controls used again during validation.
+// Rol AT-SPI de texto o contenedor de tabla: tiene nombre pero no se acciona.
+bool isStaticTextRole(const QString &role);
 // ¿Sigue bajo `point` el mismo control que en la última lectura? Sólo dice que no
 // cuando antes había uno ahí y ahora hay otro o se corrió: un reloj que cambia en
 // otra parte de la ventana no frena nada.

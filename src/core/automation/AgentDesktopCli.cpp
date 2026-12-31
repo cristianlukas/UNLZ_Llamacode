@@ -110,6 +110,12 @@ QVariantList rowsFromSnapshot(const QVariant &snapshotData, const QString &query
         if (isText ? !includeTexts || texts >= max : controls >= max) continue;
         const QString name = n.value(QStringLiteral("name")).toString();
         const QString value = n.value(QStringLiteral("value")).toString();
+        // Chrome manda decenas de botones propios sin nombre ni tamaño: se comían el
+        // tope y los de la página no aparecían.
+        const QVariantMap size = n.value(QStringLiteral("bounds")).toMap();
+        if (!isText && name.trimmed().isEmpty() && value.trimmed().isEmpty() && !size.isEmpty()
+            && (size.value(QStringLiteral("width")).toDouble() <= 0
+                || size.value(QStringLiteral("height")).toDouble() <= 0)) continue;
         if (!needle.isEmpty() && !name.toLower().contains(needle) && !value.toLower().contains(needle))
             continue;
         const QStringList actions = n.value(QStringLiteral("available_actions")).toStringList();

@@ -263,6 +263,21 @@ void AutomationTests::readTextFormatsNormalizedCentersAndFilters()
     const QString table = DesktopComputerUse::formatReadText(
         {{row.text, QRect(12, 100, 378, 11), columns}}, QRect(0, 0, 1000, 1000), QStringLiteral("ada pons"), 5);
     QVERIFY2(table.contains(QStringLiteral("(0.265, 0.")) && table.contains(QStringLiteral("|")), qPrintable(table));
+    // Los bordes de los botones leídos como "|" y "—" separan y no se muestran.
+    const auto framed = DesktopComputerUse::splitColumns({QStringLiteral("| Aprobar | — | Rechazar |"),
+        {{QStringLiteral("|"), QRect(240, 100, 2, 14)}, {QStringLiteral("Aprobar"), QRect(246, 100, 50, 12)},
+         {QStringLiteral("|"), QRect(300, 100, 2, 14)}, {QStringLiteral("—"), QRect(304, 106, 8, 2)},
+         {QStringLiteral("|"), QRect(314, 100, 2, 14)}, {QStringLiteral("Rechazar|"), QRect(320, 100, 60, 12)}}});
+    QCOMPARE(framed.size(), 2);
+    QCOMPARE(framed.at(0).text, QStringLiteral("Aprobar"));
+    QCOMPARE(framed.at(1).text, QStringLiteral("Rechazar"));
+    QVERIFY(framed.at(0).rect.right() < 300);
+    QVERIFY(DesktopComputerUse::splitColumns({QStringLiteral("uno — dos"),
+        {{QStringLiteral("uno"), QRect(0, 0, 30, 12)}, {QStringLiteral("—"), QRect(34, 5, 8, 2)},
+         {QStringLiteral("dos"), QRect(46, 0, 30, 12)}}}).isEmpty());
+    QVERIFY(DesktopComputerUse::isStaticTextRole(QStringLiteral("table cell")));
+    QVERIFY(!DesktopComputerUse::isStaticTextRole(QStringLiteral("push button")));
+    QVERIFY(!DesktopComputerUse::isStaticTextRole(QStringLiteral("text")));
     QVERIFY(DesktopComputerUse::splitColumns({QStringLiteral("Guardar como"),
         {{QStringLiteral("Guardar"), QRect(0, 0, 50, 12)}, {QStringLiteral("como"), QRect(55, 0, 30, 12)}}}).isEmpty());
     QVERIFY(capped.contains(QStringLiteral("mostrando 1")));
@@ -1731,6 +1746,15 @@ void AutomationTests::agentDesktopParsesEnvelopeWindowsAndSnapshot()
     QVERIFY(mixed.at(0).toMap().value("controlId").toString().isEmpty());
     QVERIFY(!mixed.at(0).toMap().value("invokable").toBool());
     QCOMPARE(AgentDesktopCli::rowsFromSnapshot(withText, QString(), 5, false).size(), 1);
+    // Los botones propios de Chrome, sin nombre ni tamaño, no gastan el tope.
+    const QVariantMap nothing{{"x", 145}, {"y", 65}, {"width", 0}, {"height", 0}};
+    const QVariant chrome = QVariantMap{{"tree", QVariantMap{{"role", "window"}, {"children", QVariantList{
+        QVariantMap{{"role", "button"}, {"ref_id", "@s:e1"}, {"bounds", nothing}},
+        QVariantMap{{"role", "button"}, {"ref_id", "@s:e2"}, {"bounds", nothing}},
+        QVariantMap{{"role", "button"}, {"name", "Aprobar"}, {"ref_id", "@s:e3"}, {"bounds", nothing}}}}}}};
+    const QVariantList page = AgentDesktopCli::rowsFromSnapshot(chrome, QString(), 1);
+    QCOMPARE(page.size(), 1);
+    QCOMPARE(page.at(0).toMap().value("name").toString(), QStringLiteral("Aprobar"));
     const QVariantMap option = AgentDesktopCli::rowsFromSnapshot(combo, QString(), 5).value(0).toMap();
     QCOMPARE(option.value("name").toString(), QStringLiteral("Mayorista"));
     QVERIFY(!option.value("invokable").toBool());

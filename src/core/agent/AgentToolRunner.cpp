@@ -2505,6 +2505,12 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                          .arg(c.value(QStringLiteral("y")).toInt())
                          .arg(c.value(QStringLiteral("name")).toString());
         }
+        const auto shown = std::count_if(rows.cbegin(), rows.cend(), [](const QVariant &row) {
+            return !row.toMap().value(QStringLiteral("controlId")).toString().isEmpty();
+        });
+        if (shown >= max)
+            lines << QStringLiteral("[Se llegó al tope de %1 controles: puede haber más. Buscá el tuyo con "
+                                    "query, o subí max.]").arg(max);
         QString snapshotError;
         const QVariantMap snap = DesktopAutomationBackend::snapshot(
             QStringLiteral("window"), target, query, max, false, &snapshotError);
