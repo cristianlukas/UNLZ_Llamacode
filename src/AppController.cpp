@@ -1041,15 +1041,27 @@ bool benchmarkRepairImprovesBest(const QVariantList &bestRows,
     for (auto it = best.cbegin(); it != best.cend(); ++it) {
         if (!candidate.contains(it.key()))
             return false;
-        if (it.value()) {
-            ++bestPassed;
-            if (!candidate.value(it.key()))
-                return false;
-        }
-        if (candidate.value(it.key()))
-            ++candidatePassed;
+        if (it.value()) ++bestPassed;
+        if (candidate.value(it.key())) ++candidatePassed;
     }
+    // Gana el que cumple más criterios: el final nunca es peor que el mejor intento.
+    // Lo que se rompió en el camino se informa aparte (benchmarkLostCriteria).
     return candidatePassed > bestPassed;
+}
+
+// Criterios que `bestRows` cumplía y `candidateRows` ya no, legibles.
+QStringList benchmarkLostCriteria(const QVariantList &bestRows, const QVariantList &candidateRows)
+{
+    const QMap<QString, bool> candidate = benchmarkAcceptanceStatuses(candidateRows);
+    const QMap<QString, bool> best = benchmarkAcceptanceStatuses(bestRows);
+    QStringList lost;
+    for (auto it = best.cbegin(); it != best.cend(); ++it) {
+        if (!it.value() || candidate.value(it.key())) continue;
+        QStringList parts = it.key().split(QChar(0x1f)).mid(0, 4);
+        parts.removeAll(QString());
+        lost << parts.join(QStringLiteral(" · ")).left(200);
+    }
+    return lost;
 }
 
 QVariantMap benchmarkWorkspaceDelta(const BenchmarkWorkspaceSnapshot &before,
@@ -25269,6 +25281,12 @@ QString AppController::benchmarkRepairAcceptanceGuidanceForTest(
     return QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Indented));
 }
 
+QStringList AppController::benchmarkLostCriteriaForTest(const QVariantList &bestRows,
+                                                         const QVariantList &candidateRows)
+{
+    return benchmarkLostCriteria(bestRows, candidateRows);
+}
+
 bool AppController::benchmarkRepairImprovesBestForTest(const QVariantList &bestRows,
                                                         const QVariantList &candidateRows)
 {
@@ -26128,6 +26146,8 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
         auto firstAttemptScore = std::make_shared<int>(-1);
         auto firstAttemptTotal = std::make_shared<int>(0);
         auto bestRepairScore = std::make_shared<int>(-1);
+        auto firstPassScore = std::make_shared<int>(-1);
+        auto lastRepairLoss = std::make_shared<QString>();
         auto bestRepairTotal = std::make_shared<int>(0);
         auto bestRepairRows = std::make_shared<QVariantList>();
         auto bestRepairFiles = std::make_shared<QStringList>();
@@ -26476,6 +26496,7 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             }
 
             if (*bestRepairScore < 0) {
+                *firstPassScore = qScore;
                 *bestRepairScore = qScore;
                 *bestRepairTotal = qTotal;
                 *bestRepairRows = acceptanceRows;
@@ -26490,8 +26511,19 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 const bool candidateSnapshotReady = scoreImproved
                     && snapshotBenchmarkWorkspaceForRollback(workspace, &candidateWorkspace);
                 const bool selected = scoreImproved && candidateSnapshotReady;
+                const QStringList lost = benchmarkLostCriteria(*bestRepairRows, acceptanceRows);
+                lastRepairLoss->clear();
+                if (!lost.isEmpty())
+                    *lastRepairLoss = QStringLiteral(
+                        "EL INTENTO ANTERIOR ROMPIÓ CRITERIOS QUE YA PASABAN:\n- %1\n%2\n\n")
+                        .arg(lost.mid(0, 12).join(QStringLiteral("\n- ")),
+                             selected ? QStringLiteral("Se conservó porque en total cumple más. "
+                                                       "Recuperá esos criterios sin perder los nuevos.")
+                                      : QStringLiteral("Se descartó: los archivos volvieron al mejor intento. "
+                                                       "No repitas ese cambio."));
                 QVariantMap attemptScore{
                     {QStringLiteral("attempt"), *repairAttempts},
+                    {QStringLiteral("lostCriteria"), lost},
                     {QStringLiteral("score"), qScore},
                     {QStringLiteral("total"), qTotal},
                     {QStringLiteral("bestBefore"), previousBestScore},
@@ -26500,7 +26532,8 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 };
                 if (!scoreImproved)
                     attemptScore[QStringLiteral("reason")] =
-                        QStringLiteral("criteria_regressed_or_no_gain");
+                        lost.isEmpty() ? QStringLiteral("no_gain")
+                                       : QStringLiteral("criteria_regressed_without_net_gain");
                 else if (!candidateSnapshotReady)
                     attemptScore[QStringLiteral("reason")] =
                         QStringLiteral("best_artifact_snapshot_failed");
@@ -26530,8 +26563,11 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 repairAttemptScores->append(attemptScore);
                 QJsonObject repairEvent{
                     {QStringLiteral("attempt"), *repairAttempts},
-                    {QStringLiteral("score"), qScore},
-                    {QStringLiteral("total"), qTotal},
+                    // El puntaje del intento, no el del mejor (ya restaurado acá).
+                    {QStringLiteral("score"), attemptScore.value("score").toInt()},
+                    {QStringLiteral("total"), attemptScore.value("total").toInt()},
+                    {QStringLiteral("bestScore"), *bestRepairScore},
+                    {QStringLiteral("lostCriteria"), QJsonArray::fromStringList(lost)},
                     {QStringLiteral("selected"), selected},
                     {QStringLiteral("reason"), attemptScore.value("reason").toString()}
                 };
@@ -26636,7 +26672,7 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                     "MODO REPARACION BENCHMARK:\n"
                     "La implementacion anterior fallo criterios de aceptacion. "
                     "No reinicies desde cero: identifica la causa concreta del criterio fallido y ")
-                    + repairScope + QStringLiteral(
+                    + repairScope + *lastRepairLoss + QStringLiteral(
                     "PROTECCIÓN DE CRITERIOS: los criterios marcados PASS en el estado por tarea son "
                     "guardas de regresión. Conserva sus valores y hechos exactamente; edita sólo los "
                     "campos necesarios para los criterios FAIL. Después del cambio, verifica todos los "
@@ -26800,6 +26836,9 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             result["finalTotal"] = qTotal;
             result["repairAttempts"] = *repairAttempts;
             result["repairAttemptScores"] = *repairAttemptScores;
+            // Los tres números que hay que informar juntos; final == mejor.
+            result["firstPassScore"] = *firstPassScore;
+            result["bestRepairScore"] = *bestRepairScore;
             result["transportAfterEvaluation"] = transportAfterEvaluation;
             const bool invalidNoResponse = (*serverCrashed && !transportAfterEvaluation)
                 || (*timedOut && finalText.startsWith(QStringLiteral("[timeout]")));

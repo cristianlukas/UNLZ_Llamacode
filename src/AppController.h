@@ -1951,6 +1951,8 @@ public:
     static bool benchmarkHardTimeoutRemainsArmedForRepair(bool repairScheduled);
     static bool benchmarkRepairToolMayMutateForTest(const QString &toolName);
     static QString benchmarkRepairAcceptanceGuidanceForTest(const QVariantList &acceptanceRows);
+    static QStringList benchmarkLostCriteriaForTest(const QVariantList &bestRows,
+                                                    const QVariantList &candidateRows);
     static bool benchmarkRepairImprovesBestForTest(const QVariantList &bestRows,
                                                     const QVariantList &candidateRows);
     static QVariantMap benchmarkWorkspaceSnapshotForTest(const QString &workspace);

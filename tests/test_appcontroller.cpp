@@ -4501,6 +4501,22 @@ void AppControllerTests::benchmarkRepairRejectsRegressionsAndRestoresBestArtifac
     improvedRows[3] = improved;
     QVERIFY(AppController::benchmarkRepairImprovesBestForTest(bestRows, improvedRows));
     QVERIFY(!AppController::benchmarkRepairImprovesBestForTest(bestRows, bestRows));
+    QVERIFY(AppController::benchmarkLostCriteriaForTest(bestRows, improvedRows).isEmpty());
+
+    // Cambiar uno por otro no es mejora; ganar más de lo que se pierde, sí, y se dice qué se perdió.
+    QVariantList swapped = improvedRows;
+    swapped[0] = regressed;
+    QVERIFY(!AppController::benchmarkRepairImprovesBestForTest(bestRows, swapped));
+    QVariantList netBest = bestRows, netGain = swapped;
+    const QVariantMap fifth{{QStringLiteral("taskId"), QStringLiteral("q5")},
+                            {QStringLiteral("type"), QStringLiteral("grader:json")}};
+    QVariantMap fifthOk = fifth;
+    fifthOk[QStringLiteral("passed")] = true;
+    netBest << fifth;
+    netGain << fifthOk;
+    QVERIFY(AppController::benchmarkRepairImprovesBestForTest(netBest, netGain));
+    QCOMPARE(AppController::benchmarkLostCriteriaForTest(netBest, netGain),
+             QStringList{QStringLiteral("q1 · grader:json")});
 
     QTemporaryDir workspace;
     QVERIFY(workspace.isValid());
