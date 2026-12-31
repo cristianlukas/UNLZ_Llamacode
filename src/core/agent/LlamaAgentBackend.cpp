@@ -869,11 +869,18 @@ static int toolSchemaTokensOf(const QJsonArray &tools)
 {
     if (tools.isEmpty()) return 0;
 
-    // Qwen/llama.cpp templates expand OpenAI tool schemas into a verbose prompt
-    // block. A raw char/4 estimate is too optimistic for 4k contexts.
-    const int jsonChars = QString::fromUtf8(
+    // Medido con la plantilla y el tokenizador del servidor (31/12/2026): 80 tools
+    // (62.163 letras) son 17.348 tokens en Qwen3.8 y 16.088 en Gemma 4; 7 tools
+    // (4.535), 1.467 y 1.196. Antes se reservaban 28.657 para las 80 y con 36k de
+    // contexto se resumía en cada turno. Queda ~17 % de margen.
+    const qint64 jsonChars = QString::fromUtf8(
         QJsonDocument(tools).toJson(QJsonDocument::Compact)).size();
-    return ((jsonChars + 2) / 3) + (tools.size() * 96) + 256;
+    return int(jsonChars * 10 / 33) + int(tools.size()) * 16 + 256;
+}
+
+int LlamaAgentBackend::toolSchemaTokensForTest(const QJsonArray &tools)
+{
+    return toolSchemaTokensOf(tools);
 }
 
 int LlamaAgentBackend::estimateApiTokens() const
@@ -1636,7 +1643,10 @@ bool LlamaAgentBackend::planCompaction(int &head, int &keepFrom) const
         lastGroup += msgTokensOf(m);
         if (m.value(QStringLiteral("role")).toString() != QLatin1String("tool")) break;
     }
-    if (lastGroup <= target) tailBudget = qMax(tailBudget, lastGroup);
+    // Se mide contra el lugar que queda de verdad y no contra el tamaño buscado: con 80
+    // tools en 36k una lectura de 200 líneas se borraba antes de que el modelo la viera.
+    const int room = int((m_ctxLimit - outReserve / 2) / m_tokenScale) - toolsReserve - fixed;
+    if (lastGroup <= qMax(target, room)) tailBudget = qMax(tailBudget, lastGroup);
     int acc = 0; keepFrom = n;
     for (int i = n - 1; i >= head; --i) {
         acc += msgTokensOf(m_apiMessages[i].toObject());

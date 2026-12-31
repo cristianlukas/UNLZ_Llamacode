@@ -205,6 +205,7 @@ private slots:
     void promptOverflow400CompactsInsteadOfDroppingTools();
     void tokenScale_learnsFromServer();
     void denseTokenizer_compactsBeforeOverflowing();
+    void toolReserve_staysCloseToTheMeasuredSize();
     void compactionSummaryDisablesThinkingAndRetriesWhenCut();
     void quickSummaryReusesTheSentConversation();
     void compactionSummaryDropsUnsupportedFieldsOnReject();
@@ -2460,6 +2461,23 @@ void AgentWireTests::codeRequestDoesNotCloseWithoutSavedTests()
 
 // Un tokenizer que gasta más que chars/4 (código): el server informa el uso real y
 // rechaza lo que no entra. El turno tiene que terminar compactando, nunca con el 400.
+// Qwen3.8, el tokenizador más denso medido: 3,09 letras por token con 7 tools y
+// 3,58 con 80. La reserva tiene que cubrirlo sin pasarse de un 30 %.
+void AgentWireTests::toolReserve_staysCloseToTheMeasuredSize()
+{
+    const QJsonArray all = LlamaAgentBackend::toolSchemas();
+    QJsonArray few;
+    for (int i = 0; i < 7; ++i) few.append(all.at(i));
+    const auto chars = [](const QJsonArray &tools) {
+        return double(QString::fromUtf8(QJsonDocument(tools).toJson(QJsonDocument::Compact)).size());
+    };
+    QVERIFY(all.size() > 60);
+    QVERIFY(LlamaAgentBackend::toolSchemaTokensForTest(all) > chars(all) / 3.58);
+    QVERIFY(LlamaAgentBackend::toolSchemaTokensForTest(all) < chars(all) / 3.58 * 1.3);
+    QVERIFY(LlamaAgentBackend::toolSchemaTokensForTest(few) > chars(few) / 3.09);
+    QCOMPARE(LlamaAgentBackend::toolSchemaTokensForTest({}), 0);
+}
+
 void AgentWireTests::denseTokenizer_compactsBeforeOverflowing()
 {
     constexpr int kCtx = 36864, kFiles = 24;
@@ -2586,6 +2604,7 @@ static CompactionRun runWithCompaction(
             f.write(QStringLiteral("archivo %1, línea %2: contenido propio de esta línea %3\n")
                         .arg(i).arg(l).arg(i * 1000 + l * 7).toUtf8());
     }
+    QByteArray heldFile;
     int toolTurns = 0;
     QTcpServer server;
     if (!server.listen(QHostAddress::LocalHost, 0)) return run;
@@ -2640,6 +2659,7 @@ static CompactionRun runWithCompaction(
                     run.mostSummariesWithoutWrite = int(run.summaryBodies.size());
                     name = "write_file";
                     args = "{\\\"path\\\":\\\"nuevo.txt\\\",\\\"content\\\":\\\"hecho\\\"}";
+                    heldFile = QByteArray::number((toolTurns - 1) % 12);
                     toolTurns = 299;            // sigue la relectura de después del cambio
                 } else {
                     ++toolTurns;
@@ -2655,14 +2675,14 @@ static CompactionRun runWithCompaction(
                 send("200 OK", "text/event-stream",
                      "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"rf\","
                      "\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":"
-                     "\"{\\\"path\\\":\\\"f1.txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                     "\"{\\\"path\\\":\\\"f" + heldFile + ".txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
                      "data: [DONE]\n\n");
                 return;
             }
             if (reread)
                 run.readableAfterWrite = body.value(QStringLiteral("messages")).toArray().last()
                     .toObject().value(QStringLiteral("content")).toString()
-                    .contains(QStringLiteral("archivo 1, línea 3:"));
+                    .contains(QStringLiteral("archivo %1, línea 3:").arg(QString::fromLatin1(heldFile)));
             if (toolTurns < 12) {
                 const QByteArray n = QByteArray::number(toolTurns++);
                 send("200 OK", "text/event-stream",
@@ -2717,7 +2737,7 @@ void AgentWireTests::rereadsAfterCompactionAreHeldUntilAWrite()
     QVERIFY2(run.held >= 1, qPrintable(QString::number(run.turns)));
     QVERIFY2(run.readsBeforeWrite < 36, qPrintable(QString::number(run.readsBeforeWrite)));
     QVERIFY(run.mostSummariesWithoutWrite >= 1);
-    QVERIFY(run.readableAfterWrite);                         // el que se retuvo (f1), ya disponible
+    QVERIFY(run.readableAfterWrite);                         // el que se retuvo, ya disponible
 }
 
 // T52 v2: el resumen salía con 2048 tokens y sin decir si pensar; un modelo que razona
