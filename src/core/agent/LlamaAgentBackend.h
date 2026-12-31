@@ -263,6 +263,7 @@ public:
     // auto o haya Task auto-approve. Excepción: modo "super" (autonomía total). ON por
     // defecto. Es el mismo mecanismo que el gate de email_send.
     void setHitlDestructive(bool on) { m_hitlDestructive = on; }
+    void setShellNetworkIsolation(bool on) { m_shellNetworkIsolation = on; }
     // Juez de decisión (Mica, /v1/systemone): segunda opinión que sólo AGREGA
     // aprobaciones a acciones que el guardrail fijo dejó pasar. Vacío = apagado.
     void setDecisionJudgeUrl(const QString &url) { m_decisionJudgeUrl = url.trimmed(); }
@@ -993,6 +994,9 @@ private:
     QVariantList m_webProviders;     // proveedores web externos opt-in
     HarnessSkillsModule m_skillPolicy; // ausente = todas las skills portables
     bool         m_mailAutoSend = false; // permitir email_send sin aprobación
+    bool         m_shellNetworkIsolation = true;   // ver ShellNetwork
+    bool         m_execWithoutNetwork = false;     // la tool que se despacha va sin red
+    QSet<QString> m_networkApprovedCommands;       // aprobados por el usuario en esta sesión
     bool         m_hitlDestructive = true; // guardrail Zero-Autonomy (ver setHitlDestructive)
     QString      m_decisionJudgeUrl;       // ver setDecisionJudgeUrl
     QVariantList m_mcpTools;         // cache de tool-defs MCP del worker {server,name,description,schema}

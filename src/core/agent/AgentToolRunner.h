@@ -26,6 +26,8 @@ class AgentToolRunner : public QObject
 {
     Q_OBJECT
 public:
+    // Argumento interno de run_shell que pone el host: correr sin red.
+    static constexpr QLatin1String kIsolateNetworkArg{"_lc_no_network"};
     explicit AgentToolRunner(QObject *parent = nullptr);
     ~AgentToolRunner() override;
 
@@ -229,6 +231,7 @@ private:
                              const QString &cwd, bool *ok);
 
     // Estado del run_shell async en curso (uno a la vez; el loop es secuencial).
+    bool        m_shellIsolated = false;
     QProcess   *m_shellProc = nullptr;
     QTimer     *m_shellTimer = nullptr;
     QString     m_shellCallId;

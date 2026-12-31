@@ -4,6 +4,7 @@
 #include "ReasoningWire.h"
 #include "DecisionJudge.h"
 #include "OutboundGuard.h"
+#include "ShellNetwork.h"
 #include "AgentToolRunner.h"
 #include "ContextPreflight.h"
 #include "ContextIndex.h"
@@ -6612,6 +6613,15 @@ void LlamaAgentBackend::processPendingCalls()
     QString outboundReason;
     if (m_hitlDestructive && m_approvalMode != QLatin1String("super"))
         outboundReason = OutboundGuard::approvalReason(guardName, guardArgs, userWrittenTexts());
+    // Código local sin aprobación: corre sin red. Si la pide, decide el usuario, y
+    // lo que aprueba una vez no se vuelve a preguntar en la sesión.
+    const QString localCommand = args.value(QStringLiteral("command")).toString();
+    const bool isolatesShell = name == QLatin1String("run_shell") && m_shellNetworkIsolation
+        && m_approvalMode != QLatin1String("super") && ShellNetwork::available()
+        && !m_networkApprovedCommands.contains(localCommand);
+    if (isolatesShell && outboundReason.isEmpty())
+        outboundReason = ShellNetwork::approvalReason(
+            localCommand, args.value(QStringLiteral("network")).toBool());
     if (!outboundReason.isEmpty())
         emit logAppended(QStringLiteral("[guardrail] '%1': %2 → aprobación requerida\n")
                              .arg(name, outboundReason));
@@ -6644,6 +6654,7 @@ void LlamaAgentBackend::processPendingCalls()
         && !mcpApprovalGated
         && (autoAll || autoRead || always || emailAuto)) {
         emit logAppended(QStringLiteral("[tool] auto-approving %1\n").arg(name));
+        m_execWithoutNetwork = isolatesShell && ShellNetwork::inspect(localCommand).runsLocalCode;
         approveAndContinue(call.value(QStringLiteral("id")).toString(), QStringLiteral("once"));
         return;
     }
@@ -6991,9 +7002,17 @@ void LlamaAgentBackend::approveAndContinue(const QString &id, const QString &res
         QStringLiteral("tool.start"), m_sessionId, m_cwd, m_correlationId,
         id, name, argStr, AgentLifecycle::changedPathsFromToolInput(
             name, QJsonDocument::fromJson(argStr.toUtf8()).object())));
+    QString workerArgs = argStr;
+    if (name == QLatin1String("run_shell")) {
+        QJsonObject shellArgs = QJsonDocument::fromJson(argStr.toUtf8()).object();
+        // Lo decide el host; el modelo no puede mandar este campo.
+        shellArgs.insert(AgentToolRunner::kIsolateNetworkArg, m_execWithoutNetwork);
+        workerArgs = QString::fromUtf8(QJsonDocument(shellArgs).toJson(QJsonDocument::Compact));
+    }
+    m_execWithoutNetwork = false;
     QMetaObject::invokeMethod(m_worker, "executeTool", Qt::QueuedConnection,
                               Q_ARG(QString, id), Q_ARG(QString, name),
-                              Q_ARG(QString, argStr), Q_ARG(QString, m_cwd));
+                              Q_ARG(QString, workerArgs), Q_ARG(QString, m_cwd));
 }
 
 void LlamaAgentBackend::resyncContextAfterMutation(const QString &reason,
@@ -8090,6 +8109,8 @@ void LlamaAgentBackend::launchSub(const QJsonObject &call)
     // Propagar el guardrail: en modo super el agente principal ya no gatea nada,
     // así que tampoco lo imponemos al sub-árbol (autonomía total, coherente).
     sub->setHitlDestructive(m_hitlDestructive && m_approvalMode != QLatin1String("super"));
+    sub->setShellNetworkIsolation(m_shellNetworkIsolation
+                                  && m_approvalMode != QLatin1String("super"));
     connect(sub, &SubAgentRunner::finished, this, &LlamaAgentBackend::onSubFinished);
     connect(sub, &SubAgentRunner::progressed, this, &LlamaAgentBackend::onSubProgress);
     m_subs.insert(id, sub);
@@ -8794,6 +8815,14 @@ void LlamaAgentBackend::approveTool(const QString &id, bool always)
         }
     }
     if (id != m_awaitId) return;
+    {
+        const QJsonObject fn = m_awaitCall.value(QStringLiteral("function")).toObject();
+        if (fn.value(QStringLiteral("name")).toString() == QLatin1String("run_shell"))
+            m_networkApprovedCommands.insert(
+                QJsonDocument::fromJson(toolArgumentsToString(
+                    fn.value(QStringLiteral("arguments"))).toUtf8())
+                    .object().value(QStringLiteral("command")).toString());
+    }
     if (always) m_alwaysAllowed.insert(toolKind(
         m_awaitCall.value(QStringLiteral("function")).toObject()
             .value(QStringLiteral("name")).toString()));
@@ -9410,6 +9439,9 @@ QJsonArray LlamaAgentBackend::toolSchemas()
            QJsonObject{
                {QStringLiteral("command"), strProp(QStringLiteral("Comando a ejecutar."))},
                {QStringLiteral("timeout_s"), intProp(QStringLiteral("Timeout en segundos (default 120, máx 1800)."))},
+               {QStringLiteral("network"), QJsonObject{
+                   {QStringLiteral("type"), QStringLiteral("boolean")},
+                   {QStringLiteral("description"), QStringLiteral("true sólo si un programa necesita internet o servicios ya abiertos; puede pedir aprobación.")}}},
                {QStringLiteral("changed_paths"), QJsonObject{
                    {QStringLiteral("type"), QStringLiteral("array")},
                    {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
@@ -11208,6 +11240,7 @@ void LlamaAgentBackend::newSession()
     m_desktopLaunchApps.clear();
     m_desktopLaunchTargets.clear();
     m_pendingDesktopLaunchTargets.clear();
+    m_networkApprovedCommands.clear();
     ensureSession();        // crea sesión nueva + system prompt + persiste
     // La sesión que se acaba de dejar, si nunca tuvo mensajes, no queda en el panel.
     pruneEmptySessions(m_sessionId);
@@ -11357,6 +11390,7 @@ void LlamaAgentBackend::copyRuntimeConfigurationTo(LlamaAgentBackend *runtime) c
     runtime->m_webProviders = m_webProviders;
     runtime->m_mailAutoSend = m_mailAutoSend;
     runtime->m_hitlDestructive = m_hitlDestructive;
+    runtime->m_shellNetworkIsolation = m_shellNetworkIsolation;
     runtime->m_decisionJudgeUrl = m_decisionJudgeUrl;
     runtime->m_regressionGateEnabled = m_regressionGateEnabled;
     runtime->m_requestReviewEnabled = m_requestReviewEnabled;

@@ -10,6 +10,7 @@
 #include "core/assistant/ProactiveGoogleSources.h"
 #include "core/assistant/ProactiveLocalSources.h"
 #include "core/assistant/ProactiveAlertPolicy.h"
+#include "core/agent/ShellNetwork.h"
 #include "core/assistant/ProactiveResponseValidator.h"
 #include "core/agent/BrowserTeach.h"
 #include "core/agent/PortableSkillStore.h"
@@ -2276,6 +2277,7 @@ AppController::AppController(QObject *parent) : QObject(parent)
     m_agentAuxiliaryKey = s.value(QStringLiteral("agent/auxiliaryKey")).toString();
     m_mailAutoSend      = s.value(QStringLiteral("agent/mailAutoSend"), false).toBool();
     m_hitlDestructive   = s.value(QStringLiteral("agent/hitlDestructive"), true).toBool();
+    m_shellNetworkIsolation = s.value(QStringLiteral("agent/shellNetworkIsolation"), true).toBool();
     m_desktopIndicatorVisible = s.value(QStringLiteral("agent/desktopIndicatorVisible"), true).toBool();
     m_autoStartAgentOnLaunch = s.value(QStringLiteral("agent/autoStartOnLaunch"), false).toBool();
     m_backgroundAgentEnabled = s.value(QStringLiteral("agent/backgroundEnabled"), false).toBool();
@@ -7068,6 +7070,7 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
         cb->setWebProviders(webProviderConfigs());
         cb->setMailAutoSend(m_mailAutoSend);
         cb->setHitlDestructive(m_hitlDestructive);
+        cb->setShellNetworkIsolation(m_shellNetworkIsolation);
         cb->setDecisionJudgeUrl(decisionJudgeUrl());
         cb->setRegressionGateEnabled(
             readSetting(QStringLiteral("agent/regressionGate"), true).toBool());
@@ -15292,6 +15295,21 @@ void AppController::disconnectGoogleWorkspace()
             emit googleWorkspaceChanged();
         }
     }
+}
+
+void AppController::setShellNetworkIsolation(bool on)
+{
+    if (on == m_shellNetworkIsolation) return;
+    m_shellNetworkIsolation = on;
+    writeSetting(QStringLiteral("agent/shellNetworkIsolation"), on);
+    if (LlamaAgentBackend *cb = qobject_cast<LlamaAgentBackend *>(m_agentBackend))
+        cb->setShellNetworkIsolation(on);
+    emit shellNetworkIsolationChanged();
+}
+
+bool AppController::shellNetworkIsolationAvailable() const
+{
+    return ShellNetwork::available();
 }
 
 void AppController::setHitlDestructive(bool on)

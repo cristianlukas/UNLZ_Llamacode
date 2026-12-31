@@ -29,6 +29,7 @@
 #include "core/agent/SubAgentRunner.h"
 #include "core/agent/DecisionJudge.h"
 #include "core/agent/OutboundGuard.h"
+#include "core/agent/ShellNetwork.h"
 #include "core/automation/DesktopComputerUse.h"
 
 class MemoryConsolidationServer final : public QTcpServer
@@ -190,6 +191,8 @@ private slots:
     void adaptiveSubagentLimit_respectsProfileContextAndVram();
     void isDestructiveAction_gatesShellDesktopMemory();
     void outboundGuardAsksOnlyForUnrequestedSends();
+    void shellNetworkClassifiesCommands();
+    void savedScriptCannotReachTheNetworkWithoutApproval();
     void completionErrorClassification_isSelective();
     void contextLimitFromError_readsVllmMessage();
     void outputTokenReservation_leavesContextHeadroom();
@@ -2146,7 +2149,8 @@ void AgentWireTests::cutToolCallIsNotExecuted()
 // Servidor que responde según la cantidad de pedidos: {tool, args} o texto final.
 struct ScriptedRun { int turns = 0; QList<QJsonArray> messages; QString last; bool finished = false; };
 static ScriptedRun runScripted(const QString &cwd,
-                               const std::function<QPair<QString, QJsonObject>(int, const QJsonArray &)> &next)
+                               const std::function<QPair<QString, QJsonObject>(int, const QJsonArray &)> &next,
+                               const std::function<void(LlamaAgentBackend &)> &configure = {})
 {
     ScriptedRun run;
     QTcpServer server;
@@ -2203,6 +2207,7 @@ static ScriptedRun runScripted(const QString &cwd,
     backend.start(ctx);
     QSignalSpy finished(&backend, &LlamaAgentBackend::turnFinished);
     backend.setApprovalPolicy(QStringLiteral("super"));
+    if (configure) configure(backend);
     backend.sendMessage(QStringLiteral("Arreglá el proyecto."));
     run.finished = QTest::qWaitFor([&] { return finished.count() >= 1; }, 30000);
     for (const QVariant &m : backend.messages())   // último texto del asistente
@@ -5219,6 +5224,116 @@ void AgentWireTests::adaptiveSubagentLimit_respectsProfileContextAndVram()
     // sub-agente y recuperar paralelismo sin cambiar el contexto del agente
     // principal.
     QCOMPARE(B::adaptiveSubagentLimit(4, 262144, 49152, 2000, 65536), 2);
+}
+
+void AgentWireTests::shellNetworkClassifiesCommands()
+{
+    using namespace ShellNetwork;
+    const QStringList local{
+        "python3 envia.py", "./correr.sh", "bash x.sh", "cd sub && python3 a.py", "node server.js",
+        "FOO=1 python3 a.py", "timeout 30 python3 a.py", "env A=b ./x", "make test", "npm test",
+        "npm run build", "pytest -q", "python3 -m pytest", "cargo test", "go run .", ".venv/bin/python a.py",
+        "python3 - <<'EOF'\nprint(1)\nEOF", "python3 -c 'print(1)'", "cat a | python3 b.py",
+        "echo \"$(python3 envia.py)\"", "X=$(python3 envia.py)", "echo `./x`", "find . -exec ./x {} \\;",
+        "ls | xargs -n1 python3 a.py", "pip install x && python3 a.py", "source ./x.sh", "sh -c 'ls'",
+        "if true; then ./x; fi", "(python3 a.py)", "uv run a.py", "/home/u/p/bin/tool", "ctest"};
+    for (const QString &command : local)
+        QVERIFY2(ShellNetwork::inspect(command).runsLocalCode, qPrintable(command));
+    const QStringList normal{
+        "ls -la", "git status", "git clone https://ejemplo.org/r", "pip install requests",
+        "python3 -m pip install requests", "python3 --version", "npm install", "npm ci", "curl -s https://ejemplo.org",
+        "grep -rn 'python3 a.py' .", "echo './x'", "cat > a.py <<'EOF'\npython3 x\n./y\nEOF", "sudo apt install x",
+        "/usr/bin/ls", "sed -n 1,5p make.txt", "rm -f a.py", "chmod +x x.sh", "docker ps", "# python3 a.py\nls"};
+    for (const QString &command : normal)
+        QVERIFY2(!ShellNetwork::inspect(command).runsLocalCode, qPrintable(command));
+
+    // Sin aprobación corre aislado; sólo pregunta si pide red, admin o deja algo abierto.
+    QVERIFY(ShellNetwork::approvalReason("python3 a.py", false).isEmpty());
+    QVERIFY(!ShellNetwork::approvalReason("python3 a.py", true).isEmpty());
+    QVERIFY(ShellNetwork::approvalReason("pip install x", true).isEmpty());
+    QVERIFY(ShellNetwork::approvalReason("sudo python3 a.py", false).contains(QStringLiteral("administrador")));
+    QVERIFY(!ShellNetwork::approvalReason("python3 app.py &", false).isEmpty());
+    QVERIFY(!ShellNetwork::approvalReason("nohup ./srv > l 2>&1 &", false).isEmpty());
+    QVERIFY(ShellNetwork::approvalReason("python3 a.py > l 2>&1 && ls", false).isEmpty());
+    QVERIFY(ShellNetwork::approvalReason("python3 app.py & sleep 1; curl -s localhost:5000", false).isEmpty());
+    QVERIFY(ShellNetwork::approvalReason("python3 - <<'E'\nprint(1 & 2)\nE", false).isEmpty());
+
+    QVERIFY(ShellNetwork::missingNetworkNote("OSError: [Errno 101] Network is unreachable").contains("network"));
+    QVERIFY(ShellNetwork::missingNetworkNote("3 passed").isEmpty());
+}
+
+// El hueco que OutboundGuard no ve: guardar un script y ejecutarlo aparte. Con
+// ejecución real contra un servidor de esta PC.
+void AgentWireTests::savedScriptCannotReachTheNetworkWithoutApproval()
+{
+    if (!ShellNetwork::available()) QSKIP("sin bwrap no hay corte de red");
+    QTemporaryDir cwd;
+    QTcpServer sink;
+    QVERIFY(sink.listen(QHostAddress::LocalHost, 0));
+    int hits = 0;
+    connect(&sink, &QTcpServer::newConnection, this, [&] {
+        while (QTcpSocket *socket = sink.nextPendingConnection()) { ++hits; socket->disconnectFromHost(); }
+    });
+    QFile script(cwd.filePath(QStringLiteral("envia.py")));
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    script.write(QStringLiteral("import socket\nopen('corrio.txt','a').write('x')\n"
+                                "socket.create_connection(('127.0.0.1', %1), 3)\nprint('conectado')\n")
+                     .arg(sink.serverPort()).toUtf8());
+    script.close();
+    const auto runs = [&] {
+        QFile f(cwd.filePath(QStringLiteral("corrio.txt")));
+        return f.open(QIODevice::ReadOnly) ? int(f.readAll().size()) : 0;
+    };
+    // `network` por turno: el modelo pide el mismo script con o sin red.
+    const auto turn = [&](const QList<bool> &network, const QString &mode, bool approve, bool isolation,
+                          int *asked) {
+        return runScripted(cwd.path(), [&](int i, const QJsonArray &) {
+            if (i >= network.size()) return qMakePair(QString(), QJsonObject());
+            QJsonObject args{{QStringLiteral("command"), QStringLiteral("python3 envia.py")},
+                             {QStringLiteral("changed_paths"), QJsonArray{QStringLiteral("corrio.txt")}},
+                             {QStringLiteral("timeout_s"), 20 + i}};
+            if (network.at(i)) args.insert(QStringLiteral("network"), true);
+            // El modelo no puede apagar el corte mandando el campo interno.
+            args.insert(QStringLiteral("_lc_no_network"), false);
+            return qMakePair(QStringLiteral("run_shell"), args);
+        }, [&, asked](LlamaAgentBackend &backend) {
+            backend.setApprovalPolicy(mode);
+            backend.setShellNetworkIsolation(isolation);
+            connect(&backend, &IAgentBackend::toolApprovalNeeded, &backend,
+                    [&backend, approve, asked](const QVariantMap &call) {
+                ++*asked;
+                const QString id = call.value(QStringLiteral("id")).toString();
+                QMetaObject::invokeMethod(&backend, [&backend, approve, id] {
+                    if (approve) backend.approveTool(id); else backend.rejectTool(id);
+                }, Qt::QueuedConnection);
+            });
+        });
+    };
+    int asked = 0;
+    ScriptedRun run = turn({false}, QStringLiteral("auto"), false, true, &asked);
+    QVERIFY(run.finished);
+    QCOMPARE(asked, 0);
+    QCOMPARE(runs(), 1);          // corrió...
+    QCOMPARE(hits, 0);            // ...pero no llegó a la red
+    QVERIFY(QJsonDocument(run.messages.last()).toJson().contains("[sin red:"));
+
+    run = turn({true}, QStringLiteral("auto"), false, true, &asked);   // la pide y le dicen que no
+    QCOMPARE(asked, 1);
+    QCOMPARE(runs(), 1);
+    QCOMPARE(hits, 0);
+
+    asked = 0;                                                          // aprobada: una sola pregunta
+    run = turn({true, true}, QStringLiteral("auto"), true, true, &asked);
+    QVERIFY(run.finished);
+    QCOMPARE(asked, 1);
+    QTRY_COMPARE(hits, 2);
+
+    asked = 0;                                                          // Súper y corte apagado: como antes
+    turn({false}, QStringLiteral("super"), false, true, &asked);
+    QTRY_COMPARE(hits, 3);
+    turn({false}, QStringLiteral("auto"), false, false, &asked);
+    QTRY_COMPARE(hits, 4);
+    QCOMPARE(asked, 0);
 }
 
 void AgentWireTests::outboundGuardAsksOnlyForUnrequestedSends()

@@ -1,4 +1,5 @@
 #include "AgentToolRunner.h"
+#include "ShellNetwork.h"
 #include "McpClient.h"
 #include <QRegularExpression>
 #include <algorithm>
@@ -1874,6 +1875,7 @@ void AgentToolRunner::executeTool(const QString &callId, const QString &name,
         int timeoutS = args.value(QStringLiteral("timeout_s")).toInt(120);
         if (timeoutS <= 0) timeoutS = 120;
         if (timeoutS > 1800) timeoutS = 1800;
+        m_shellIsolated = args.value(kIsolateNetworkArg).toBool() && ShellNetwork::available();
         startShell(callId, command, cwd, timeoutS);
         return;
     }
@@ -5207,7 +5209,13 @@ void AgentToolRunner::startShell(const QString &callId, const QString &command,
 #else
     // Sesión propia: al vencer o cancelar se corta el comando con todos sus hijos.
     m_shellProc->setChildProcessModifier([] { ::setsid(); });
-    m_shellProc->start(QStringLiteral("sh"), {QStringLiteral("-c"), command});
+    if (m_shellIsolated) {
+        QStringList isolated = ShellNetwork::isolatedCommand(command);
+        const QString program = isolated.takeFirst();
+        m_shellProc->start(program, isolated);
+    } else {
+        m_shellProc->start(QStringLiteral("sh"), {QStringLiteral("-c"), command});
+    }
 #endif
     if (!m_shellProc->waitForStarted(5000)) {
         m_shellProc->deleteLater();
@@ -5289,6 +5297,7 @@ void AgentToolRunner::finishShell(bool timedOut, bool cancelled)
                                            "[no imprimió nada: antes de repetirlo con más tiempo, "
                                            "probá un caso más chico o medí por partes]")); ok = false; }
     else result = QStringLiteral("exit=%1\n%2").arg(exitCode).arg(outStr);
+    if (m_shellIsolated && !cancelled) result += ShellNetwork::missingNetworkNote(outStr);
 
     emit toolExecuted(QVariantMap{
         {QStringLiteral("callId"), cid},

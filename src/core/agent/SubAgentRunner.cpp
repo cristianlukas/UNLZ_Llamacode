@@ -1,5 +1,6 @@
 #include "SubAgentRunner.h"
 #include "OutboundGuard.h"
+#include "ShellNetwork.h"
 #include "AgentToolRunner.h"
 #include "LlamaAgentBackend.h"   // toolSchemas() (built-in)
 #include "ReasoningWire.h"
@@ -323,7 +324,11 @@ bool SubAgentRunner::dispatchCall(const QJsonObject &call)
         QJsonParseError perr;
         const QJsonObject args =
             QJsonDocument::fromJson(argStr.toUtf8(), &perr).object();
-        const QString outbound = OutboundGuard::approvalReason(name, args, {});
+        QString outbound = OutboundGuard::approvalReason(name, args, {});
+        if (outbound.isEmpty() && m_shellNetworkIsolation && name == QLatin1String("run_shell")
+            && ShellNetwork::available())
+            outbound = ShellNetwork::approvalReason(args.value(QStringLiteral("command")).toString(),
+                                                    args.value(QStringLiteral("network")).toBool());
         if (!outbound.isEmpty()) {
             emit progressed(m_id, QStringLiteral("⛔ %1 (bloqueada: envía datos afuera)").arg(name));
             m_messages.append(QJsonObject{
@@ -350,9 +355,18 @@ bool SubAgentRunner::dispatchCall(const QJsonObject &call)
 
     emit progressed(m_id, QStringLiteral("🔧 %1").arg(name));
     m_execCallId = id;
+    QString workerArgs = argStr;
+    if (name == QLatin1String("run_shell")) {
+        QJsonObject shellArgs = QJsonDocument::fromJson(argStr.toUtf8()).object();
+        const QString command = shellArgs.value(QStringLiteral("command")).toString();
+        shellArgs.insert(AgentToolRunner::kIsolateNetworkArg,
+                         m_shellNetworkIsolation && ShellNetwork::available()
+                             && ShellNetwork::inspect(command).runsLocalCode);
+        workerArgs = QString::fromUtf8(QJsonDocument(shellArgs).toJson(QJsonDocument::Compact));
+    }
     QMetaObject::invokeMethod(m_worker, "executeTool", Qt::QueuedConnection,
                               Q_ARG(QString, id), Q_ARG(QString, name),
-                              Q_ARG(QString, argStr), Q_ARG(QString, m_cwd));
+                              Q_ARG(QString, workerArgs), Q_ARG(QString, m_cwd));
     return true;
 }
 

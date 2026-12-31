@@ -527,6 +527,27 @@ ColumnLayout {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "Programas del agente sin red"; color: Theme.textPrimary; font.pixelSize: 13 }
+                    Text {
+                        text: App.shellNetworkIsolationAvailable
+                            ? "Los scripts y programas que el agente ejecuta sin preguntarte corren sin internet. Si necesitan conexión, te pide aprobación. No aplica en Super Agente."
+                            : "No disponible en este sistema: hace falta Linux con bubblewrap (bwrap)."
+                        color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                    }
+                }
+                LcSwitch {
+                    enabled: App.shellNetworkIsolationAvailable
+                    checked: App.shellNetworkIsolation && App.shellNetworkIsolationAvailable
+                    onToggled: App.shellNetworkIsolation = checked
+                }
+            }
+
             // ── Harness modular ──
             // La lógica vive en LcHarnessEditor (componente
             // testeable): acá sólo se cablea con App. Ver

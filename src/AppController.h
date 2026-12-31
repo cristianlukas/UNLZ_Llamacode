@@ -289,6 +289,8 @@ class AppController : public QObject
     Q_PROPERTY(bool googleWorkspaceEventCreateEnabled READ googleWorkspaceEventCreateEnabled NOTIFY googleWorkspaceChanged)
     Q_PROPERTY(bool googleWorkspaceBusy READ googleWorkspaceBusy NOTIFY googleWorkspaceChanged)
     Q_PROPERTY(bool googleWorkspaceCanRemember READ googleWorkspaceCanRemember CONSTANT)
+    Q_PROPERTY(bool shellNetworkIsolation READ shellNetworkIsolation WRITE setShellNetworkIsolation NOTIFY shellNetworkIsolationChanged)
+    Q_PROPERTY(bool shellNetworkIsolationAvailable READ shellNetworkIsolationAvailable CONSTANT)
     Q_PROPERTY(bool hitlDestructive READ hitlDestructive WRITE setHitlDestructive NOTIFY hitlDestructiveChanged)
     Q_PROPERTY(bool desktopIndicatorVisible READ desktopIndicatorVisible WRITE setDesktopIndicatorVisible NOTIFY desktopIndicatorChanged)
     Q_PROPERTY(bool desktopAgentActive READ desktopAgentActive NOTIFY desktopIndicatorChanged)
@@ -1399,6 +1401,9 @@ public:
     Q_INVOKABLE void disconnectGoogleWorkspace();
     bool hitlDestructive() const { return m_hitlDestructive; }
     void setHitlDestructive(bool on);
+    bool shellNetworkIsolation() const { return m_shellNetworkIsolation; }
+    void setShellNetworkIsolation(bool on);
+    bool shellNetworkIsolationAvailable() const;
     bool desktopIndicatorVisible() const { return m_desktopIndicatorVisible; }
     void setDesktopIndicatorVisible(bool on);
     bool desktopAgentActive() const { return m_desktopAgentActive; }
@@ -2063,6 +2068,7 @@ signals:
     void proactiveNotificationRequested(const QString &title, const QString &message);
     void mutedAlertTopicsChanged();
     void hitlDestructiveChanged();
+    void shellNetworkIsolationChanged();
     void desktopIndicatorChanged();
     void autoStartAgentOnLaunchChanged();
     void backgroundAgentChanged();
@@ -2760,6 +2766,7 @@ private:
     QString m_googleRefreshToken;                // memoria o keyring/DPAPI
     QStringList m_googleGrantedScopes;
     bool m_googleWorkspaceKeepCredentialsOnAuthFailure = false;
+    bool        m_shellNetworkIsolation = true;  // código local sin red salvo aprobación
     bool        m_hitlDestructive = true;        // guardrail Zero-Autonomy (destructivas → aprobación salvo super)
     bool        m_desktopIndicatorVisible = true;
     bool        m_desktopAgentActive = false;
