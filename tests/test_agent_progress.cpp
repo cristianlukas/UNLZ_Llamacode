@@ -16,6 +16,8 @@ private slots:
     void editingManyExistingFilesIsNotARenameLoop();
     void repeatedEditsToSameFileCanMakeProgress();
     void repeatedIdenticalWriteToSameFileIsNotProgress();
+    void unchangedWritesInOneResponseCountOnce();
+    void rescueGivesOneMoreRoundNotAnotherReplan();
     void repeatedIdenticalFailureCostsDouble();
     void sameContentUnderNewNameIsNotProgress();
     void renameLoopStopsAtDistinctWriteCeiling();
@@ -173,6 +175,42 @@ void AgentProgressTests::repeatedIdenticalWriteToSameFileIsNotProgress()
     const auto repeated = g.record("write_file", args, true, "escrito", true);
     QVERIFY(!repeated.progress);
     QVERIFY(repeated.stagnant > 0);
+}
+
+// T53 v2: cinco archivos reescritos iguales en una sola respuesta gastaron todo el margen
+// y el turno se cortó. Es un paso sin avance, no cinco.
+void AgentProgressTests::unchangedWritesInOneResponseCountOnce()
+{
+    AgentProgressGovernor g({8, 16, 3, 4});
+    const auto writeAll = [&] {
+        AgentProgressGovernor::Decision last;
+        g.beginBatch();
+        for (const char *f : {"a", "b", "c", "d", "e"})
+            last = g.record("write_file", QStringLiteral(R"({"path":"%1.py","content":"x"})")
+                                              .arg(QLatin1String(f)),
+                            true, "[sin cambios]", true, false, false, true);
+        return last;
+    };
+    const auto first = writeAll();
+    QVERIFY(!first.progress);                 // tampoco la primera vez: no cambió nada
+    QCOMPARE(first.stagnant, 1);
+    QCOMPARE(first.action, AgentProgressGovernor::Continue);
+    QCOMPARE(writeAll().stagnant, 2);
+    QCOMPARE(writeAll().stagnant, 0);         // replanteo: repetirlo sí es un bucle
+}
+
+void AgentProgressTests::rescueGivesOneMoreRoundNotAnotherReplan()
+{
+    AgentProgressGovernor g({8, 16, 3, 4});
+    const auto read = [&] {
+        g.beginBatch();
+        return g.record("read_file", R"({"path":"a.py"})", true, "igual", false).action;
+    };
+    int turns = 1;
+    while (read() != AgentProgressGovernor::Stop) QVERIFY(++turns < 30);
+    g.grantRescue();
+    for (int i = 0; i < 3; ++i) QCOMPARE(read(), AgentProgressGovernor::Continue);
+    QCOMPARE(read(), AgentProgressGovernor::Stop);
 }
 
 // El bucle clasico: list_dir ".." rechazado una y otra vez. Cada repeticion

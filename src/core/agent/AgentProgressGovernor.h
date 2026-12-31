@@ -44,14 +44,18 @@ public:
     void reset(const QString &objective = QString());
     // Empieza una respuesta nueva del modelo. Las lecturas repetidas que trae en una
     // misma tanda cuentan como UN paso sin avance: releer cuatro archivos juntos
-    // antes de editar no son cuatro vueltas del bucle.
+    // antes de editar no son cuatro vueltas del bucle. Lo mismo las escrituras que
+    // dejaron el archivo como estaba.
     void beginBatch() { m_inBatch = true; m_batchReadCounted = false; }
     // contextLost: la lectura repite algo ya leído que se fue de la conversación
     // (poda o compactación). Releerlo es necesario, así que no suma ni resta; con
     // tope por archivo entre escrituras, para que compactar y releer no sea infinito.
     Decision record(const QString &tool, const QString &arguments,
                     bool ok, const QString &result, bool isWrite, bool contextLost = false,
-                    bool createsFile = true);
+                    bool createsFile = true, bool unchangedWrite = false);
+    // El turno sigue después de sacar el bucle de la conversación: margen para otro
+    // intento, sin borrar lo que ya se vio ni regalar otro replanteo.
+    void grantRescue();
 
     static QString semanticKey(const QString &tool, const QString &arguments);
 

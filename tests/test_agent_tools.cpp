@@ -172,6 +172,8 @@ private slots:
     void readOnly_blocksMutationButAllowsRead();
     void editFile_missingFails();
     void editFile_whitespaceNearMissExplains();
+    void editFile_showsTheClosestRealBlock();
+    void writesThatChangeNothingSaySo();
     void editFile_rejectsDuplicatedIndent();
     void parseErrorExplainsChunking();
     void grep_findsMatch();
@@ -640,6 +642,48 @@ void AgentToolsTests::editFile_whitespaceNearMissExplains()
     QVERIFY(!e.value("ok").toBool());
     const QString result = e.value("result").toString();
     QVERIFY(result.contains("ignoran espacios") || result.contains("indentación"));
+    // Muestra el texto real y su línea: corregir la edición no exige releer el archivo.
+    QVERIFY2(result.contains("if (ok) {\n    return 1;\n}\n]"), qPrintable(result));
+    QVERIFY(result.contains(QStringLiteral("línea 1")));
+}
+
+void AgentToolsTests::editFile_showsTheClosestRealBlock()
+{
+    call("write_file", {{"path", "near.py"}, {"content",
+        "import os\n\ndef f(a):\n    total = a + 1\n    return total\n\ndef g():\n    return 2\n"}});
+    const auto edit = [this](const char *old) {
+        const QVariantMap e = call("edit_file", {{"path", "near.py"}, {"old_string", old},
+                                                 {"new_string", "x"}});
+        return qMakePair(e.value("ok").toBool(), e.value("result").toString());
+    };
+    // Una línea recordada mal: devuelve las tres reales.
+    const auto near = edit("def f(a):\n    total = a + 2\n    return total");
+    QVERIFY(!near.first);
+    QVERIFY2(near.second.contains("def f(a):\n    total = a + 1\n    return total\n]"),
+             qPrintable(near.second));
+    QVERIFY(near.second.contains(QStringLiteral("línea 3")));
+    // Sin candidato claro no adivina.
+    const auto none = edit("class Z:\n    pass\n    return 9");
+    QVERIFY(!none.first);
+    QVERIFY(!none.second.contains(QStringLiteral("muy parecido")));
+}
+
+void AgentToolsTests::writesThatChangeNothingSaySo()
+{
+    const QJsonObject args{{"path", "same.py"}, {"content", "x = 1\n"}};
+    const QVariantMap first = call("write_file", args);
+    QVERIFY(first.value("isWrite").toBool());
+    QVERIFY(first.value("result").toString().contains("escrito"));
+    for (const QVariantMap &r : {call("write_file", args),
+                                 call("edit_file", {{"path", "same.py"}, {"old_string", "x = 1"},
+                                                    {"new_string", "x = 1"}})}) {
+        QVERIFY(r.value("ok").toBool());
+        QVERIFY(r.value("unchangedWrite").toBool());
+        QVERIFY(!r.value("isWrite").toBool());        // no cuenta como cambio del proyecto
+        QVERIFY(r.value("result").toString().contains("sin cambios"));
+    }
+    QVERIFY(call("write_file", {{"path", "same.py"}, {"content", "x = 2\n"}})
+                .value("isWrite").toBool());
 }
 
 // Luna y Glimmer (T52) rompieron el archivo así: "agregaban" una sangría que ya estaba.

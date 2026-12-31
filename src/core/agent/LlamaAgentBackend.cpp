@@ -7464,10 +7464,11 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
                                        m_textToolFallback ? budgetTextToolOutput(name, contextResult)
                                                           : contextResult});
     if (isWrite && ok) noteSeenFile(result.value(QStringLiteral("relPath")).toString());
+    const bool unchangedWrite = result.value(QStringLiteral("unchangedWrite")).toBool();
     const AgentProgressGovernor::Decision progress = m_progressGovernor.record(
         name, executedArgs, ok, rereadAfterLoss ? readResult : res,
-        isWrite || externalWrite, rereadAfterLoss,
-        !result.value(QStringLiteral("existed")).toBool());
+        isWrite || externalWrite || unchangedWrite, rereadAfterLoss,
+        !result.value(QStringLiteral("existed")).toBool(), unchangedWrite);
     if (progress.progress) ++m_progressEvents; else ++m_stagnationEvents;
     AgentEventLog::append(m_cwd, m_sessionId,
                           progress.progress ? QStringLiteral("progress")
@@ -7515,6 +7516,37 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
     }
     appendToolResult(callId, name, contextResult);
 
+    if (progress.action == AgentProgressGovernor::Stop
+        && !progress.reason.startsWith(QLatin1String("demasiados"))
+        && !name.startsWith(QLatin1String("desktop_")) && m_loopRescues < kMaxLoopRescues) {
+        // Mismo criterio que el anti-loop: T53 v2 abandonó dos etapas enteras porque el
+        // modelo pedía en bucle el mismo PAR de lecturas, sin haber cambiado nada.
+        omitPendingCalls(QStringLiteral("[omitida: LlamaCode cortó una repetición]"));
+        ++m_loopRescues;
+        int removed = 0;
+        if (!m_textToolFallback) m_apiMessages = dropRepeatedReadRounds(m_apiMessages, &removed);
+        m_sentPayload = {};
+        m_progressGovernor.grantRescue();
+        appendApiMessage(QJsonObject{
+            {QStringLiteral("role"), QStringLiteral("user")},
+            {QStringLiteral("content"), QStringLiteral(
+                "[Control de LlamaCode: tus últimas acciones no cambiaron ningún archivo ni "
+                "trajeron información nueva (la última: %1 %2). No las repitas: su resultado ya "
+                "está arriba y no va a cambiar. Decí en una línea qué parte del pedido falta y "
+                "hacé AHORA el primer cambio concreto, aunque sea chico y sepas que después "
+                "vienen otros. Si no falta nada, respondé con el resultado final.]")
+                 .arg(name, executedArgs.simplified().left(200))}});
+        AgentEventLog::append(m_cwd, m_sessionId, QStringLiteral("loop_rescue"),
+                              QJsonObject{{QStringLiteral("tool"), name},
+                                          {QStringLiteral("rescue"), m_loopRescues},
+                                          {QStringLiteral("detail"), progress.reason},
+                                          {QStringLiteral("removed"), removed}});
+        emit logAppended(QStringLiteral("[sin avance] lecturas repetidas sacadas de la "
+                                        "conversación: %1; el turno sigue con otra indicación\n")
+                             .arg(removed));
+        runCompletion();
+        return;
+    }
     if (progress.action == AgentProgressGovernor::Stop) {
         const QString notice = QStringLiteral(
             "[turno detenido: %1; se preservaron todos los resultados y archivos obtenidos]")
@@ -7533,15 +7565,7 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
         // Mantener el contrato OpenAI: toda tool_call del mensaje assistant recibe
         // tool_result, pero no ejecutamos el resto de un lote ya clasificado como
         // espiral. El siguiente completion debe producir un plan nuevo.
-        for (const QJsonValue &pendingValue : std::as_const(m_pendingCalls)) {
-            const QJsonObject pending = pendingValue.toObject();
-            const QJsonObject fn = pending.value(QStringLiteral("function")).toObject();
-            appendToolResult(pending.value(QStringLiteral("id")).toString(),
-                             fn.value(QStringLiteral("name")).toString(),
-                             QStringLiteral("[omitida: replanteo obligatorio antes de continuar]"));
-        }
-        m_pendingCalls = {};
-        resetPendingBatchReplan();
+        omitPendingCalls(QStringLiteral("[omitida: replanteo obligatorio antes de continuar]"));
     }
 
     // Captura visual (desktop_observe / screenshots): si el server tiene visión,
@@ -7659,6 +7683,79 @@ QJsonArray LlamaAgentBackend::dropRepeatedCalls(const QJsonArray &messages,
         out.replace(out.size() - 1, kept);
     }
     if (removed) *removed = extra / 2;
+    return out;
+}
+
+void LlamaAgentBackend::omitPendingCalls(const QString &notice)
+{
+    for (const QJsonValue &pendingValue : std::as_const(m_pendingCalls)) {
+        const QJsonObject pending = pendingValue.toObject();
+        appendToolResult(pending.value(QStringLiteral("id")).toString(),
+                         pending.value(QStringLiteral("function")).toObject()
+                             .value(QStringLiteral("name")).toString(), notice);
+    }
+    m_pendingCalls = {};
+    resetPendingBatchReplan();
+}
+
+QJsonArray LlamaAgentBackend::dropRepeatedReadRounds(const QJsonArray &messages, int *removed)
+{
+    // Vuelta = assistant con sólo lecturas + todos sus resultados.
+    struct Round { int at = 0; int calls = 0; QString signature; };
+    QList<Round> rounds;                                    // de la última a la primera
+    for (int end = messages.size(); end > 0;) {
+        int at = end - 1;
+        while (at >= 0 && messages.at(at).toObject().value(QStringLiteral("role")).toString()
+                              == QLatin1String("tool"))
+            --at;
+        const QJsonArray calls = at < 0 ? QJsonArray()
+            : messages.at(at).toObject().value(QStringLiteral("tool_calls")).toArray();
+        if (calls.isEmpty() || calls.size() != end - 1 - at) break;
+        Round round{at, int(calls.size()), {}};
+        bool reads = true;
+        for (int i = 0; i < calls.size() && reads; ++i) {
+            const QJsonObject call = calls.at(i).toObject();
+            const QJsonObject fn = call.value(QStringLiteral("function")).toObject();
+            const QString name = fn.value(QStringLiteral("name")).toString();
+            reads = isBatchSafeReadTool(name)
+                && messages.at(at + 1 + i).toObject().value(QStringLiteral("tool_call_id"))
+                       == call.value(QStringLiteral("id"));
+            round.signature += toolCallSignature(
+                name, toolArgumentsToString(fn.value(QStringLiteral("arguments")))) + QChar(0);
+        }
+        if (!reads) break;
+        rounds << round;
+        end = at;
+    }
+    // El bucle puede ser de una vuelta (A A A) o alternar dos o tres (A B A B).
+    int bestPeriod = 0, bestDrop = 0;
+    for (int period = 1; period <= 3; ++period) {
+        int same = 0;
+        while (same + period < rounds.size()
+               && rounds.at(same).signature == rounds.at(same + period).signature)
+            ++same;
+        const int drop = same / period * period;
+        if (drop > bestDrop) { bestDrop = drop; bestPeriod = period; }
+    }
+    if (removed) *removed = bestDrop;
+    if (bestDrop == 0) return messages;
+    QJsonArray out = messages;
+    while (out.size() > rounds.at(bestDrop - 1).at) out.removeLast();
+    // En la copia que queda va el resultado de verdad, no un aviso ni un texto podado.
+    for (int k = 0; k < bestPeriod; ++k) {
+        const Round &kept = rounds.at(bestDrop + k);
+        for (int c = 1; c <= kept.calls; ++c) {
+            QJsonObject message = out.at(kept.at + c).toObject();
+            for (int copy = bestDrop + k - bestPeriod;
+                 copy >= 0 && isNoticeResult(message.value(QStringLiteral("content")).toString());
+                 copy -= bestPeriod) {
+                const QJsonValue other = messages.at(rounds.at(copy).at + c).toObject()
+                                             .value(QStringLiteral("content"));
+                if (!isNoticeResult(other.toString())) message[QStringLiteral("content")] = other;
+            }
+            out.replace(kept.at + c, message);
+        }
+    }
     return out;
 }
 

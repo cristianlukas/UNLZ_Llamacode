@@ -163,6 +163,8 @@ private slots:
     void cutToolCallIsNotExecuted();
     void codeRequestDoesNotCloseWithoutSavedTests();
     void repeatedCallIsRescuedBeforeAbandoningTheTurn();
+    void alternatingReadsAreRescuedBeforeAbandoningTheTurn();
+    void repeatedReadRoundsKeepOneCopyWithItsContent();
     void editingManyProjectFilesDoesNotStopTheTurn();
     void compactionRejectsUnverifiedClosures();
     void compactionWithoutCarryKeepsSummaryUnchanged();
@@ -2241,6 +2243,89 @@ void AgentWireTests::repeatedCallIsRescuedBeforeAbandoningTheTurn()
     });
     QVERIFY(stuck.finished);
     QCOMPARE(stuck.turns, 6);
+}
+
+void AgentWireTests::alternatingReadsAreRescuedBeforeAbandoningTheTurn()
+{
+    QTemporaryDir cwd;
+    for (const char *name : {"a.txt", "b.txt"}) {
+        QFile f(cwd.filePath(QLatin1String(name)));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray("estable ") + name);
+    }
+    const auto read = [](int turn) {
+        return qMakePair(QStringLiteral("read_file"), QJsonObject{
+            {QStringLiteral("path"), turn % 2 ? QStringLiteral("b.txt") : QStringLiteral("a.txt")}});
+    };
+    const auto count = [](const QJsonArray &messages, const char *needle) {
+        return QJsonDocument(messages).toJson(QJsonDocument::Compact).count(needle);
+    };
+    // Nunca repite la misma llamada seguida, así que el anti-loop exacto no lo ve.
+    const ScriptedRun ok = runScripted(cwd.path(), [&](int turn, const QJsonArray &m) {
+        return count(m, "no cambiaron ning\xc3\xban archivo") > 0
+            ? qMakePair(QString(), QJsonObject()) : read(turn);
+    });
+    QVERIFY(ok.finished);
+    QVERIFY2(ok.last.contains(QStringLiteral("Listo")), qPrintable(ok.last));
+    const QJsonArray last = ok.messages.last();
+    QVERIFY2(count(last, "\"tool_calls\"") <= 3, qPrintable(QString::number(count(last, "\"tool_calls\""))));
+    QVERIFY(count(last, "estable a.txt") >= 1);
+    QVERIFY(count(last, "estable b.txt") >= 1);
+    // Si no reacciona, el turno termina igual.
+    const ScriptedRun stuck = runScripted(cwd.path(), [&](int turn, const QJsonArray &) {
+        return read(turn);
+    });
+    QVERIFY(stuck.finished);
+    QVERIFY2(stuck.turns > ok.turns && stuck.turns < 40, qPrintable(QString::number(stuck.turns)));
+    QVERIFY2(stuck.last.contains(QStringLiteral("turno detenido")), qPrintable(stuck.last));
+}
+
+void AgentWireTests::repeatedReadRoundsKeepOneCopyWithItsContent()
+{
+    int id = 0;
+    const auto round = [&](QJsonArray &m, const QStringList &paths, const QString &text,
+                           const QString &tool = QStringLiteral("read_file")) {
+        QJsonArray calls, results;
+        for (const QString &p : paths) {
+            const QString cid = QStringLiteral("c%1").arg(++id);
+            calls.append(QJsonObject{{QStringLiteral("id"), cid},
+                {QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), tool},
+                    {QStringLiteral("arguments"), QStringLiteral("{\"path\":\"%1\"}").arg(p)}}}});
+            results.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("tool")},
+                {QStringLiteral("tool_call_id"), cid},
+                {QStringLiteral("content"), text.contains(QLatin1Char('%')) ? text.arg(p) : text}});
+        }
+        m.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                             {QStringLiteral("tool_calls"), calls}});
+        for (const QJsonValue &r : results) m.append(r);
+    };
+    const QJsonObject user{{QStringLiteral("role"), QStringLiteral("user")},
+                           {QStringLiteral("content"), QStringLiteral("hacelo")}};
+    const QStringList pair{QStringLiteral("a"), QStringLiteral("b")};
+    // El mismo par tres veces, con la primera copia ya podada.
+    QJsonArray m{user};
+    round(m, pair, QStringLiteral("[resultado podado]"));
+    round(m, pair, QStringLiteral("texto de %1"));
+    round(m, pair, QStringLiteral("[relectura]"));
+    int removed = 0;
+    QJsonArray out = LlamaAgentBackend::dropRepeatedReadRounds(m, &removed);
+    QCOMPARE(removed, 2);
+    QCOMPARE(out.size(), 4);
+    QCOMPARE(out.at(2).toObject().value(QStringLiteral("content")).toString(), QStringLiteral("texto de a"));
+    QCOMPARE(out.at(3).toObject().value(QStringLiteral("content")).toString(), QStringLiteral("texto de b"));
+    // A B A B: queda una de cada una, con sus ids originales.
+    m = QJsonArray{user};
+    for (int i = 0; i < 2; ++i)
+        for (const QString &p : pair) round(m, {p}, QStringLiteral("texto de %1"));
+    out = LlamaAgentBackend::dropRepeatedReadRounds(m, &removed);
+    QCOMPARE(removed, 2);
+    QCOMPARE(out.size(), 5);
+    QCOMPARE(out.at(4), m.at(4));
+    // Las escrituras no se tocan: sacar una mentiría sobre lo que se hizo.
+    m = QJsonArray{user};
+    for (int i = 0; i < 3; ++i) round(m, {QStringLiteral("a")}, QStringLiteral("ok"), QStringLiteral("write_file"));
+    QCOMPARE(LlamaAgentBackend::dropRepeatedReadRounds(m, &removed), m);
+    QCOMPARE(removed, 0);
 }
 
 void AgentWireTests::editingManyProjectFilesDoesNotStopTheTurn()

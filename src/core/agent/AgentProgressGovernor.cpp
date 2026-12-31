@@ -62,6 +62,13 @@ void AgentProgressGovernor::reset(const QString &objective)
         m_expectedArtifacts.insert(QDir::cleanPath(it.next().captured(1).toLower()));
 }
 
+void AgentProgressGovernor::grantRescue()
+{
+    m_stagnant = 0;
+    m_wroteSinceReplan = false;
+    m_credits = qMax(2, m_policy.initialCredits / 2);
+}
+
 static QString normalizedTarget(QString path)
 {
     path = QDir::cleanPath(path.trimmed()).toLower();
@@ -114,8 +121,9 @@ QString AgentProgressGovernor::semanticKey(const QString &tool, const QString &a
 
 AgentProgressGovernor::Decision AgentProgressGovernor::record(
     const QString &tool, const QString &arguments, bool ok, const QString &result, bool isWrite,
-    bool contextLost, bool createsFile)
+    bool contextLost, bool createsFile, bool unchangedWrite)
 {
+    const bool batchable = !isWrite || unchangedWrite;
     Decision d;
     d.semanticKey = semanticKey(tool, arguments);
     const QJsonObject parsedArgs = QJsonDocument::fromJson(arguments.toUtf8()).object();
@@ -197,7 +205,7 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         m_lastShellCommand = command;
     }
 
-    d.progress = newEvidence && !duplicateElsewhere && !commandVariant
+    d.progress = newEvidence && !duplicateElsewhere && !commandVariant && !unchangedWrite
         && (!isWrite || newSemanticWrite || writeContentChanged);
 
     if (d.progress) {
@@ -232,20 +240,21 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         d.objectiveSatisfied = !m_expectedArtifacts.isEmpty()
             && m_completedArtifacts.size() == m_expectedArtifacts.size();
         return d;
-    } else if (ok && !isWrite && m_inBatch && m_batchReadCounted) {
-        // Otra lectura repetida de la misma tanda: ya se contó.
+    } else if (ok && batchable && m_inBatch && m_batchReadCounted) {
+        // Otra lectura repetida (o escritura sin cambios) de la misma tanda: ya se contó.
         d.credits = m_credits;
         d.stagnant = m_stagnant;
-        d.reason = QStringLiteral("lectura repetida de la misma tanda");
+        d.reason = QStringLiteral("repetición de la misma tanda");
         d.objectiveSatisfied = !m_expectedArtifacts.isEmpty()
             && m_completedArtifacts.size() == m_expectedArtifacts.size();
         return d;
     } else {
-        if (ok && !isWrite) m_batchReadCounted = true;
+        if (ok && batchable) m_batchReadCounted = true;
         ++m_stagnant;
         --m_credits;
         if (!ok) m_failedSignatures.insert(evidence);
-        d.reason = commandVariant ? QStringLiteral("variante del mismo comando")
+        d.reason = unchangedWrite ? QStringLiteral("escritura sin cambios")
+                 : commandVariant ? QStringLiteral("variante del mismo comando")
                  : ok ? QStringLiteral("acción equivalente sin evidencia nueva")
                       : QStringLiteral("acción fallida");
     }

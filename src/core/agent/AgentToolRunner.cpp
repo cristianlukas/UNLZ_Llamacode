@@ -361,6 +361,15 @@ static QRegularExpression globToRegex(const QString &glob)
     return QRegularExpression(rx);
 }
 
+// Medido en 328 corridas: 1 de cada 6 escrituras repetía el contenido que ya estaba, y
+// "[escrito N bytes]" le hacía creer al modelo que había cambiado algo.
+static QString unchangedWriteNotice(const QString &rel)
+{
+    return QStringLiteral("[sin cambios: %1 ya tenía exactamente ese contenido, así que no se "
+                          "modificó nada. Si esperabas corregir una falla, la causa no está en lo "
+                          "que acabás de escribir: buscala en otra parte.]").arg(rel);
+}
+
 static bool differsOnlyInWhitespace(const QString &content, const QString &needle)
 {
     if (needle.trimmed().isEmpty()) return false;
@@ -368,6 +377,59 @@ static bool differsOnlyInWhitespace(const QString &content, const QString &needl
         return QLatin1Char(' ') + s.simplified() + QLatin1Char(' ');
     };
     return norm(content).count(norm(needle)) == 1;
+}
+
+// Texto real del archivo que el modelo quiso citar en old_string, en líneas completas:
+// así corrige la edición sin releer el archivo. Vacío si no hay un candidato claro.
+static QString actualBlockFor(const QString &content, const QString &needle, int *firstLine)
+{
+    constexpr int kMaxChars = 3000;
+    const QStringList lines = content.split(QLatin1Char('\n'));
+    int from = -1, to = -1;
+    if (differsOnlyInWhitespace(content, needle)) {
+        // Espacios colapsados, recordando de qué línea salió cada carácter.
+        QString flat;
+        QList<int> lineOf;
+        int line = 0;
+        for (const QChar c : content) {
+            if (!c.isSpace()) { flat += c; lineOf << line; }
+            else if (!flat.isEmpty() && flat.back() != QLatin1Char(' ')) {
+                flat += QLatin1Char(' ');
+                lineOf << line;
+            }
+            if (c == QLatin1Char('\n')) ++line;
+        }
+        const QString want = needle.simplified();
+        const int at = (QLatin1Char(' ') + flat + QLatin1Char(' '))
+                           .indexOf(QLatin1Char(' ') + want + QLatin1Char(' '));
+        if (at < 0) return {};
+        from = lineOf.at(at);
+        to = lineOf.at(at + want.size() - 1);
+    } else {
+        // Mismo bloque con alguna línea cambiada: al menos la mitad tiene que coincidir.
+        QStringList wanted;
+        for (const QString &l : needle.split(QLatin1Char('\n'))) wanted << l.trimmed();
+        while (!wanted.isEmpty() && wanted.first().isEmpty()) wanted.removeFirst();
+        while (!wanted.isEmpty() && wanted.last().isEmpty()) wanted.removeLast();
+        const int n = wanted.size();
+        if (n < 2 || n > 120 || lines.size() > 20000) return {};
+        QStringList have;
+        for (const QString &l : lines) have << l.trimmed();
+        int best = 0, ties = 0;
+        for (int i = 0; i + n <= have.size(); ++i) {
+            int same = 0;
+            for (int j = 0; j < n; ++j)
+                if (wanted.at(j).size() > 3 && have.at(i + j) == wanted.at(j)) ++same;
+            if (same > best) { best = same; ties = 1; from = i; }
+            else if (same > 0 && same == best) ++ties;
+        }
+        if (best * 2 < n || ties != 1) return {};
+        to = from + n - 1;
+    }
+    const QString block = lines.mid(from, to - from + 1).join(QLatin1Char('\n'));
+    if (block.size() > kMaxChars) return {};
+    if (firstLine) *firstLine = from + 1;
+    return block;
 }
 
 #ifdef Q_OS_UNIX
@@ -4255,11 +4317,16 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                            .arg(rel, expectedHash, actualHash);
         }
 
+        const QByteArray data = args.value(QStringLiteral("content")).toString().toUtf8();
+        if (existed && data == oldContent) {
+            if (ok) *ok = true;
+            out[QStringLiteral("unchangedWrite")] = true;
+            return unchangedWriteNotice(rel);
+        }
         QDir().mkpath(QFileInfo(abs).absolutePath());
         QFile f(abs);
         if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return QStringLiteral("[no se pudo escribir: %1]").arg(abs);
-        const QByteArray data = args.value(QStringLiteral("content")).toString().toUtf8();
         f.write(data);
         f.close();
         if (ok) *ok = true;
@@ -4308,6 +4375,17 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
 
         const int occurrences = oldText.count(oldS);
         if (occurrences == 0) {
+            int line = 0;
+            const QString block = actualBlockFor(oldText, oldS, &line);
+            if (!block.isEmpty())
+                return QStringLiteral("[no se encontró old_string exacto en %1, pero hay un bloque "
+                                      "%2 desde la línea %3. No hace falta releer el archivo: copiá "
+                                      "este texto real tal cual, con su indentación, en old_string:\n"
+                                      "%4\n]")
+                    .arg(rel, differsOnlyInWhitespace(oldText, oldS)
+                                  ? QStringLiteral("que coincide si se ignoran espacios/tabs/saltos")
+                                  : QStringLiteral("muy parecido"))
+                    .arg(line).arg(block);
             if (differsOnlyInWhitespace(oldText, oldS))
                 return QStringLiteral("[no se encontró old_string exacto en %1, pero hay "
                                       "un bloque que coincide si se ignoran espacios/tabs/"
@@ -4338,6 +4416,11 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
                                       "cambiarla, incluí la sangría actual también en old_string.]")
                            .arg(rel).arg(indent.size());
             newText = oldText.left(idx) + newS + oldText.mid(idx + oldS.size());
+        }
+        if (newText == oldText) {
+            if (ok) *ok = true;
+            out[QStringLiteral("unchangedWrite")] = true;
+            return unchangedWriteNotice(rel);
         }
 
         QFile f(abs);
