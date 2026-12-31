@@ -1365,8 +1365,15 @@ void StudiaController::cerrarStream(bool ok, const QString &err)
         } else if (!m_acumulado.isEmpty()) {
             // Conversión final sobre el texto completo: durante el streaming
             // una fórmula puede quedar a medio escribir.
-            const QString crudo = StudiaTexto::recortarTrasAbstencion(
+            const QString recortado = StudiaTexto::recortarTrasAbstencion(
                 m_acumulado, StudiaPrompt::fraseAbstencion());
+            int fragmentos = 0, citasQuitadas = 0;
+            for (const QVariant &f : msg.value(QStringLiteral("fuentes")).toList())
+                fragmentos += int(f.toMap().value(QStringLiteral("refs")).toString()
+                                      .split(QLatin1Char(','), Qt::SkipEmptyParts).size());
+            const QString crudo = StudiaTexto::sinCitasInexistentes(recortado, fragmentos,
+                                                                    &citasQuitadas);
+            msg[QStringLiteral("citasQuitadas")] = citasQuitadas;
             msg[QStringLiteral("contenido")] = StudiaTexto::latexALegible(crudo);
 
             // Autoevaluación y Flashcards vienen en dos partes separadas por
@@ -1386,7 +1393,7 @@ void StudiaController::cerrarStream(bool ok, const QString &err)
             } else {
                 msg[QStringLiteral("bloques")] = StudiaTexto::enBloques(crudo);
             }
-            if (crudo.size() < m_acumulado.size())
+            if (recortado.size() < m_acumulado.size())
                 msg[QStringLiteral("fuentes")] = QVariantList{};   // se abstuvo
         }
         s->mensajes[m_idxRespuesta] = msg;

@@ -109,6 +109,11 @@ QVector<ParQR> paresQR(const QString &respuesta);
 struct ConsignaPartida { QString consigna; QString respuestas; };
 ConsignaPartida partirConsigna(const QString &respuesta);
 
+// Saca de la respuesta las referencias [n] que no corresponden a ningún fragmento
+// entregado (n fuera de 1..`fragmentos`): una cita que no se puede abrir parece una
+// prueba y no lo es. No toca código ni índices como x[7]. `quitadas` cuenta cuántas.
+QString sinCitasInexistentes(const QString &respuesta, int fragmentos, int *quitadas = nullptr);
+
 // ── Flashcards ───────────────────────────────────────────────────────────────
 
 // Extrae las tarjetas de una respuesta del modo Flashcards. Tolerante al

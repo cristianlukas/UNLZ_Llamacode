@@ -428,6 +428,43 @@ QString recortarTrasAbstencion(const QString &respuesta, const QString &frase)
     return respuesta.left(i + frase.size()).trimmed();
 }
 
+QString sinCitasInexistentes(const QString &respuesta, int fragmentos, int *quitadas)
+{
+    if (quitadas) *quitadas = 0;
+    if (fragmentos <= 0) return respuesta;
+    // Primero el código (se copia igual); después [n], [n, m] o [n-m] sueltos.
+    static const QRegularExpression re(QStringLiteral(
+        "(```.*?(?:```|$)|`[^`\\n]*`)|([ \\t]?)(?<![\\w\\]\\)])\\[(\\d{1,3}(?:\\s*[,;–-]\\s*\\d{1,3})*)\\](?!\\()"
+        "|(?<=\\])\\[(\\d{1,3})\\](?!\\()"),
+        QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression numero(QStringLiteral("\\d+"));
+    QString out;
+    qsizetype last = 0;
+    int removed = 0;
+    auto it = re.globalMatch(respuesta);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        out += respuesta.mid(last, m.capturedStart() - last);
+        last = m.capturedEnd();
+        const QString inside = m.captured(3).isEmpty() ? m.captured(4) : m.captured(3);
+        if (inside.isEmpty()) { out += m.captured(0); continue; }
+        QStringList good;
+        int bad = 0;
+        auto n = numero.globalMatch(inside);
+        while (n.hasNext()) {
+            const QString text = n.next().captured(0);
+            const int value = text.toInt();
+            if (value >= 1 && value <= fragmentos) good << text; else ++bad;
+        }
+        if (!bad) { out += m.captured(0); continue; }
+        removed += bad;
+        if (!good.isEmpty())
+            out += m.captured(2) + QLatin1Char('[') + good.join(QStringLiteral(", ")) + QLatin1Char(']');
+    }
+    if (quitadas) *quitadas = removed;
+    return removed ? out + respuesta.mid(last) : respuesta;
+}
+
 QString aHtmlConInterlineado(const QString &texto, bool markdown, int porcentaje,
                              int pixeles)
 {

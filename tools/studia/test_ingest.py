@@ -10,6 +10,7 @@ CMakeLists.txt como test_studia_ingest.
 """
 
 import io
+import contextlib
 import os
 import shutil
 import sqlite3
@@ -17,9 +18,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import ingest  # noqa: E402
 from ingest import (DIRS_IGNORADOS, EXT_SOPORTADAS, MIN_CHARS_FRAGMENTO,
                     abrir_db, cargar_descartados, extraer_ipynb,
                     extraer_texto_plano, fragmentar, guardar, ingestar_archivo,
@@ -350,6 +353,54 @@ class TestPodar(unittest.TestCase):
         con.close()
 
 
+class TestDocumentosQueCambian(unittest.TestCase):
+    """Actualizar el indice tiene que releer lo que cambio, no solo lo nuevo."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.con = ingest.abrir_db(os.path.join(self.dir, 'i.db'))
+
+    def tearDown(self):
+        self.con.close()
+        shutil.rmtree(self.dir)
+
+    def escribir(self, nombre, texto):
+        p = os.path.join(self.dir, 'c', 'M', nombre)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(texto)
+        return p
+
+    def pasar(self):
+        c = os.path.join(self.dir, 'c')
+        with contextlib.redirect_stdout(io.StringIO()):
+            ingest.procesar(self.con, c, ingest.listar(c))
+        return sorted(t for (t,) in self.con.execute('SELECT texto FROM fragmentos'))
+
+    def test_relee_aunque_el_tamano_sea_el_mismo(self):
+        self.escribir('a.txt', 'La presion nominal de la bomba es de 17 bar en regimen.')
+        self.pasar()
+        self.escribir('a.txt', 'La presion nominal de la bomba es de 31 bar en regimen.')
+        self.assertEqual(self.pasar(), ['La presion nominal de la bomba es de 31 bar en regimen.'])
+
+    def test_lo_que_no_cambio_se_saltea(self):
+        p = self.escribir('a.txt', 'La presion nominal de la bomba es de 17 bar en regimen.')
+        os.utime(p, (1, 1))
+        self.pasar()
+        antes = self.con.execute('SELECT id, ingestado_en FROM documentos').fetchall()
+        with mock.patch.object(ingest, 'huella_archivo', side_effect=AssertionError):
+            self.pasar()                # ni siquiera se vuelve a leer
+        self.assertEqual(self.con.execute('SELECT id, ingestado_en FROM documentos').fetchall(), antes)
+
+    def test_la_copia_toma_el_lugar_del_original_que_cambio(self):
+        viejo = 'La valvula de seguridad abre a 22 bar y cierra a 19 bar.'
+        self.escribir('a.txt', viejo)
+        self.escribir('b.txt', viejo)
+        self.assertEqual(len(self.pasar()), 1)
+        self.escribir('a.txt', 'Este documento ahora habla de otra cosa completamente.')
+        self.assertIn(viejo, self.pasar())
+
+
 class TestDescartados(unittest.TestCase):
     """Documentos que el estudiante saco del indice a proposito.
 
@@ -491,6 +542,13 @@ class TestArchivoSuelto(unittest.TestCase):
         con = sqlite3.connect(self.db)
         self.assertEqual(con.execute('SELECT estado FROM documentos').fetchone()[0],
                          'necesita_ocr')
+        con.close()
+
+    def test_una_ficha_corta_de_texto_se_indexa(self):
+        p = self._txt('ficha.txt', 'La valvula abre a 22 bar y cierra a 19 bar.')
+        self.assertEqual(ingestar_archivo(self.db, p, 'X'), 0)
+        con = sqlite3.connect(self.db)
+        self.assertEqual(con.execute('SELECT estado, fragmentos FROM documentos').fetchone(), ('ok', 1))
         con.close()
 
     def test_quitar_saca_documento_y_fragmentos(self):

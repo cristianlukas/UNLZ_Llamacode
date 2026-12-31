@@ -63,6 +63,15 @@ DESCARTADOS_DEFAULT = os.path.join(
 # Un documento con menos de esto (tras extraer) se considera sin texto util.
 MAX_SEGUNDOS_PDF = 1800     # por documento: un libro escaneado entero lleva minutos
 MIN_CHARS_UTIL = 200
+# Un PDF puede ser la foto de una pagina, y un Word o PowerPoint, traer solo
+# fotos; en los demas, poco texto es un documento corto. Una ficha de tres renglones quedaba como "necesita OCR".
+MIN_CHARS_UTIL_TEXTO = 40
+
+
+def minimo_util(ext):
+    return MIN_CHARS_UTIL if ext in ('.pdf', '.pptx', '.docx') else MIN_CHARS_UTIL_TEXTO
+
+
 # Tamano objetivo de cada fragmento y cuanto se solapa con el siguiente.
 TAM_FRAGMENTO = 1200
 SOLAPE = 200
@@ -414,7 +423,23 @@ def abrir_db(path, limpiar=False):
     con.execute('PRAGMA synchronous=NORMAL')
     con.executescript(ESQUEMA)
     con.commit()
+    cuidar_vectores(con)
     return con
+
+
+def cuidar_vectores(con):
+    """Borrar un fragmento borra su vector.
+
+    SQLite reutiliza los id: sin esto, el texto nuevo de un documento cambiado se
+    quedaba con el vector del viejo y la busqueda por significado lo daba por hecho.
+    """
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='vectores'").fetchone():
+        return
+    con.executescript(
+        'CREATE TRIGGER IF NOT EXISTS tr_frag_vector AFTER DELETE ON fragmentos '
+        'BEGIN DELETE FROM vectores WHERE frag_id = OLD.id; END;'
+        'DELETE FROM vectores WHERE frag_id NOT IN (SELECT id FROM fragmentos);')
+    con.commit()
 
 
 def guardar(con, meta, frags):
@@ -496,15 +521,47 @@ def listar(corpus, filtro_materia=None):
     return salida
 
 
+def cambio_archivo(ruta, bytes_, huella, ingestado_en):
+    """True si el archivo no es el que se indexo. La huella (que lee el archivo)
+    solo se calcula si el tamano coincide y la fecha es posterior al indexado."""
+    try:
+        size = os.path.getsize(ruta)
+        if size != bytes_:
+            return True
+        # ingestado_en no tiene fracciones: el margen cubre ese redondeo.
+        if os.path.getmtime(ruta) < datetime.fromisoformat(ingestado_en).timestamp() - 2:
+            return False
+        return huella_archivo(ruta, size) != huella
+    except (OSError, TypeError, ValueError):
+        return False                # no se puede leer: queda lo que habia
+
+
+def ya_procesados(con, presentes):
+    """({huella: ruta}, {rutas a saltear}).
+
+    No se saltean: los que fallaron (se reintentan), los que cambiaron, los textos
+    cortos que antes se daban por escaneados y las copias cuyo original ya no esta.
+    """
+    vistas, ya, copias = {}, set(), []
+    for ruta, estado, huella, bytes_, cuando, chars, ext in con.execute(
+            'SELECT ruta, estado, huella, bytes, ingestado_en, chars, ext FROM documentos'):
+        if estado == 'error':
+            continue
+        if ruta in presentes and cambio_archivo(ruta, bytes_, huella, cuando):
+            continue
+        if estado == 'necesita_ocr' and (chars or 0) >= minimo_util(ext):
+            continue
+        if estado == 'duplicado':
+            copias.append((ruta, huella))
+            continue
+        vistas.setdefault(huella, ruta)
+        ya.add(ruta)
+    ya.update(ruta for ruta, huella in copias if huella in vistas)
+    return vistas, ya
+
+
 def procesar(con, corpus, archivos, verbose_cada=25, descartados=None):
-    vistas = {}
-    cur = con.cursor()
-    for h, r in cur.execute('SELECT huella, ruta FROM documentos WHERE estado!="error"'):
-        vistas.setdefault(h, r)
-    # Se saltean los ya procesados, PERO no los que fallaron: si se corrige la
-    # causa (una libreria que faltaba, por ejemplo) se reintentan al re-correr.
-    ya = {r for (r,) in cur.execute(
-        'SELECT ruta FROM documentos WHERE estado != "error"')}
+    vistas, ya = ya_procesados(con, {full for full, _rel, _ext in archivos})
 
     descartados = descartados or set()
     stats = {'ok': 0, 'necesita_ocr': 0, 'duplicado': 0, 'formato_viejo': 0,
@@ -569,7 +626,7 @@ def procesar(con, corpus, archivos, verbose_cada=25, descartados=None):
             meta['paginas'] = n
             texto, mapa = unir_paginas(paginas)
             meta['chars'] = len(texto)
-            if len(texto) < MIN_CHARS_UTIL:
+            if len(texto) < minimo_util(ext):
                 meta['estado'] = 'necesita_ocr'
                 meta['detalle'] = 'sin texto extraible (%d chars)' % len(texto)
                 guardar(con, meta, [])
@@ -633,7 +690,7 @@ def ingestar_archivo(db_path, archivo, materia):
         meta['paginas'] = n
         texto, mapa = unir_paginas(paginas)
         meta['chars'] = len(texto)
-        if len(texto) < MIN_CHARS_UTIL:
+        if len(texto) < minimo_util(ext):
             meta['estado'] = 'necesita_ocr'
             meta['detalle'] = 'sin texto extraible (%d chars)' % len(texto)
             guardar(con, meta, [])

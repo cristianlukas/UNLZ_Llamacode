@@ -14,17 +14,54 @@ segundo en vez de 38.
 """
 
 import os
+import sqlite3
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import ingest  # noqa: E402
+import vectorizar  # noqa: E402
 from vectorizar import siguiente_lote, tokens_estimados  # noqa: E402
 
 
 def frags(cantidad, chars=1200):
     """Fragmentos como los del indice real: ~1200 caracteres, ~342 tokens."""
     return [(i, "x" * chars) for i in range(cantidad)]
+
+
+class TestVectoresAlCambiarUnDocumento(unittest.TestCase):
+    """Un documento cambiado o borrado no puede dejar vectores del texto viejo."""
+
+    def setUp(self):
+        self.con = sqlite3.connect(":memory:")
+        self.con.executescript(ingest.ESQUEMA)
+        self.con.executescript(vectorizar.ESQUEMA)
+        ingest.cuidar_vectores(self.con)
+
+    def guardar(self, texto):
+        meta = dict(ruta="/c/a.txt", nombre="a.txt", anio="", cuatri="", materia_cod="",
+                    materia="M", subruta="", ext=".txt", bytes=1, huella=texto, paginas=1,
+                    chars=len(texto), estado="ok", detalle="")
+        ingest.guardar(self.con, meta, [(1, 0, texto)])
+        return self.con.execute("SELECT id FROM fragmentos").fetchone()[0]
+
+    def pendientes(self):
+        return self.con.execute("SELECT COUNT(*) FROM fragmentos f LEFT JOIN vectores v "
+                                "ON v.frag_id=f.id WHERE v.frag_id IS NULL").fetchone()[0]
+
+    def test_el_texto_nuevo_queda_pendiente_de_vectorizar(self):
+        viejo = self.guardar("el examen es el lunes")
+        self.con.execute("INSERT INTO vectores VALUES (?,1,x'00')", (viejo,))
+        self.assertEqual(self.pendientes(), 0)
+        nuevo = self.guardar("el examen es el jueves")
+        self.assertEqual(nuevo, viejo)          # SQLite reutiliza el id: ahi estaba el error
+        self.assertEqual(self.pendientes(), 1)
+
+    def test_un_indice_viejo_pierde_los_vectores_huerfanos(self):
+        self.con.execute("INSERT INTO vectores VALUES (99,1,x'00')")
+        ingest.cuidar_vectores(self.con)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM vectores").fetchone()[0], 0)
 
 
 class TestSiguienteLote(unittest.TestCase):

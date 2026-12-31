@@ -1424,6 +1424,17 @@ Item {
                                 }
                             }
 
+                            Text {
+                                width: parent.width
+                                visible: !burbuja.esUsuario && (modelData.citasQuitadas || 0) > 0
+                                text: modelData.citasQuitadas === 1
+                                      ? qsTr("Se quitó una cita que no corresponde a ninguna fuente.")
+                                      : qsTr("Se quitaron %1 citas que no corresponden a ninguna fuente.").arg(modelData.citasQuitadas || 0)
+                                color: Theme.warnText
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+
                             // Fuentes citadas, una entrada por documento.
                             Flow {
                                 width: parent.width

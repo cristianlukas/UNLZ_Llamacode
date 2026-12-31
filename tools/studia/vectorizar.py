@@ -38,6 +38,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ingest import cuidar_vectores  # noqa: E402
+
 # El servidor procesa cada request en una sola pasada, así que la suma de TOKENS
 # del lote tiene que entrar en su --ubatch-size. Por eso los lotes se arman por
 # presupuesto de tokens y no sólo por cantidad: cinco fragmentos cortos entran
@@ -187,6 +190,7 @@ def main():
 
     con = sqlite3.connect(args.db)
     con.executescript(ESQUEMA)
+    cuidar_vectores(con)
     if args.limpiar:
         con.execute("DELETE FROM vectores")
         con.commit()

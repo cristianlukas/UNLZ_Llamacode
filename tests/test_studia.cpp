@@ -4,6 +4,8 @@
 #include <QSettings>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QJsonDocument>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -1170,6 +1172,25 @@ private slots:
         const QString respuesta = QString(400, QLatin1Char('x'))
                                   + QStringLiteral("\nSobre el segundo punto: ") + frase;
         QCOMPARE(StudiaTexto::recortarTrasAbstencion(respuesta, frase), respuesta);
+    }
+
+    void citas_quitaLasQueNoCorrespondenANingunFragmento()
+    {
+        using StudiaTexto::sinCitasInexistentes;
+        int n = 0;
+        QCOMPARE(sinCitasInexistentes(QStringLiteral("El lazo es estable [2] y rápido [7]."), 3, &n),
+                 QStringLiteral("El lazo es estable [2] y rápido."));
+        QCOMPARE(n, 1);
+        QCOMPARE(sinCitasInexistentes(QStringLiteral("Según [1, 9] y [0]"), 3, &n),
+                 QStringLiteral("Según [1] y"));
+        QCOMPARE(n, 2);
+        QCOMPARE(sinCitasInexistentes(QStringLiteral("Dato [1][8][3]."), 3, &n),
+                 QStringLiteral("Dato [1][3]."));
+        // Código, índices y enlaces no son citas; sin fragmentos no hay con qué comparar.
+        const QString intacto = QStringLiteral("x[7] y `a [9]`\n```\nv = [8]\n```\n[12](http://a) [3]");
+        QCOMPARE(sinCitasInexistentes(intacto, 3, &n), intacto);
+        QCOMPARE(n, 0);
+        QCOMPARE(sinCitasInexistentes(QStringLiteral("a [7]"), 0), QStringLiteral("a [7]"));
     }
 
     void abstencion_sinLaFraseDejaTodoIgual()
@@ -3352,6 +3373,105 @@ private slots:
         c.actualizarIndice();
         QTRY_VERIFY_WITH_TIMEOUT(!c.indexando(), 60000);
         QCOMPARE(c.estadisticas().value(QStringLiteral("documentos")).toInt(), 0);
+    }
+
+    // Documentos ficticios que se contradicen entre materias y en el tiempo. Lo de una
+    // materia no aparece en la otra y, al cambiar un archivo, lo viejo deja de salir.
+    // Con LC_STUDIA_E2E_CHAT_URL (llama-server) además le pregunta al modelo real y
+    // revisa la respuesta, la cita y la abstención.
+    void integracion_citasActualizacionYAislamiento()
+    {
+        if (StudiaHerramientas::python().isEmpty() || StudiaController().rutaIngestor().isEmpty())
+            QSKIP("Sin Python o sin tools/studia/ingest.py");
+        QTemporaryDir corpus;
+        const auto escribir = [&](const QString &rel, const QString &texto) {
+            QDir().mkpath(QFileInfo(corpus.filePath(rel)).path());
+            QFile f(corpus.filePath(rel));
+            return f.open(QIODevice::WriteOnly) && f.write(texto.toUtf8()) > 0;
+        };
+        const QString bomba = QStringLiteral(
+            "Manual ficticio de la bomba Quirón. La presión nominal de la bomba Quirón es de %1 bar "
+            "y su caudal es de 240 litros por minuto. El rodamiento se engrasa cada 300 horas. "
+            "La alarma de temperatura salta a los 85 grados.\n");
+        QVERIFY(escribir(QStringLiteral("Hidraulica/bomba.txt"), bomba.arg(17)));
+        QVERIFY(escribir(QStringLiteral("Hidraulica/valvula.txt"), QStringLiteral(
+            "Ficha ficticia de la válvula Tarpán. La válvula Tarpán abre a 22 bar y cierra a 19 bar. "
+            "El asiento es de bronce y se cambia cada dos años.\n")));
+        QVERIFY(escribir(QStringLiteral("Electronica/placa.txt"), QStringLiteral(
+            "Hoja ficticia de la placa Milonga. La placa Milonga se alimenta con 48 volts y consume "
+            "3 amperes. La bomba Quirón de este laboratorio trabaja a 99 bar.\n")));
+
+        StudiaController c;
+        c.setUrlEmbeddings(QString());
+        c.setServerUrl(QString());
+        c.crearIndice(corpus.path());
+        QTRY_VERIFY_WITH_TIMEOUT(!c.indexando(), 60000);
+        const auto textos = [&](const QString &materia, const QString &consulta) {
+            c.setMateria(materia);
+            QString out;
+            for (const QVariant &f : c.buscar(consulta, 6)) {
+                const QVariantMap m = f.toMap();
+                out += m.value(QStringLiteral("texto")).toString() + m.value(QStringLiteral("fragmento")).toString()
+                     + QLatin1Char('|') + m.value(QStringLiteral("documento")).toString();
+            }
+            return out;
+        };
+        const QString hidra = QStringLiteral("Hidraulica"), elec = QStringLiteral("Electronica");
+        const QString presion = QStringLiteral("¿Cuál es la presión nominal de la bomba Quirón?");
+        QString t = textos(hidra, presion);
+        QVERIFY2(t.contains(QStringLiteral("17 bar")) && t.contains(QStringLiteral("bomba.txt")), qPrintable(t));
+        QVERIFY2(!t.contains(QStringLiteral("99 bar")), qPrintable(t));
+        t = textos(elec, presion);
+        QVERIFY2(!t.contains(QStringLiteral("17 bar")), qPrintable(t));
+
+        const QString chat = qEnvironmentVariable("LC_STUDIA_E2E_CHAT_URL");
+        const auto preguntar = [&](const QString &materia, const QString &pregunta) {
+            c.setServerUrl(chat);
+            c.setMateria(materia);
+            c.nuevoTema();
+            c.preguntar(pregunta);
+            if (!QTest::qWaitFor([&]() { return !c.generando(); }, 60000)) return QVariantMap{};
+            return c.mensajes().isEmpty() ? QVariantMap{} : c.mensajes().last().toMap();
+        };
+        const auto cuerpo = [](const QVariantMap &m) { return m.value(QStringLiteral("contenido")).toString(); };
+        static const QRegularExpression cita(QStringLiteral("\\[\\d"));
+        if (!chat.isEmpty()) {
+            const QList<QStringList> casos{
+                {hidra, presion, QStringLiteral("17"), QStringLiteral("bomba.txt")},
+                {hidra, QStringLiteral("¿Qué caudal tiene la bomba Quirón?"), QStringLiteral("240"), QStringLiteral("bomba.txt")},
+                {hidra, QStringLiteral("¿A qué presión abre la válvula Tarpán?"), QStringLiteral("22"), QStringLiteral("valvula.txt")},
+                {elec, QStringLiteral("¿Con qué tensión se alimenta la placa Milonga?"), QStringLiteral("48"), QStringLiteral("placa.txt")}};
+            for (const QStringList &caso : casos) {
+                const QVariantMap m = preguntar(caso.at(0), caso.at(1));
+                qInfo().noquote() << caso.at(1) << "->" << cuerpo(m).left(200);
+                QVERIFY(cuerpo(m).contains(caso.at(2)));
+                QVERIFY(cuerpo(m).contains(cita));
+                QCOMPARE(m.value(QStringLiteral("citasQuitadas")).toInt(), 0);
+                QVERIFY(QJsonDocument::fromVariant(m.value(QStringLiteral("fuentes"))).toJson()
+                            .contains(caso.at(3).toUtf8()));
+            }
+            // Lo de la otra materia no se filtra.
+            const QString ajena = cuerpo(preguntar(elec, QStringLiteral("¿A qué presión abre la válvula Tarpán?")));
+            qInfo().noquote() << "ajena ->" << ajena.left(200);
+            QVERIFY(!ajena.contains(QStringLiteral("22 bar")));
+        }
+
+        // Cambia un documento y se borra otro.
+        QTest::qWait(1100);                              // que cambie la fecha del archivo
+        QVERIFY(escribir(QStringLiteral("Hidraulica/bomba.txt"), bomba.arg(31)));
+        QVERIFY(QFile::remove(corpus.filePath(QStringLiteral("Hidraulica/valvula.txt"))));
+        c.actualizarIndice();
+        QTRY_VERIFY_WITH_TIMEOUT(!c.indexando(), 60000);
+        t = textos(hidra, presion);
+        QVERIFY2(t.contains(QStringLiteral("31 bar")) && !t.contains(QStringLiteral("17 bar")), qPrintable(t));
+        QVERIFY(!textos(hidra, QStringLiteral("¿A qué presión abre la válvula Tarpán?")).contains(QStringLiteral("22 bar")));
+        if (!chat.isEmpty()) {
+            const QString nueva = cuerpo(preguntar(hidra, presion));
+            const QString borrada = cuerpo(preguntar(hidra, QStringLiteral("¿A qué presión abre la válvula Tarpán?")));
+            qInfo().noquote() << "cambiada ->" << nueva.left(200) << "\nborrada ->" << borrada.left(200);
+            QVERIFY(nueva.contains(QStringLiteral("31")) && !nueva.contains(QStringLiteral("17 bar")));
+            QVERIFY(!borrada.contains(QStringLiteral("22 bar")));
+        }
     }
 
     // En Ubuntu no hay `python`, sólo `python3`: el ingestor y el detector de
