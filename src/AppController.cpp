@@ -6856,7 +6856,9 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
             const QVariantMap alert = proactiveAnalysis
                 ? takeProactiveAlert(proactiveMessage, &answer) : QVariantMap{};
             const QVariantMap proposal = proactiveAnalysis
-                ? ProactiveActions::takeProposal(&answer, QDateTime::currentDateTime())
+                ? ProactiveActions::takeProposal(
+                      &answer, QDateTime::currentDateTime(),
+                      proactiveMessage.value(QStringLiteral("proactiveEventTimes")).toStringList())
                 : QVariantMap{};
             QString citationDetail;
             if (proactiveAnalysis) {
@@ -14097,12 +14099,14 @@ void AppController::enqueueNextProactiveAnalysis(const QString &preferredJobId)
         }
     }
     const QVariantMap evidence = event.value(QStringLiteral("evidence")).toMap();
+    const QVariantMap localEvidence = ProactiveActions::localizeEventTimes(
+        evidence, event.value(QStringLiteral("kind")).toString());
     const QVariantMap evidencePacket{
         {QStringLiteral("evidenceReference"), QStringLiteral("E1")},
         {QStringLiteral("kind"), event.value(QStringLiteral("kind"))},
         {QStringLiteral("sourceId"), event.value(QStringLiteral("sourceId"))},
         {QStringLiteral("occurredAtUtc"), event.value(QStringLiteral("occurredAtUtc"))},
-        {QStringLiteral("evidence"), evidence}};
+        {QStringLiteral("evidence"), localEvidence}};
     const QByteArray packet = QJsonDocument::fromVariant(evidencePacket)
                                   .toJson(QJsonDocument::Compact);
     const QVariantMap responsePreferences = responsibility
@@ -14335,6 +14339,7 @@ void AppController::enqueueNextProactiveAnalysis(const QString &preferredJobId)
          evidence.value(QStringLiteral("title")).toString().left(300)},
         {QStringLiteral("proactiveEventSummary"),
          evidence.value(QStringLiteral("summary")).toString().left(1000)},
+        {QStringLiteral("proactiveEventTimes"), ProactiveActions::statedTimes(localEvidence)},
         // Congela la numeración que ve el modelo.
         {QStringLiteral("proactiveMutedTopics"), mutedTopics},
         {QStringLiteral("proactiveComputePlacement"), computePlacement}};
@@ -14570,7 +14575,9 @@ void AppController::finishAuxiliaryProactiveMessage(const QString &requestId, bo
         QString answer = response;
         const QVariantMap alert = takeProactiveAlert(proactiveMessage, &answer);
         const QVariantMap proposal =
-            ProactiveActions::takeProposal(&answer, QDateTime::currentDateTime());
+            ProactiveActions::takeProposal(
+                      &answer, QDateTime::currentDateTime(),
+                      proactiveMessage.value(QStringLiteral("proactiveEventTimes")).toStringList());
         const QString responseLanguage = proactiveResponseLanguage(
             proactiveMessage, m_proactiveCoordinator, m_language);
         const QString citationFailure = ProactiveResponseValidator::evidenceCitationFailure(

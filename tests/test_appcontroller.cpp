@@ -2142,6 +2142,9 @@ void AppControllerTests::proactiveAnalysisUsesLocalRoleAndLeaseBudget()
         {QStringLiteral("evidence"), QVariantMap{
             {QStringLiteral("title"), QStringLiteral("Actualización importante")},
             {QStringLiteral("summary"), QStringLiteral("Hay una novedad autorizada.")},
+            // La hora propuesta tiene que figurar en el evento.
+            {QStringLiteral("startAt"), QDateTime::fromString(proposedDue, Qt::ISODate)
+                                            .toUTC().toString(Qt::ISODate)},
             {QStringLiteral("uri"), QStringLiteral("https://example.test/item?token=private")}}}});
     QVERIFY2(ingested.value(QStringLiteral("ok")).toBool(),
              qPrintable(ingested.value(QStringLiteral("error")).toString()));

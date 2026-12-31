@@ -15,6 +15,7 @@
 #include <QTcpServer>
 #include <QFile>
 
+#include "core/assistant/ProactiveActions.h"
 #include "core/assistant/AssistantRuntime.h"
 #include "core/assistant/ProactiveAlertPolicy.h"
 #include "core/assistant/ProactiveCoordinator.h"
@@ -965,6 +966,24 @@ void AssistantRuntimeTests::alertPolicyMatchesTopicsAndClassification()
     QVERIFY(alwaysSerious(QStringLiteral("Tomar la medicación de las 21")));
     QVERIFY(alwaysSerious(QStringLiteral("Dos cirugías en el mismo quirófano")));
     QVERIFY(!alwaysSerious(QStringLiteral("ÚLTIMO AVISO: tu cupón vence hoy")));
+    // La palabra sola no dice que esté pasando: ahí decide el modelo.
+    QVERIFY(!alwaysSerious(QStringLiteral("Emergencia resuelta en el edificio")));
+    QVERIFY(looksSerious(QStringLiteral("Emergencia en el edificio")));
+
+    // El modelo recibe hora local con zona: con UTC proponía recordatorios corridos.
+    const QDateTime local(QDate(2027, 3, 10), QTime(12, 15));
+    const QVariantMap times = ProactiveActions::localizeEventTimes(
+        {{"title", "Salen 12:15"}, {"dueAt", local.toUTC().toString(Qt::ISODateWithMs)},
+         {"dia", "2027-07-09"}, {"dentro", QVariantMap{{"startAt", local.toUTC().toString(Qt::ISODate)}}}},
+        QStringLiteral("local.reminder_due"));
+    QVERIFY(times.value("dueAt").toString().startsWith(QStringLiteral("2027-03-10T12:15:00")));
+    QVERIFY(!times.value("dueAt").toString().endsWith(QLatin1Char('Z')) || local.offsetFromUtc() == 0);
+    QCOMPARE(QDateTime::fromString(times.value("dueAt").toString(), Qt::ISODate), local);
+    QVERIFY(times.value("dentro").toMap().value("startAt").toString().startsWith(QStringLiteral("2027-03-10T12:15")));
+    QCOMPARE(times.value("dia").toString(), QStringLiteral("2027-07-09"));
+    QCOMPARE(times.value("title").toString(), QStringLiteral("Salen 12:15"));
+    QCOMPARE(ProactiveActions::localizeEventTimes({{"dueAt", "2027-03-10T00:00:00.000Z"}},
+                 QStringLiteral("google.task_due")).value("dueAt").toString(), QStringLiteral("2027-03-10"));
 
     Assessment a = parseClassification(
         QStringLiteral("**Clasificación:** grave | 92 | 2\nDatos reportados\n- x [E1]"), topics);

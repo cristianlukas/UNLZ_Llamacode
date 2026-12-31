@@ -157,8 +157,8 @@ Assessment parseClassification(const QString &response, const QStringList &topic
 bool alwaysSerious(const QString &text)
 {
     static const QRegularExpression serious(QStringLiteral(
-        "\\b(?:medicacion|insulina|oxigeno|cirugias?|emergencias?|incendio|robo|fraude"
-        "|medication|insulin|oxygen|surgery|surgeries|emergency)\\b"));
+        "\\b(?:medicacion|insulina|oxigeno|cirugias?|incendio|robo|fraude"
+        "|medication|insulin|oxygen|surgery|surgeries)\\b"));
     return serious.match(folded(text)).hasMatch();
 }
 

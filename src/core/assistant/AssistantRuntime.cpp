@@ -254,7 +254,7 @@ bool AssistantRuntime::enqueueLocalMessage(const QString &rawId, const QString &
         QStringLiteral("proactiveRetentionDays"), QStringLiteral("proactiveDeliveryChannels"),
         QStringLiteral("proactiveModelRole"), QStringLiteral("proactiveComputePlacement"),
         QStringLiteral("proactiveEventTitle"), QStringLiteral("proactiveEventSummary"),
-        QStringLiteral("proactiveMutedTopics")};
+        QStringLiteral("proactiveMutedTopics"), QStringLiteral("proactiveEventTimes")};
     if (!metadata.isEmpty()) {
         if (source != QLatin1String("proactive-analysis") || metadata.size() < 2
             || metadata.size() > proactiveKeys.size()
@@ -286,7 +286,8 @@ bool AssistantRuntime::enqueueLocalMessage(const QString &rawId, const QString &
                 }
                 continue;
             }
-            if (it.key() == QLatin1String("proactiveMutedTopics")) {
+            if (it.key() == QLatin1String("proactiveMutedTopics")
+                || it.key() == QLatin1String("proactiveEventTimes")) {
                 if (it.value().metaType().id() != QMetaType::QStringList
                     || it.value().toStringList().size() > 64) {
                     if (error) *error = QStringLiteral("proactive_metadata_invalid");
@@ -936,6 +937,7 @@ int AssistantRuntime::redactExpiredMessages(qint64 nowMs)
         redacted.remove(QStringLiteral("proactiveAlert"));
         redacted.remove(QStringLiteral("proactiveEventTitle"));
         redacted.remove(QStringLiteral("proactiveEventSummary"));
+        redacted.remove(QStringLiteral("proactiveEventTimes"));
         if (redacted.value(QStringLiteral("proactiveDeliveryState")).toString()
             == QLatin1String("pending"))
             redacted.insert(QStringLiteral("proactiveDeliveryState"), QStringLiteral("expired"));

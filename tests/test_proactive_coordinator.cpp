@@ -2283,7 +2283,7 @@ void ProactiveCoordinatorTests::proposalLineIsParsedStrictlyAndRemoved()
     const QDateTime now(QDate(2027, 1, 4), QTime(10, 0));
     QString answer = QStringLiteral("## Inferencias del agente\n- Hay turno [E1].\n"
                                     "**Acción propuesta: recordatorio | 2027-01-05T09:30 | Turno con el dentista [E1]**");
-    QVariantMap proposal = ProactiveActions::takeProposal(&answer, now);
+    QVariantMap proposal = ProactiveActions::takeProposal(&answer, now, {QStringLiteral("09:30")});
     QCOMPARE(proposal.value(QStringLiteral("tool")).toString(),
              QString::fromLatin1(ProactiveActions::kReminderTool));
     const QVariantMap args = proposal.value(QStringLiteral("args")).toMap();
@@ -2302,15 +2302,27 @@ void ProactiveCoordinatorTests::proposalLineIsParsedStrictlyAndRemoved()
         QStringLiteral("Acción propuesta: recordatorio | 2026-01-05T09:30 | Ya pasó"),
         QStringLiteral("Acción propuesta: recordatorio | 2027-02-30T09:30 | No existe"),
         QStringLiteral("Acción propuesta: recordatorio | 2027-01-05T09:30 | "),
+        QStringLiteral("Acción propuesta: recordatorio | 2027-01-05T10:00 | Hora que el evento no dice"),
         QStringLiteral("Acción propuesta: borrar | 2027-01-05T09:30 | archivos")};
     for (const QString &line : discarded) {
         QString text = QStringLiteral("Hola\n") + line;
-        QVERIFY2(ProactiveActions::takeProposal(&text, now).isEmpty(), qPrintable(line));
+        QVERIFY2(ProactiveActions::takeProposal(&text, now, {QStringLiteral("09:30")}).isEmpty(), qPrintable(line));
         QCOMPARE(text, QStringLiteral("Hola"));
     }
+    const auto times = [](const char *text, const char *due = "") {
+        return ProactiveActions::statedTimes({{"summary", QString::fromUtf8(text)}, {"dueAt", QString::fromUtf8(due)}});
+    };
+    QCOMPARE(times("Vence hoy; mandá los plazos. Son 3 cajas a $ 40.000"), QStringList());
+    QCOMPARE(times("", "2027-03-10T12:15:00-03:00"), QStringList({"12:15"}));
+    for (const char *text : {"mañana a las 17", "17 hs", "a las 5 de la tarde", "a las cinco", "17:00", "17h00"})
+        QVERIFY2(times(text).contains(QStringLiteral("17:00")), text);
+    QVERIFY(times("a las ocho y media").contains(QStringLiteral("20:30")));
+    QVERIFY(times("Sábado 13, 8:20, en ayunas").contains(QStringLiteral("08:20")));
+    QVERIFY(!times("Turno el 11 de marzo a las 10:30").contains(QStringLiteral("09:00")));
+
     QString mention = QStringLiteral("La acción propuesta por el banco es pagar [E1].");
     const QString original = mention;
-    QVERIFY(ProactiveActions::takeProposal(&mention, now).isEmpty());
+    QVERIFY(ProactiveActions::takeProposal(&mention, now, {QStringLiteral("09:30")}).isEmpty());
     QCOMPARE(mention, original);
 }
 
