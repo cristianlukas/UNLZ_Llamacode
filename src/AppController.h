@@ -24,6 +24,7 @@
 #include "core/ModelRoleRegistry.h"
 #include "core/assistant/AssistantRuntime.h"
 #include "core/assistant/ProactiveCoordinator.h"
+#include "core/assistant/ProactiveDraftRunner.h"
 #include "core/assistant/ProactiveTechnicalSources.h"
 #include "core/notifications/BarkPushClient.h"
 #include "core/agents/AgentDefinitionStore.h"
@@ -432,6 +433,9 @@ public:
                                                 const QString &title);
     Q_INVOKABLE QVariantMap proposeProactiveReminder(const QString &jobId, const QString &dueAt,
                                                      const QString &title);
+    // Borrador de INGI para un aviso ya analizado (ver ProactiveDraftRunner).
+    Q_INVOKABLE QVariantMap prepareProactiveDraft(const QString &jobId);
+    Q_INVOKABLE void cancelProactiveDraft();
     // Compromisos detectados en la charla, siempre a confirmar.
     Q_INVOKABLE QVariantMap confirmCommitment(const QString &id, const QString &dueAt,
                                               const QString &title);
@@ -2228,6 +2232,7 @@ private:
     ModelRoleRegistry m_modelRoles;
     AssistantRuntime m_assistantRuntime;
     ProactiveCoordinator m_proactiveCoordinator;
+    ProactiveDraftRunner m_proactiveDraft;
     QTimer *m_proactiveDispatchTimer = nullptr;
     QTimer *m_memoryRetentionTimer = nullptr;
     bool m_memoryRetentionSweepInFlight = false;

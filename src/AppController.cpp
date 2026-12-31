@@ -2496,6 +2496,8 @@ AppController::AppController(QObject *parent) : QObject(parent)
             this, &AppController::updateProactiveDispatchState);
     connect(&m_proactiveCoordinator, &ProactiveCoordinator::changed,
             this, &AppController::proactiveActivityChanged);
+    connect(&m_proactiveDraft, &ProactiveDraftRunner::changed,
+            this, &AppController::proactiveActivityChanged);
     m_assistantRuntime.setProactiveEventHandler([this](const QVariantMap &event) {
         return m_proactiveCoordinator.ingestEvent(event);
     });
@@ -12951,6 +12953,12 @@ void AppController::updateProactiveDispatchState()
     }
     if (!proactiveGloballyEnabled || m_privacyModeEnabled)
         cancelProactiveCharlaDigest();
+    // Pausar, revocar o apagar corta el borrador en curso.
+    if (m_proactiveDraft.running()
+        && (!m_backgroundAgentEnabled || m_privacyModeEnabled
+            || !m_proactiveCoordinator.personalMemoryEvidence(m_proactiveDraft.activeJobId())
+                    .value(QStringLiteral("ok")).toBool()))
+        m_proactiveDraft.cancel(QStringLiteral("Se detuvo porque cambió el permiso de la responsabilidad."));
 
     const bool canRun = m_proactiveCoordinator.globallyEnabled()
         && m_backgroundAgentEnabled && !m_privacyModeEnabled;
@@ -13472,6 +13480,42 @@ QVariantMap AppController::proposeProactiveReminder(const QString &jobId, const 
         {{QStringLiteral("dueAt"), dueAt}, {QStringLiteral("title"), title}}));
 }
 
+QVariantMap AppController::prepareProactiveDraft(const QString &rawJobId)
+{
+    const QString jobId = rawJobId.trimmed();
+    const auto fail = [](const QString &message) {
+        return QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("message"), message}};
+    };
+    // Mismas condiciones que guardar la evidencia: trabajo terminado, fuente y
+    // responsabilidad vigentes, y sin privacidad ni apagado general.
+    const QVariantMap evidence = m_proactiveCoordinator.personalMemoryEvidence(jobId);
+    if (!evidence.value(QStringLiteral("ok")).toBool() || m_privacyModeEnabled)
+        return fail(QStringLiteral("Este aviso ya no está disponible para preparar un borrador."));
+    if (!serverRunning() || !serverReady())
+        return fail(QStringLiteral("Iniciá un modelo para preparar el borrador."));
+    ProactiveDraftRunner::Request request;
+    request.jobId = jobId;
+    request.title = evidence.value(QStringLiteral("title")).toString();
+    request.summary = evidence.value(QStringLiteral("summary")).toString();
+    request.serverBaseUrl = serverBaseUrl();
+    for (const QVariant &value : m_proactiveCoordinator.responsibilities()) {
+        const QVariantMap spec = value.toMap();
+        if (spec.value(QStringLiteral("id")) != evidence.value(QStringLiteral("responsibilityId"))) continue;
+        const QVariantMap budgets = spec.value(QStringLiteral("budgets")).toMap();
+        request.objective = spec.value(QStringLiteral("objective")).toString();
+        request.wallMs = proactiveWallBudgetMs(budgets.value(QStringLiteral("wallSeconds"), 300).toInt());
+        request.totalTokens = qBound(1024, budgets.value(QStringLiteral("totalTokens"), 65536).toInt(), 1000000);
+    }
+    QString error;
+    if (!m_proactiveDraft.start(request, &error)) return fail(error);
+    return {{QStringLiteral("ok"), true}};
+}
+
+void AppController::cancelProactiveDraft()
+{
+    m_proactiveDraft.cancel();
+}
+
 QVariantList AppController::commitmentSuggestions() const
 {
     return CommitmentSuggestionStore::pending();
@@ -13860,6 +13904,11 @@ QVariantList AppController::proactiveActivity() const
                 : QString());
             card.insert(QStringLiteral("action"), shown);
         }
+        QVariantMap draft = m_proactiveDraft.status(jobId);
+        if (draft.contains(QStringLiteral("path")))
+            draft.insert(QStringLiteral("url"), QUrl::fromLocalFile(
+                draft.take(QStringLiteral("path")).toString()).toString());
+        if (!draft.isEmpty()) card.insert(QStringLiteral("draft"), draft);
         card.insert(QStringLiteral("scopeSummary"), scopeSummary);
         card.insert(QStringLiteral("riskSummary"), riskSummary);
         card.insert(QStringLiteral("actionSummary"), actionSummary);

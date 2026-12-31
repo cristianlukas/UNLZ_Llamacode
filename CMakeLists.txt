@@ -103,6 +103,7 @@ set(CORE_SOURCES
     src/core/ModelRoleRegistry.cpp
     src/core/assistant/AssistantRuntime.cpp
     src/core/assistant/ProactiveCoordinator.cpp
+    src/core/assistant/ProactiveDraftRunner.cpp
     src/core/assistant/ProactiveGoogleSources.cpp
     src/core/assistant/ProactiveTechnicalSources.cpp
     src/core/assistant/ProactiveLocalSources.cpp
@@ -265,6 +266,7 @@ set(HEADERS
     src/core/ModelRoleRegistry.h
     src/core/assistant/AssistantRuntime.h
     src/core/assistant/ProactiveCoordinator.h
+    src/core/assistant/ProactiveDraftRunner.h
     src/core/assistant/ProactiveGoogleSources.h
     src/core/assistant/ProactiveTechnicalSources.h
     src/core/assistant/ProactiveLocalSources.h
@@ -826,6 +828,7 @@ if (BUILD_TESTS)
     add_lc_test(test_tool_surface_router tests/test_tool_surface_router.cpp)
     add_lc_test(test_assistant_runtime tests/test_assistant_runtime.cpp)
     add_lc_test(test_proactive_coordinator tests/test_proactive_coordinator.cpp)
+    add_lc_test(test_proactive_draft tests/test_proactive_draft.cpp)
     add_lc_test(test_proactive_google_sources tests/test_proactive_google_sources.cpp)
     add_lc_test(test_proactive_technical_sources tests/test_proactive_technical_sources.cpp)
     add_lc_test(test_proactive_local_sources tests/test_proactive_local_sources.cpp)

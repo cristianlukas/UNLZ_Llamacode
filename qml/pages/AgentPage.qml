@@ -875,6 +875,47 @@ Item {
                                         String(modelData.id ?? ""), "not_helpful")
                                 }
                             }
+                            ColumnLayout {
+                                id: draftBox
+                                Layout.fillWidth: true
+                                visible: String(modelData.state ?? "") === "completed"
+                                readonly property var draft: modelData.draft ?? ({})
+                                readonly property string draftState: String(draft.state ?? "")
+                                property string message: ""
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0
+                                    text: draftBox.message.length > 0 ? draftBox.message
+                                        : draftBox.draftState === "running" ? "Preparando un borrador…"
+                                        : draftBox.draftState === "ready" ? "Borrador listo. " + String(draftBox.draft.verdict ?? "")
+                                        : String(draftBox.draft.detail ?? "")
+                                    textFormat: Text.PlainText
+                                    color: Theme.textMuted
+                                    font.pixelSize: 10
+                                    wrapMode: Text.WordWrap
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    LcButton {
+                                        visible: draftBox.draftState === "ready"
+                                        text: "Abrir borrador"
+                                        Accessible.name: "Abrir el borrador preparado"
+                                        onClicked: Qt.openUrlExternally(draftBox.draft.url)
+                                    }
+                                    LcButton {
+                                        secondary: true
+                                        text: draftBox.draftState === "running" ? "Detener"
+                                            : draftBox.draftState === "ready" ? "Rehacer" : "Preparar borrador"
+                                        Accessible.name: text + " para " + String(modelData.evidenceTitle ?? "este aviso")
+                                        onClicked: {
+                                            if (draftBox.draftState === "running") { App.cancelProactiveDraft(); return }
+                                            const result = App.prepareProactiveDraft(String(modelData.id ?? ""))
+                                            draftBox.message = result.ok ? "" : result.message
+                                        }
+                                    }
+                                }
+                            }
                             ProactiveActionCard {
                                 Layout.fillWidth: true
                                 visible: String(modelData.state ?? "") === "completed"

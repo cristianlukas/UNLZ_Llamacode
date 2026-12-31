@@ -67,3 +67,12 @@ es un recordatorio local.
   a ejecutar. Editar, pausar, apagar o revocar invalida la aprobación anterior.
 - `AppController` ejecuta con una clave estable por propuesta. Si se corta a la mitad,
   `reconcileProactiveActions` mira si el recordatorio existe: no lo crea de nuevo.
+
+## Borradores (subagente por responsabilidad)
+
+"Preparar borrador" en un aviso ya analizado lanza `ProactiveDraftRunner`: un
+subagente redacta `borrador.md` en una carpeta propia y otro, de sólo lectura, lo
+contrasta con el evento. Sólo tienen lectura y escritura de archivos en esa carpeta:
+ni shell, ni red, ni correo, ni escritorio. El tiempo y los tokens de la
+responsabilidad valen para los dos. Pausar, revocar, apagar o activar privacidad lo
+corta en el acto. El resultado es un archivo para que el usuario lo lea.

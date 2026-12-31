@@ -9,6 +9,7 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QThread>
+#include <QTimer>
 #include <QUrl>
 #include <algorithm>
 
@@ -147,15 +148,22 @@ void SubAgentRunner::start()
         QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), sys}},
         QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), m_taskPrompt}}
     };
+    if (m_wallMs > 0)
+        QTimer::singleShot(m_wallMs, this, [this]() { stopWith(QStringLiteral("[corte: se acabó el tiempo]")); });
     runCompletion();
 }
 
 void SubAgentRunner::cancel()
 {
+    stopWith(QStringLiteral("[sub-agente cancelado]"));
+}
+
+void SubAgentRunner::stopWith(const QString &reason)
+{
     if (m_done) return;
     if (m_reply) { QNetworkReply *r = m_reply; m_reply = nullptr; r->disconnect(this); r->abort(); r->deleteLater(); }
     if (m_worker) QMetaObject::invokeMethod(m_worker, "cancelShell", Qt::QueuedConnection);
-    finishUp(QStringLiteral("[sub-agente cancelado]"), false);
+    finishUp(reason, false);
 }
 
 void SubAgentRunner::runCompletion()
@@ -163,10 +171,27 @@ void SubAgentRunner::runCompletion()
     if (m_done) return;
     if (++m_iters > kMaxIters) { finishUp(m_lastAssistantText + QStringLiteral("\n[corte: límite de iteraciones]"), false); return; }
 
-    const QJsonArray tools = filteredToolSchemas(m_readOnly, m_readOnlyShell, m_desktopBlocked);
+    QJsonArray tools = filteredToolSchemas(m_readOnly, m_readOnlyShell, m_desktopBlocked);
+    if (!m_allowedTools.isEmpty()) {
+        for (qsizetype i = tools.size() - 1; i >= 0; --i)
+            if (!m_allowedTools.contains(tools.at(i).toObject().value(QStringLiteral("function"))
+                                             .toObject().value(QStringLiteral("name")).toString()))
+                tools.removeAt(i);
+    }
+    int outputLimit = m_maxOutputTokens;
+    if (m_totalTokens > 0) {
+        // Estimación prudente (2 bytes por token), igual que el presupuesto proactivo.
+        const int prompt = int(qMin<qsizetype>(1 << 28,
+            (QJsonDocument(m_messages).toJson(QJsonDocument::Compact).size()
+             + QJsonDocument(tools).toJson(QJsonDocument::Compact).size()) / 2));
+        m_maxPromptTokens = qMax(m_maxPromptTokens, prompt);
+        const int left = m_totalTokens - tokensUsed();
+        if (left < 256) return stopWith(QStringLiteral("[corte: se acabaron los tokens]"));
+        outputLimit = qMin(outputLimit, left);
+    }
     const QJsonObject payload = buildCompletionPayload(
         m_messages, tools, m_modelId, m_temperature, m_reasoningEffort,
-        m_reasoningBudget, m_maxOutputTokens);
+        m_reasoningBudget, outputLimit);
 
     QNetworkRequest req((QUrl(m_serverBaseUrl + QStringLiteral("/v1/chat/completions"))));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
@@ -225,6 +250,11 @@ void SubAgentRunner::handleStreamFinished(bool ok, const QString &err)
 {
     if (m_done) return;
     if (!ok) { finishUp(QStringLiteral("[error de red en sub-agente: %1]").arg(err), false); return; }
+
+    qsizetype produced = m_streamContent.toUtf8().size();
+    for (const QJsonObject &call : std::as_const(m_streamToolCalls))
+        produced += QJsonDocument(call).toJson(QJsonDocument::Compact).size();
+    m_outputTokens += int(produced / 2);
 
     // Quitar <think> del texto (el sub-agente no necesita reenviarlo).
     QString content = m_streamContent;
@@ -290,6 +320,17 @@ bool SubAgentRunner::dispatchCall(const QJsonObject &call)
     const QString name = fn.value(QStringLiteral("name")).toString();
     const QString id = call.value(QStringLiteral("id")).toString();
     const QString argStr = subArgsToString(fn.value(QStringLiteral("arguments")));
+
+    if (!m_allowedTools.isEmpty() && !m_allowedTools.contains(name)) {
+        emit progressed(m_id, QStringLiteral("⛔ %1 (no habilitada en esta tarea)").arg(name));
+        m_messages.append(QJsonObject{
+            {QStringLiteral("role"), QStringLiteral("tool")},
+            {QStringLiteral("tool_call_id"), id},
+            {QStringLiteral("content"), QStringLiteral(
+                "['%1' no está habilitada en esta tarea. Usá sólo: %2.]")
+                 .arg(name, m_allowedTools.join(QStringLiteral(", ")))}});
+        return false;
+    }
 
     // Aunque no se le ofrezca, un modelo puede inventar la llamada: rechazarla.
     if (m_desktopBlocked && name.startsWith(QLatin1String("desktop_"))) {

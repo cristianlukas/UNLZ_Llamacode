@@ -59,6 +59,12 @@ public:
     // Tools que ve el modelo, ya filtradas por las políticas de esta rama.
     static QJsonArray filteredToolSchemas(bool readOnly, bool readOnlyShell, bool desktopBlocked);
     void setReadOnlyShell(bool allow) { m_readOnlyShell = allow; }
+    // Lista cerrada: lo que no está no se ofrece ni se ejecuta. Vacía = sin límite.
+    void setAllowedTools(const QStringList &tools) { m_allowedTools = tools; }
+    // Tope de reloj y de tokens (contexto más grande + todo lo generado). Al llegar
+    // se corta y el resultado dice por qué. 0 = sin tope.
+    void setBudget(int wallMs, int totalTokens) { m_wallMs = wallMs; m_totalTokens = totalTokens; }
+    int tokensUsed() const { return m_maxPromptTokens + m_outputTokens; }
 
     // System prompt del sub-agente. Pura y estática → unit-testeable. honey=true
     // suma la directiva de frugalidad (código YAGNI, respuesta-primero, salida
@@ -83,6 +89,7 @@ private:
     void handleStreamData();
     void handleStreamFinished(bool ok, const QString &err);
     void finishUp(const QString &result, bool ok);
+    void stopWith(const QString &reason);
 
     QString m_id;
     QString m_serverBaseUrl;
@@ -100,6 +107,11 @@ private:
     bool    m_readOnly = false;
     bool    m_readOnlyShell = false;
     bool    m_desktopBlocked = false;
+    QStringList m_allowedTools;
+    int     m_wallMs = 0;
+    int     m_totalTokens = 0;
+    int     m_maxPromptTokens = 0;
+    int     m_outputTokens = 0;
     QString m_systemOverride;
 
     QNetworkAccessManager *m_nam = nullptr;
