@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QSqlDatabase>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -108,6 +109,23 @@ public:
     bool consumeApproval(const QString &approvalId, const QString &responsibilityId,
                          const QString &action, const QString &accountId,
                          const QString &payloadHash, qint64 nowMs = 0);
+    // Acciones propuestas para un trabajo, una por trabajo. La aprobación queda
+    // atada al hash exacto de lo que se mostró, vence a las 24 h y sirve una vez.
+    QVariantMap proposeAction(const QString &jobId, const QString &tool,
+                              const QVariantMap &arguments, qint64 nowMs = 0);
+    // Editar reemplaza los argumentos y pide una aprobación nueva: la anterior
+    // deja de valer. También revive una propuesta vencida o revocada.
+    QVariantMap editAction(const QString &actionId, const QVariantMap &arguments,
+                           qint64 nowMs = 0);
+    Q_INVOKABLE bool rejectAction(const QString &actionId);
+    // Único camino hacia la ejecución: aprueba y consume en el acto. Devuelve
+    // {ok, tool, args} o el motivo por el que no se puede ejecutar.
+    QVariantMap claimAction(const QString &actionId, const QString &shownHash,
+                            qint64 nowMs = 0);
+    bool finishAction(const QString &actionId, bool ok, const QString &detail);
+    QVariantMap actionForJob(const QString &jobId, qint64 nowMs = 0) const;
+    // Quedaron a mitad de camino (cierre inesperado) desde hace minAgeMs o más.
+    QStringList interruptedActions(qint64 minAgeMs, qint64 nowMs = 0) const;
     // Redacts event detail after each responsibility's retention period while
     // retaining hashed dedupe keys and minimal job state for recovery/audit.
     int redactExpiredDetails(qint64 nowMs = 0);
@@ -128,6 +146,9 @@ signals:
     void storageFailed(const QString &message);
 
 private:
+    QVariantMap requestActionApproval(const QString &actionId, const QString &responsibilityId,
+                                      const QString &tool, const QVariantMap &arguments,
+                                      qint64 nowMs);
     bool open(const QString &databasePath);
     bool initializeSchema();
     bool execute(const QString &sql, QString *error = nullptr) const;

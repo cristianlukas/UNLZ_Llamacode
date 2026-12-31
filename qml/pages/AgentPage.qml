@@ -823,6 +823,15 @@ Item {
                                         String(modelData.id ?? ""), "not_helpful")
                                 }
                             }
+                            ProactiveActionCard {
+                                Layout.fillWidth: true
+                                visible: String(modelData.state ?? "") === "completed"
+                                jobId: String(modelData.id ?? "")
+                                suggestedTitle: String(modelData.evidenceTitle ?? "")
+                                action: modelData.action ?? null
+                                onEditRequested: (jobId, actionId, dueLocal, title) =>
+                                    proactiveActionDialog.openFor(jobId, actionId, dueLocal, title)
+                            }
                             RowLayout {
                                 Layout.fillWidth: true
                                 visible: String(modelData.state ?? "") === "completed"
@@ -2141,6 +2150,69 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+    Dialog {
+        id: proactiveActionDialog
+        property string jobId: ""
+        property string actionId: ""
+        modal: true
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(420, parent.width - 40)
+        title: "Recordatorio"
+        function openFor(job, action, dueLocal, title) {
+            jobId = job
+            actionId = action
+            proactiveActionDue.text = dueLocal
+            proactiveActionTitle.text = title
+            proactiveActionError.text = ""
+            open()
+        }
+        function save() {
+            const result = actionId.length > 0
+                ? App.editProactiveAction(actionId, proactiveActionDue.text, proactiveActionTitle.text)
+                : App.proposeProactiveReminder(jobId, proactiveActionDue.text, proactiveActionTitle.text)
+            if (result.ok) close()
+            else proactiveActionError.text = String(result.message ?? "No se pudo guardar.")
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text { text: "Qué recordar"; color: Theme.textMuted; font.pixelSize: 11 }
+            LcTextField {
+                id: proactiveActionTitle
+                Layout.fillWidth: true
+                maximumLength: 160
+                Accessible.name: "Texto del recordatorio"
+            }
+            Text { text: "Fecha y hora"; color: Theme.textMuted; font.pixelSize: 11 }
+            LcTextField {
+                id: proactiveActionDue
+                Layout.fillWidth: true
+                placeholderText: "2027-01-15 09:30"
+                Accessible.name: "Fecha y hora local del recordatorio"
+            }
+            Text {
+                id: proactiveActionError
+                Layout.fillWidth: true
+                visible: text.length > 0
+                color: Theme.warnText
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "Queda como propuesta: después tenés que aprobarla en la tarjeta."
+                color: Theme.textMuted
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                LcButton { text: "Cancelar"; secondary: true; onClicked: proactiveActionDialog.close() }
+                LcButton { text: "Guardar"; onClicked: proactiveActionDialog.save() }
             }
         }
     }

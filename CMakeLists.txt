@@ -106,6 +106,7 @@ set(CORE_SOURCES
     src/core/assistant/ProactiveGoogleSources.cpp
     src/core/assistant/ProactiveTechnicalSources.cpp
     src/core/assistant/ProactiveLocalSources.cpp
+    src/core/assistant/ProactiveActions.cpp
     src/core/assistant/ProactiveAlertPolicy.cpp
     src/core/assistant/ProactiveResponseValidator.cpp
     src/core/notifications/BarkPushClient.cpp
@@ -266,6 +267,7 @@ set(HEADERS
     src/core/assistant/ProactiveGoogleSources.h
     src/core/assistant/ProactiveTechnicalSources.h
     src/core/assistant/ProactiveLocalSources.h
+    src/core/assistant/ProactiveActions.h
     src/core/assistant/ProactiveAlertPolicy.h
     src/core/assistant/ProactiveResponseValidator.h
     src/core/notifications/BarkPushClient.h
@@ -586,6 +588,7 @@ qt_add_qml_module(LlamaCode
         qml/components/GoogleWorkspaceSettingsSection.qml
         qml/components/SettingsChatSection.qml
         qml/components/LcHarnessEditor.qml
+        qml/components/ProactiveActionCard.qml
         qml/components/LcScrollBar.qml
         qml/components/OpencodeConfigDialog.qml
         qml/components/MermaidPreviewDialog.qml
@@ -901,6 +904,8 @@ if (BUILD_TESTS)
         tests/qml/LcSwitch.qml
         qml/components/LcScrollBar.qml
         tests/qml/tst_harness_editor.qml
+        tests/qml/tst_proactive_action.qml
+        qml/components/ProactiveActionCard.qml
         qml/components/LcHarnessEditor.qml
         qml/components/NavigationPolicy.js
         qml/components/SetupWizardPolicy.js
@@ -1150,6 +1155,13 @@ if (BUILD_TESTS)
     set_tests_properties(qml_datalab PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_ASSUME_STDERR_HAS_CONSOLE=1"
         FAIL_REGULAR_EXPRESSION "FAIL |ReferenceError|Unable to assign")
+
+    add_test(NAME qml_proactive_action
+             COMMAND "${_lc_qt_bin}/qml" -I "${LC_QML_HARNESS_DIR}"
+                     "${LC_QML_HARNESS_DIR}/tst_proactive_action.qml")
+    set_tests_properties(qml_proactive_action PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_ASSUME_STDERR_HAS_CONSOLE=1"
+        FAIL_REGULAR_EXPRESSION "FAIL |ReferenceError|TypeError|Unable to assign")
 
     add_test(NAME qml_harness_editor
              COMMAND "${_lc_qt_bin}/qml" -I "${LC_QML_HARNESS_DIR}"

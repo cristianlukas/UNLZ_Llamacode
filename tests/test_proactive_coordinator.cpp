@@ -16,6 +16,7 @@
 #include <QUuid>
 #include <memory>
 
+#include "core/assistant/ProactiveActions.h"
 #include "core/assistant/ProactiveCoordinator.h"
 
 class ProactiveCoordinatorTests final : public QObject
@@ -63,6 +64,9 @@ private slots:
     void revokingSourceGrantCancelsItsPendingWork();
     void sourceGrantExpiryIsValidatedAndStopsIngestion();
     void approvalsArePayloadBoundExpiringAndSingleUse();
+    void proposalLineIsParsedStrictlyAndRemoved();
+    void actionsRunOnlyWithTheExactCurrentApproval();
+    void actionsSurviveRestartWithoutRunningTwice();
     void jobFeedbackPersistsAndExpiresWithResponsibilityRetention();
     void migratesSchemaV4ToV5WithFeedbackAvailable();
     void retentionRedactsOldDetailsAndPreservesDedupe();
@@ -2272,6 +2276,190 @@ void ProactiveCoordinatorTests::approvalsArePayloadBoundExpiringAndSingleUse()
     QVERIFY(!coordinator.consumeApproval(expiringId, id, QStringLiteral("gmail_draft"),
                                          QStringLiteral("user@example.test"), hash,
                                          QDateTime::currentMSecsSinceEpoch() + 10 * 60 * 1000));
+}
+
+void ProactiveCoordinatorTests::proposalLineIsParsedStrictlyAndRemoved()
+{
+    const QDateTime now(QDate(2027, 1, 4), QTime(10, 0));
+    QString answer = QStringLiteral("## Inferencias del agente\n- Hay turno [E1].\n"
+                                    "**Acción propuesta: recordatorio | 2027-01-05T09:30 | Turno con el dentista [E1]**");
+    QVariantMap proposal = ProactiveActions::takeProposal(&answer, now);
+    QCOMPARE(proposal.value(QStringLiteral("tool")).toString(),
+             QString::fromLatin1(ProactiveActions::kReminderTool));
+    const QVariantMap args = proposal.value(QStringLiteral("args")).toMap();
+    QCOMPARE(args.value(QStringLiteral("title")).toString(), QStringLiteral("Turno con el dentista"));
+    const QDateTime due = QDateTime::fromString(args.value(QStringLiteral("dueAt")).toString(), Qt::ISODate);
+    QCOMPARE(due.toLocalTime(), QDateTime(QDate(2027, 1, 5), QTime(9, 30)));
+    QCOMPARE(answer, QStringLiteral("## Inferencias del agente\n- Hay turno [E1]."));
+    // Forma canónica estable: normalizar dos veces da lo mismo.
+    QCOMPARE(ProactiveActions::normalizeArguments(
+                 QString::fromLatin1(ProactiveActions::kReminderTool), args, now), args);
+
+    const QStringList discarded{
+        QStringLiteral("Acción propuesta: ninguna"),
+        QStringLiteral("Acción propuesta: recordatorio | 2027-01-05 | Sin hora"),
+        QStringLiteral("Acción propuesta: recordatorio | mañana 9 | Vago"),
+        QStringLiteral("Acción propuesta: recordatorio | 2026-01-05T09:30 | Ya pasó"),
+        QStringLiteral("Acción propuesta: recordatorio | 2027-02-30T09:30 | No existe"),
+        QStringLiteral("Acción propuesta: recordatorio | 2027-01-05T09:30 | "),
+        QStringLiteral("Acción propuesta: borrar | 2027-01-05T09:30 | archivos")};
+    for (const QString &line : discarded) {
+        QString text = QStringLiteral("Hola\n") + line;
+        QVERIFY2(ProactiveActions::takeProposal(&text, now).isEmpty(), qPrintable(line));
+        QCOMPARE(text, QStringLiteral("Hola"));
+    }
+    QString mention = QStringLiteral("La acción propuesta por el banco es pagar [E1].");
+    const QString original = mention;
+    QVERIFY(ProactiveActions::takeProposal(&mention, now).isEmpty());
+    QCOMPARE(mention, original);
+}
+
+// Aceptación de ING-04: ninguna aprobación vencida, repetida, cambiada o
+// revocada llega a la ejecución.
+void ProactiveCoordinatorTests::actionsRunOnlyWithTheExactCurrentApproval()
+{
+    ProactiveCoordinator coordinator(databasePath());
+    const QString id = create(coordinator);
+    const QString tool = QString::fromLatin1(ProactiveActions::kReminderTool);
+    int next = 0;
+    const auto newJob = [&]() {
+        const QString jobId = ingest(coordinator, id, QStringLiteral("action-%1").arg(++next))
+                                  .value(QStringLiteral("jobId")).toString();
+        const QVariantMap claim = coordinator.claimNextJob(QStringLiteral("worker"), 30000);
+        coordinator.finishJob(jobId, claim.value(QStringLiteral("leaseToken")).toString(), true);
+        return jobId;
+    };
+    const QVariantMap args{
+        {QStringLiteral("dueAt"), QDateTime::currentDateTime().addDays(2)
+             .toString(QStringLiteral("yyyy-MM-dd HH:mm"))},
+        {QStringLiteral("title"), QStringLiteral("Pagar la luz")}};
+    const auto propose = [&](const QString &jobId) {
+        return coordinator.proposeAction(jobId, tool, args);
+    };
+    const auto ok = [](const QVariantMap &result) { return result.value(QStringLiteral("ok")).toBool(); };
+    const auto state = [&](const QString &jobId) {
+        return coordinator.actionForJob(jobId).value(QStringLiteral("state")).toString();
+    };
+
+    // Camino feliz, y una sola vez.
+    QString job = newJob();
+    QVariantMap proposed = propose(job);
+    QVERIFY2(ok(proposed), qPrintable(proposed.value(QStringLiteral("error")).toString()));
+    QString action = proposed.value(QStringLiteral("actionId")).toString();
+    QString hash = proposed.value(QStringLiteral("hash")).toString();
+    QCOMPARE(state(job), QStringLiteral("pending"));
+    QVERIFY(!ok(propose(job)));                                            // una por trabajo
+    QVERIFY(!ok(coordinator.claimAction(action, QString(64, QLatin1Char('a'))))); // otro contenido
+    QVERIFY(!ok(coordinator.claimAction(action, QString())));
+    const QVariantMap claimed = coordinator.claimAction(action, hash);
+    QVERIFY(ok(claimed));
+    QCOMPARE(claimed.value(QStringLiteral("args")).toMap(),
+             proposed.value(QStringLiteral("args")).toMap());
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));                   // repetida
+    QVERIFY(!ok(coordinator.editAction(action, args)));                    // ya en curso
+    QVERIFY(coordinator.finishAction(action, true, QStringLiteral("r1")));
+    QVERIFY(!coordinator.finishAction(action, false, QString()));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));
+    QVERIFY(!ok(coordinator.editAction(action, args)));
+    QCOMPARE(state(job), QStringLiteral("executed"));
+
+    // Editada: el hash viejo no sirve, el nuevo sí.
+    job = newJob(); proposed = propose(job);
+    action = proposed.value(QStringLiteral("actionId")).toString();
+    hash = proposed.value(QStringLiteral("hash")).toString();
+    QVariantMap changed = args;
+    changed.insert(QStringLiteral("title"), QStringLiteral("Pagar el gas"));
+    const QVariantMap edited = coordinator.editAction(action, changed);
+    QVERIFY(ok(edited));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));
+    // Manipulada en el archivo después de mostrarla.
+    const QString connection = QStringLiteral("tamper");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(databasePath());
+        QVERIFY(db.open());
+        QSqlQuery query(db);
+        QVERIFY(query.exec(QStringLiteral("UPDATE proactive_actions SET args_json="
+                                          "replace(args_json,'el gas','otra cosa')")));
+        QVERIFY(!ok(coordinator.claimAction(action, edited.value(QStringLiteral("hash")).toString())));
+        QVERIFY(query.exec(QStringLiteral("UPDATE proactive_actions SET args_json="
+                                          "replace(args_json,'otra cosa','el gas')")));
+    }
+    QSqlDatabase::removeDatabase(connection);
+    // Vencida: ni 24 h después ni pasada la hora del recordatorio.
+    QVERIFY(!ok(coordinator.claimAction(action, edited.value(QStringLiteral("hash")).toString(),
+                                        QDateTime::currentMSecsSinceEpoch() + 25LL * 3600 * 1000)));
+    QCOMPARE(coordinator.actionForJob(job, QDateTime::currentMSecsSinceEpoch() + 25LL * 3600 * 1000)
+                 .value(QStringLiteral("state")).toString(), QStringLiteral("expired"));
+    QVERIFY(ok(coordinator.claimAction(action, edited.value(QStringLiteral("hash")).toString())));
+
+    // Rechazada; editar la revive con otra aprobación.
+    job = newJob(); proposed = propose(job);
+    action = proposed.value(QStringLiteral("actionId")).toString();
+    hash = proposed.value(QStringLiteral("hash")).toString();
+    QVERIFY(coordinator.rejectAction(action));
+    QVERIFY(!coordinator.rejectAction(action));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));
+    QCOMPARE(state(job), QStringLiteral("rejected"));
+    QVERIFY(ok(coordinator.editAction(action, args)));
+    QVERIFY(ok(coordinator.claimAction(action, hash)));
+
+    // Revocada: pausa, modo sin acciones y apagado general.
+    job = newJob(); proposed = propose(job);
+    action = proposed.value(QStringLiteral("actionId")).toString();
+    hash = proposed.value(QStringLiteral("hash")).toString();
+    QVERIFY(coordinator.setResponsibilityPaused(id, true));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));
+    QVERIFY(!ok(coordinator.editAction(action, args)));
+    QVERIFY(coordinator.setResponsibilityPaused(id, false));
+    QVERIFY(coordinator.setResponsibilityMode(id, QStringLiteral("off")));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));
+    QVERIFY(coordinator.setResponsibilityMode(id, QStringLiteral("bounded")));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));                   // no revive sola
+    QCOMPARE(state(job), QStringLiteral("revoked"));
+    QVERIFY(ok(coordinator.editAction(action, args)));
+    QVERIFY(coordinator.setGloballyEnabled(false));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));
+    QVERIFY(coordinator.setGloballyEnabled(true));
+    QVERIFY(!ok(coordinator.claimAction(action, hash)));
+}
+
+void ProactiveCoordinatorTests::actionsSurviveRestartWithoutRunningTwice()
+{
+    const QString tool = QString::fromLatin1(ProactiveActions::kReminderTool);
+    QString job, action, hash;
+    {
+        ProactiveCoordinator coordinator(databasePath());
+        const QString id = create(coordinator, QStringLiteral("bounded"), true, 1);
+        job = ingest(coordinator, id, QStringLiteral("restart-action"))
+                  .value(QStringLiteral("jobId")).toString();
+        const QVariantMap claim = coordinator.claimNextJob(QStringLiteral("worker"), 30000);
+        QVERIFY(coordinator.finishJob(job, claim.value(QStringLiteral("leaseToken")).toString(), true));
+        const QVariantMap proposed = coordinator.proposeAction(job, tool,
+            {{QStringLiteral("dueAt"), QDateTime::currentDateTime().addDays(3).toString(Qt::ISODate)},
+             {QStringLiteral("title"), QStringLiteral("Turno")}});
+        action = proposed.value(QStringLiteral("actionId")).toString();
+        hash = proposed.value(QStringLiteral("hash")).toString();
+    }
+    {
+        ProactiveCoordinator coordinator(databasePath());
+        QCOMPARE(coordinator.actionForJob(job).value(QStringLiteral("hash")).toString(), hash);
+        QVERIFY(coordinator.claimAction(action, hash).value(QStringLiteral("ok")).toBool());
+        // Se corta acá: ni terminada ni fallada.
+    }
+    ProactiveCoordinator coordinator(databasePath());
+    ProactiveCoordinator other(databasePath());
+    QVERIFY(!coordinator.claimAction(action, hash).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!other.claimAction(action, hash).value(QStringLiteral("ok")).toBool());
+    QVERIFY(coordinator.interruptedActions(60000).isEmpty());
+    QCOMPARE(coordinator.interruptedActions(0), QStringList{action});
+    QVERIFY(coordinator.finishAction(action, false, QStringLiteral("cortada")));
+    QCOMPARE(coordinator.actionForJob(job).value(QStringLiteral("state")).toString(),
+             QStringLiteral("failed"));
+    // La retención también borra el contenido de la acción.
+    QVERIFY(coordinator.redactExpiredDetails(
+        QDateTime::currentMSecsSinceEpoch() + 2 * 24LL * 60 * 60 * 1000) > 0);
+    QVERIFY(coordinator.actionForJob(job).value(QStringLiteral("args")).toMap().isEmpty());
 }
 
 void ProactiveCoordinatorTests::jobFeedbackPersistsAndExpiresWithResponsibilityRetention()

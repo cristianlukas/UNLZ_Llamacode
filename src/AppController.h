@@ -422,6 +422,16 @@ public:
     ProactiveCoordinator *proactiveCoordinator() { return &m_proactiveCoordinator; }
     QVariantList proactiveActivity() const;
     Q_INVOKABLE bool cancelProactiveAnalysis(const QString &jobId);
+    // Acciones propuestas por INGI. Aprobar ejecuta sólo lo que mostraba la
+    // tarjeta (shownHash); editar o crear una siempre exige aprobar después.
+    Q_INVOKABLE QVariantMap approveProactiveAction(const QString &actionId,
+                                                   const QString &shownHash);
+    Q_INVOKABLE QVariantMap editProactiveAction(const QString &actionId, const QString &dueAt,
+                                                const QString &title);
+    Q_INVOKABLE QVariantMap proposeProactiveReminder(const QString &jobId, const QString &dueAt,
+                                                     const QString &title);
+    // Cierra las que quedaron a medias por un corte, mirando si se hicieron.
+    void reconcileProactiveActions(qint64 minAgeMs = 60000);
     Q_INVOKABLE QVariantMap saveProactiveEvidenceToPersonalMemory(const QString &jobId);
     QVariantList auxiliaryJobs() const
     { return m_auxiliaryScheduler ? m_auxiliaryScheduler->snapshot() : QVariantList{}; }
@@ -2322,6 +2332,8 @@ private:
     // Entrega ya ordenada por AssistantRuntime::releaseProactiveDeliveries.
     void deliverProactiveChannels(const QVariantMap &delivery);
     void releaseProactiveAlerts();
+    void storeProactiveProposal(const QString &jobId, const QVariantMap &proposal);
+    static QVariantMap proactiveActionResult(QVariantMap result);
     static QVariantMap takeProactiveAlert(const QVariantMap &message, QString *answer);
     static QVariantMap unverifiedAlert(QVariantMap alert);
     static QVariantMap unverifiedAlertChannels(const QVariantMap &alert,

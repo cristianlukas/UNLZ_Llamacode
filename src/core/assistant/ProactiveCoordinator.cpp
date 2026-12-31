@@ -1,4 +1,5 @@
 #include "ProactiveCoordinator.h"
+#include "ProactiveActions.h"
 #include "ProactiveAlertPolicy.h"
 
 #include "core/tasks/CronSchedule.h"
@@ -568,6 +569,12 @@ bool ProactiveCoordinator::initializeSchema()
                        "action TEXT NOT NULL, account_id TEXT NOT NULL, payload_hash TEXT NOT NULL, "
                        "expires_at_ms INTEGER NOT NULL, state TEXT NOT NULL, created_at_ms INTEGER NOT NULL, "
                        "updated_at_ms INTEGER NOT NULL)"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS proactive_actions ("
+                       "id TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE, "
+                       "responsibility_id TEXT NOT NULL REFERENCES responsibilities(id), "
+                       "tool TEXT NOT NULL, args_json TEXT NOT NULL, args_hash TEXT NOT NULL, "
+                       "approval_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', "
+                       "created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)"),
         QStringLiteral("CREATE TABLE IF NOT EXISTS source_cursors ("
                        "responsibility_id TEXT NOT NULL REFERENCES responsibilities(id), source_id TEXT NOT NULL, "
                        "cursor TEXT NOT NULL, last_success_utc TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', "
@@ -2279,7 +2286,9 @@ QVariantMap ProactiveCoordinator::ingestEvent(const QVariantMap &input)
             QStringLiteral("SELECT COALESCE(SUM(LENGTH(CAST(cursor AS BLOB)) + LENGTH(CAST(error AS BLOB))),0) "
                            "FROM source_cursors WHERE responsibility_id=:id"),
             QStringLiteral("SELECT COALESCE(SUM(LENGTH(CAST(action AS BLOB)) + LENGTH(CAST(account_id AS BLOB)) "
-                           "+ LENGTH(CAST(payload_hash AS BLOB))),0) FROM approvals WHERE responsibility_id=:id")};
+                           "+ LENGTH(CAST(payload_hash AS BLOB))),0) FROM approvals WHERE responsibility_id=:id"),
+            QStringLiteral("SELECT COALESCE(SUM(LENGTH(CAST(args_json AS BLOB)) "
+                           "+ LENGTH(CAST(detail AS BLOB))),0) FROM proactive_actions WHERE responsibility_id=:id")};
         qint64 storedBytes = QJsonDocument(spec).toJson(QJsonDocument::Compact).size();
         for (const QString &usageSql : usageQueries) {
             QSqlQuery usage(m_db);
@@ -3120,6 +3129,253 @@ bool ProactiveCoordinator::consumeApproval(const QString &approvalId,
     return ok;
 }
 
+QVariantMap ProactiveCoordinator::requestActionApproval(const QString &actionId,
+                                                        const QString &responsibilityId,
+                                                        const QString &tool,
+                                                        const QVariantMap &arguments,
+                                                        qint64 nowMs)
+{
+    const auto fail = [](const QString &error) {
+        return QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}};
+    };
+    const QString hash = ProactiveActions::payloadHash(tool, arguments);
+    // Nunca aprobable después de la hora del propio recordatorio.
+    const qint64 due = QDateTime::fromString(
+        arguments.value(QStringLiteral("dueAt")).toString(), Qt::ISODate).toMSecsSinceEpoch();
+    const qint64 expires = qMin(nowMs + kDayMs - 60 * 1000, due);
+    const QVariantMap approval = requestApproval(
+        responsibilityId, tool, QStringLiteral("local"), hash,
+        QDateTime::fromMSecsSinceEpoch(expires, QTimeZone::utc()).toString(Qt::ISODateWithMs));
+    if (!approval.value(QStringLiteral("ok")).toBool()) return approval;
+    const QString approvalId = approval.value(QStringLiteral("approvalId")).toString();
+    if (!m_db.transaction()) return fail(m_db.lastError().text());
+    QSqlQuery old(m_db);
+    old.prepare(QStringLiteral("UPDATE approvals SET state='revoked',updated_at_ms=:now "
+                               "WHERE state IN ('pending','approved') AND id="
+                               "(SELECT approval_id FROM proactive_actions WHERE id=:id)"));
+    old.bindValue(QStringLiteral(":now"), nowMs);
+    old.bindValue(QStringLiteral(":id"), actionId);
+    QSqlQuery update(m_db);
+    update.prepare(QStringLiteral(
+        "UPDATE proactive_actions SET args_json=:args,args_hash=:hash,approval_id=:approval,"
+        "state='pending',detail='',updated_at_ms=:now WHERE id=:id "
+        "AND state IN ('pending','expired','rejected','failed')"));
+    update.bindValue(QStringLiteral(":args"), jsonText(QJsonObject::fromVariantMap(arguments)));
+    update.bindValue(QStringLiteral(":hash"), hash);
+    update.bindValue(QStringLiteral(":approval"), approvalId);
+    update.bindValue(QStringLiteral(":now"), nowMs);
+    update.bindValue(QStringLiteral(":id"), actionId);
+    if (!old.exec() || !update.exec() || update.numRowsAffected() != 1 || !m_db.commit()) {
+        m_db.rollback();
+        decideApproval(approvalId, false);
+        return fail(QStringLiteral("action_not_editable"));
+    }
+    emit changed();
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("actionId"), actionId},
+            {QStringLiteral("hash"), hash}, {QStringLiteral("args"), arguments}};
+}
+
+QVariantMap ProactiveCoordinator::proposeAction(const QString &jobId, const QString &tool,
+                                                const QVariantMap &arguments, qint64 nowMs)
+{
+    const auto fail = [](const QString &error) {
+        return QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}};
+    };
+    if (!m_ready) return fail(QStringLiteral("proactive_ledger_unavailable"));
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    QString error;
+    const QVariantMap canonical = ProactiveActions::normalizeArguments(
+        tool, arguments, QDateTime::fromMSecsSinceEpoch(now, QTimeZone::utc()), &error);
+    if (canonical.isEmpty()) return fail(error);
+    QSqlQuery job(m_db);
+    job.prepare(QStringLiteral("SELECT responsibility_id FROM jobs WHERE id=:id "
+                               "AND state IN ('running','completed')"));
+    job.bindValue(QStringLiteral(":id"), jobId.trimmed());
+    if (!job.exec() || !job.next()) return fail(QStringLiteral("proactive_job_not_found"));
+    const QString responsibilityId = job.value(0).toString();
+    job.finish();
+    const QString actionId = newId(QStringLiteral("action-"));
+    QSqlQuery insert(m_db);
+    // Un trabajo, una propuesta: repetir el análisis no agrega otra.
+    insert.prepare(QStringLiteral(
+        "INSERT OR IGNORE INTO proactive_actions(id,job_id,responsibility_id,tool,args_json,args_hash,"
+        "state,created_at_ms,updated_at_ms) VALUES(:id,:job,:responsibility,:tool,'{}','','pending',:now,:now)"));
+    insert.bindValue(QStringLiteral(":id"), actionId);
+    insert.bindValue(QStringLiteral(":job"), jobId.trimmed());
+    insert.bindValue(QStringLiteral(":responsibility"), responsibilityId);
+    insert.bindValue(QStringLiteral(":tool"), tool);
+    insert.bindValue(QStringLiteral(":now"), now);
+    if (!insert.exec()) return fail(sqlError(insert));
+    if (insert.numRowsAffected() != 1) return fail(QStringLiteral("action_already_proposed"));
+    const QVariantMap result = requestActionApproval(actionId, responsibilityId, tool, canonical, now);
+    if (!result.value(QStringLiteral("ok")).toBool()) {
+        QSqlQuery remove(m_db);
+        remove.prepare(QStringLiteral("DELETE FROM proactive_actions WHERE id=:id"));
+        remove.bindValue(QStringLiteral(":id"), actionId);
+        remove.exec();
+    }
+    return result;
+}
+
+QVariantMap ProactiveCoordinator::editAction(const QString &actionId, const QVariantMap &arguments,
+                                             qint64 nowMs)
+{
+    const auto fail = [](const QString &error) {
+        return QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}};
+    };
+    if (!m_ready) return fail(QStringLiteral("proactive_ledger_unavailable"));
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("SELECT responsibility_id,tool FROM proactive_actions WHERE id=:id"));
+    query.bindValue(QStringLiteral(":id"), actionId.trimmed());
+    if (!query.exec() || !query.next()) return fail(QStringLiteral("action_not_found"));
+    const QString responsibilityId = query.value(0).toString();
+    const QString tool = query.value(1).toString();
+    query.finish();
+    QString error;
+    const QVariantMap canonical = ProactiveActions::normalizeArguments(
+        tool, arguments, QDateTime::fromMSecsSinceEpoch(now, QTimeZone::utc()), &error);
+    if (canonical.isEmpty()) return fail(error);
+    return requestActionApproval(actionId.trimmed(), responsibilityId, tool, canonical, now);
+}
+
+bool ProactiveCoordinator::rejectAction(const QString &actionId)
+{
+    if (!m_ready || !m_db.transaction()) return false;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QSqlQuery revoke(m_db);
+    revoke.prepare(QStringLiteral("UPDATE approvals SET state='rejected',updated_at_ms=:now "
+                                  "WHERE state IN ('pending','approved') AND id="
+                                  "(SELECT approval_id FROM proactive_actions WHERE id=:id)"));
+    revoke.bindValue(QStringLiteral(":now"), now);
+    revoke.bindValue(QStringLiteral(":id"), actionId.trimmed());
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE proactive_actions SET state='rejected',updated_at_ms=:now "
+                                 "WHERE id=:id AND state='pending'"));
+    query.bindValue(QStringLiteral(":now"), now);
+    query.bindValue(QStringLiteral(":id"), actionId.trimmed());
+    if (!revoke.exec() || !query.exec() || query.numRowsAffected() != 1 || !m_db.commit()) {
+        m_db.rollback();
+        return false;
+    }
+    emit changed();
+    return true;
+}
+
+QVariantMap ProactiveCoordinator::claimAction(const QString &actionId, const QString &shownHash,
+                                              qint64 nowMs)
+{
+    const auto fail = [](const QString &error) {
+        return QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}};
+    };
+    if (!m_ready || !m_globalEnabled || m_privacySuppressed)
+        return fail(QStringLiteral("proactive_disabled"));
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("SELECT responsibility_id,tool,args_json,args_hash,approval_id,state "
+                                 "FROM proactive_actions WHERE id=:id"));
+    query.bindValue(QStringLiteral(":id"), actionId.trimmed());
+    if (!query.exec() || !query.next()) return fail(QStringLiteral("action_not_found"));
+    const QString responsibilityId = query.value(0).toString();
+    const QString tool = query.value(1).toString();
+    const QVariantMap stored = parseObject(query.value(2).toString()).toVariantMap();
+    const QString storedHash = query.value(3).toString();
+    const QString approvalId = query.value(4).toString();
+    const QString state = query.value(5).toString();
+    query.finish();
+    if (state != QLatin1String("pending")) return fail(QStringLiteral("action_not_pending"));
+    // El hash se recalcula sobre lo que se va a ejecutar, no se confía en el guardado.
+    const QString hash = ProactiveActions::payloadHash(tool, stored);
+    if (storedHash != hash || shownHash.trimmed().toLower() != hash)
+        return fail(QStringLiteral("action_changed"));
+    QString error;
+    if (ProactiveActions::normalizeArguments(
+            tool, stored, QDateTime::fromMSecsSinceEpoch(now, QTimeZone::utc()), &error) != stored)
+        return fail(error.isEmpty() ? QStringLiteral("action_changed") : error);
+    QSqlQuery approval(m_db);
+    approval.prepare(QStringLiteral("SELECT expires_at_ms FROM approvals WHERE id=:id"));
+    approval.bindValue(QStringLiteral(":id"), approvalId);
+    if (!approval.exec() || !approval.next()) return fail(QStringLiteral("approval_not_valid"));
+    if (approval.value(0).toLongLong() <= now) return fail(QStringLiteral("approval_expired"));
+    approval.finish();
+    // Un cierre entre aprobar y marcar deja la aprobación gastada: no se ejecuta.
+    if (!decideApproval(approvalId, true)
+        || !consumeApproval(approvalId, responsibilityId, tool, QStringLiteral("local"), hash, now))
+        return fail(QStringLiteral("approval_not_valid"));
+    QSqlQuery update(m_db);
+    update.prepare(QStringLiteral("UPDATE proactive_actions SET state='executing',updated_at_ms=:now "
+                                  "WHERE id=:id AND state='pending' AND approval_id=:approval "
+                                  "AND args_hash=:hash"));
+    update.bindValue(QStringLiteral(":now"), now);
+    update.bindValue(QStringLiteral(":id"), actionId.trimmed());
+    update.bindValue(QStringLiteral(":approval"), approvalId);
+    update.bindValue(QStringLiteral(":hash"), hash);
+    if (!update.exec() || update.numRowsAffected() != 1)
+        return fail(QStringLiteral("action_changed"));
+    emit changed();
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("tool"), tool},
+            {QStringLiteral("args"), stored}};
+}
+
+bool ProactiveCoordinator::finishAction(const QString &actionId, bool ok, const QString &detail)
+{
+    if (!m_ready) return false;
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE proactive_actions SET state=:state,detail=:detail,"
+                                 "updated_at_ms=:now WHERE id=:id AND state='executing'"));
+    query.bindValue(QStringLiteral(":state"), ok ? QStringLiteral("executed")
+                                                 : QStringLiteral("failed"));
+    query.bindValue(QStringLiteral(":detail"), detail.left(300));
+    query.bindValue(QStringLiteral(":now"), QDateTime::currentMSecsSinceEpoch());
+    query.bindValue(QStringLiteral(":id"), actionId.trimmed());
+    const bool done = query.exec() && query.numRowsAffected() == 1;
+    if (done) emit changed();
+    return done;
+}
+
+QVariantMap ProactiveCoordinator::actionForJob(const QString &jobId, qint64 nowMs) const
+{
+    if (!m_ready) return {};
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "SELECT a.id,a.tool,a.args_json,a.args_hash,a.state,a.detail,"
+        "COALESCE(p.state,''),COALESCE(p.expires_at_ms,0) FROM proactive_actions a "
+        "LEFT JOIN approvals p ON p.id=a.approval_id WHERE a.job_id=:job"));
+    query.bindValue(QStringLiteral(":job"), jobId);
+    if (!query.exec() || !query.next()) return {};
+    QString state = query.value(4).toString();
+    const QString approval = query.value(6).toString();
+    const qint64 expires = query.value(7).toLongLong();
+    if (state == QLatin1String("pending")) {
+        if (approval == QLatin1String("expired")
+            || (approval == QLatin1String("pending") && expires <= now))
+            state = QStringLiteral("expired");
+        else if (approval != QLatin1String("pending"))
+            state = QStringLiteral("revoked");
+    }
+    return {{QStringLiteral("id"), query.value(0).toString()},
+            {QStringLiteral("tool"), query.value(1).toString()},
+            {QStringLiteral("args"), parseObject(query.value(2).toString()).toVariantMap()},
+            {QStringLiteral("hash"), query.value(3).toString()},
+            {QStringLiteral("state"), state},
+            {QStringLiteral("detail"), query.value(5).toString()},
+            {QStringLiteral("expiresAtMs"), expires}};
+}
+
+QStringList ProactiveCoordinator::interruptedActions(qint64 minAgeMs, qint64 nowMs) const
+{
+    QStringList ids;
+    if (!m_ready) return ids;
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("SELECT id FROM proactive_actions WHERE state='executing' "
+                                 "AND updated_at_ms<=:cutoff"));
+    query.bindValue(QStringLiteral(":cutoff"), now - qMax<qint64>(0, minAgeMs));
+    if (query.exec()) while (query.next()) ids.append(query.value(0).toString());
+    return ids;
+}
+
 int ProactiveCoordinator::redactExpiredDetails(qint64 nowMs)
 {
     if (!m_ready) return -1;
@@ -3287,6 +3543,22 @@ int ProactiveCoordinator::redactExpiredDetails(qint64 nowMs)
             return -1;
         }
         redactedRows += approvals.numRowsAffected();
+
+        QSqlQuery actions(m_db);
+        actions.prepare(QStringLiteral(
+            "UPDATE proactive_actions SET state=CASE WHEN state='pending' THEN 'expired' ELSE state END, "
+            "args_json='{}',args_hash='',approval_id='',detail='expired_by_retention',updated_at_ms=:now "
+            "WHERE responsibility_id=:responsibility AND created_at_ms<=:cutoff AND args_json<>'{}' "
+            "AND state<>'executing'"));
+        actions.bindValue(QStringLiteral(":now"), now);
+        actions.bindValue(QStringLiteral(":responsibility"), policy.responsibilityId);
+        actions.bindValue(QStringLiteral(":cutoff"), policy.cutoffMs);
+        if (!actions.exec()) {
+            m_storageError = sqlError(actions);
+            m_db.rollback();
+            return -1;
+        }
+        redactedRows += actions.numRowsAffected();
     }
 
     if (!m_db.commit()) {

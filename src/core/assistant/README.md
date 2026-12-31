@@ -52,3 +52,18 @@ notifications again. Missing or mismatched checkpoints, a saved-result phase,
 an existing failure/cancellation, or exhausted attempts remain uncertain for
 review. This recovery is limited to the built-in analysis prompt with tools
 disabled; it does not resume arbitrary agent tasks or advance a plan stage.
+
+## Acciones con aprobación
+
+Un análisis puede terminar con una línea `Acción propuesta: recordatorio | fecha y
+hora | título`. `ProactiveActions` la quita de la respuesta y la valida; lo que no se
+entiende se descarta. `ProactiveCoordinator` guarda una propuesta por trabajo y la
+tarjeta ofrece Aprobar, Editar y Rechazar (o crear una a mano). Hoy la única acción
+es un recordatorio local.
+
+- La aprobación queda atada al SHA-256 de herramienta + argumentos mostrados, vence a
+  las 24 h o a la hora del recordatorio, y sirve una sola vez.
+- `claimAction` es el único camino a la ejecución: recalcula el hash sobre lo que se va
+  a ejecutar. Editar, pausar, apagar o revocar invalida la aprobación anterior.
+- `AppController` ejecuta con una clave estable por propuesta. Si se corta a la mitad,
+  `reconcileProactiveActions` mira si el recordatorio existe: no lo crea de nuevo.

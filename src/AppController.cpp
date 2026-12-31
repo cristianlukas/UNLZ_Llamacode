@@ -12,6 +12,7 @@
 #include "core/assistant/ProactiveAlertPolicy.h"
 #include "core/agent/ShellNetwork.h"
 #include "core/agent/TenantIdentity.h"
+#include "core/assistant/ProactiveActions.h"
 #include "core/assistant/ProactiveResponseValidator.h"
 #include "core/agent/BrowserTeach.h"
 #include "core/agent/PortableSkillStore.h"
@@ -2612,9 +2613,12 @@ AppController::AppController(QObject *parent) : QObject(parent)
     m_proactiveDispatchTimer->setInterval(15000);
     connect(m_proactiveDispatchTimer, &QTimer::timeout, this, [this]() {
         m_proactiveCoordinator.evaluateScheduledTriggers(QDateTime::currentDateTimeUtc());
+        reconcileProactiveActions();
         releaseProactiveAlerts();
         dispatchAssistantMessages();
     });
+    if (!QStandardPaths::isTestModeEnabled())
+        QTimer::singleShot(0, this, [this]() { reconcileProactiveActions(); });
     m_proactiveGooglePollTimer = new QTimer(this);
     m_proactiveGooglePollTimer->setInterval(5 * 60 * 1000);
     connect(m_proactiveGooglePollTimer, &QTimer::timeout,
@@ -6848,6 +6852,9 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
                 ? effectiveProactiveDeliveryChannels(proactiveMessage) : QVariantMap{};
             const QVariantMap alert = proactiveAnalysis
                 ? takeProactiveAlert(proactiveMessage, &answer) : QVariantMap{};
+            const QVariantMap proposal = proactiveAnalysis
+                ? ProactiveActions::takeProposal(&answer, QDateTime::currentDateTime())
+                : QVariantMap{};
             QString citationDetail;
             if (proactiveAnalysis) {
                 const QString responseLanguage = proactiveResponseLanguage(
@@ -6869,6 +6876,9 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
                     QStringLiteral("No se pudo persistir la respuesta del mensaje %1; quedó pendiente de revisión.")
                         .arg(id));
             if (proactiveAnalysis) {
+                if (saved && citationDetail.isEmpty())
+                    storeProactiveProposal(proactiveMessage.value(
+                        QStringLiteral("proactiveJobId")).toString(), proposal);
                 const bool analysisSucceeded = saved && !taskFinalTextIndicatesFailure(answer);
                 finishActiveProactiveJob(analysisSucceeded,
                     saved ? (citationDetail.isEmpty() ? QStringLiteral("analysis_completed")
@@ -13392,6 +13402,95 @@ bool AppController::cancelProactiveAnalysis(const QString &rawJobId)
     return m_activeProactiveJobId.isEmpty();
 }
 
+void AppController::storeProactiveProposal(const QString &jobId, const QVariantMap &proposal)
+{
+    if (proposal.isEmpty() || jobId.isEmpty()) return;
+    m_proactiveCoordinator.proposeAction(jobId, proposal.value(QStringLiteral("tool")).toString(),
+                                         proposal.value(QStringLiteral("args")).toMap());
+}
+
+// Motivos internos → una frase que se pueda mostrar en la tarjeta.
+QVariantMap AppController::proactiveActionResult(QVariantMap result)
+{
+    if (result.value(QStringLiteral("ok")).toBool()) return result;
+    const QString error = result.value(QStringLiteral("error")).toString();
+    static const QHash<QString, QString> texts{
+        {QStringLiteral("approval_expired"), QStringLiteral("La propuesta venció. Editala para usarla.")},
+        {QStringLiteral("approval_not_valid"), QStringLiteral("La propuesta ya no es válida. Editala para usarla.")},
+        {QStringLiteral("approval_invalid"), QStringLiteral("La responsabilidad está pausada o no permite acciones.")},
+        {QStringLiteral("action_changed"), QStringLiteral("La propuesta cambió. Revisala y aprobá de nuevo.")},
+        {QStringLiteral("action_not_pending"), QStringLiteral("Esta propuesta ya se resolvió.")},
+        {QStringLiteral("action_not_editable"), QStringLiteral("Esta propuesta ya no se puede editar.")},
+        {QStringLiteral("action_already_proposed"), QStringLiteral("Este aviso ya tiene una propuesta.")},
+        {QStringLiteral("action_not_found"), QStringLiteral("La propuesta ya no existe.")},
+        {QStringLiteral("proactive_job_not_found"), QStringLiteral("El aviso ya no está disponible.")},
+        {QStringLiteral("proactive_disabled"), QStringLiteral("INGI proactivo está apagado o en privacidad.")}};
+    result.insert(QStringLiteral("message"), texts.value(error, error));
+    return result;
+}
+
+QVariantMap AppController::approveProactiveAction(const QString &actionId, const QString &shownHash)
+{
+    const QVariantMap claim = m_proactiveCoordinator.claimAction(actionId, shownHash);
+    if (!claim.value(QStringLiteral("ok")).toBool()) return proactiveActionResult(claim);
+    const QVariantMap args = claim.value(QStringLiteral("args")).toMap();
+    QString error = QStringLiteral("Acción no admitida.");
+    QString id;
+    if (claim.value(QStringLiteral("tool")).toString()
+            == QLatin1String(ProactiveActions::kReminderTool)) {
+        error.clear();
+        id = LocalReminderStore::create(
+            args.value(QStringLiteral("dueAt")).toString(),
+            args.value(QStringLiteral("title")).toString(),
+            args.value(QStringLiteral("note")).toString(),
+            ProactiveActions::idempotencyKey(actionId.trimmed()), nullptr, &error,
+            QStringLiteral("INGI, aprobado por vos"));
+    }
+    const bool ok = !id.isEmpty();
+    m_proactiveCoordinator.finishAction(actionId, ok, ok ? id : error);
+    emit proactiveActivityChanged();
+    if (ok) return {{QStringLiteral("ok"), true}, {QStringLiteral("reminderId"), id},
+                    {QStringLiteral("message"), QStringLiteral("Recordatorio creado.")}};
+    return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), error},
+            {QStringLiteral("message"), error}};
+}
+
+QVariantMap AppController::editProactiveAction(const QString &actionId, const QString &dueAt,
+                                               const QString &title)
+{
+    return proactiveActionResult(m_proactiveCoordinator.editAction(
+        actionId, {{QStringLiteral("dueAt"), dueAt}, {QStringLiteral("title"), title}}));
+}
+
+QVariantMap AppController::proposeProactiveReminder(const QString &jobId, const QString &dueAt,
+                                                    const QString &title)
+{
+    return proactiveActionResult(m_proactiveCoordinator.proposeAction(
+        jobId, QLatin1String(ProactiveActions::kReminderTool),
+        {{QStringLiteral("dueAt"), dueAt}, {QStringLiteral("title"), title}}));
+}
+
+void AppController::reconcileProactiveActions(qint64 minAgeMs)
+{
+    const QStringList ids = m_proactiveCoordinator.interruptedActions(minAgeMs);
+    if (ids.isEmpty()) return;
+    QString error;
+    const QVariantList reminders = LocalReminderStore::all(&error);
+    if (!error.isEmpty()) return; // sin poder mirar no se afirma nada
+    for (const QString &id : ids) {
+        const QString key = ProactiveActions::idempotencyKey(id);
+        QString created;
+        for (const QVariant &value : reminders) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("idempotencyKey")).toString() == key)
+                created = row.value(QStringLiteral("id")).toString();
+        }
+        m_proactiveCoordinator.finishAction(id, !created.isEmpty(), created.isEmpty()
+            ? QStringLiteral("Se cortó antes de crearlo. Editalo para intentarlo de nuevo.")
+            : created);
+    }
+}
+
 void AppController::stopProactiveWork(const QString &reason)
 {
     const QVariantList stored = m_assistantRuntime.messages();
@@ -13724,6 +13823,19 @@ QVariantList AppController::proactiveActivity() const
             actionSummary = QStringLiteral(
                 "Acción bloqueada: una operación local requiere revisión manual.");
         }
+        const QVariantMap action = m_proactiveCoordinator.actionForJob(jobId);
+        if (!action.isEmpty()) {
+            QVariantMap shown = action;
+            const QDateTime due = QDateTime::fromString(
+                action.value(QStringLiteral("args")).toMap()
+                    .value(QStringLiteral("dueAt")).toString(), Qt::ISODate).toLocalTime();
+            shown.insert(QStringLiteral("dueLocal"), due.isValid()
+                ? due.toString(QStringLiteral("yyyy-MM-dd HH:mm")) : QString());
+            shown.insert(QStringLiteral("dueText"), due.isValid()
+                ? QLocale(QLocale::Spanish).toString(due, QStringLiteral("dddd d 'de' MMMM, HH:mm"))
+                : QString());
+            card.insert(QStringLiteral("action"), shown);
+        }
         card.insert(QStringLiteral("scopeSummary"), scopeSummary);
         card.insert(QStringLiteral("riskSummary"), riskSummary);
         card.insert(QStringLiteral("actionSummary"), actionSummary);
@@ -14005,6 +14117,10 @@ void AppController::enqueueNextProactiveAnalysis(const QString &preferredJobId)
                                      nextStepInstruction)
         + QLatin1Char(' ') + analysisInstruction + QLatin1Char(' ')
         + ProactiveAlertPolicy::classificationInstruction(mutedTopics, english)
+        + (responsePreferences.value(QStringLiteral("includeNextSteps"), true).toBool()
+               ? QLatin1Char(' ') + ProactiveActions::proposalInstruction(
+                     QDateTime::currentDateTime(), english)
+               : QString())
         + QStringLiteral("\n\n")
         + responsibilityFields.arg(
             responsibility.value(QStringLiteral("title")).toString().left(160),
@@ -14380,6 +14496,8 @@ void AppController::finishAuxiliaryProactiveMessage(const QString &requestId, bo
             effectiveProactiveDeliveryChannels(proactiveMessage);
         QString answer = response;
         const QVariantMap alert = takeProactiveAlert(proactiveMessage, &answer);
+        const QVariantMap proposal =
+            ProactiveActions::takeProposal(&answer, QDateTime::currentDateTime());
         const QString responseLanguage = proactiveResponseLanguage(
             proactiveMessage, m_proactiveCoordinator, m_language);
         const QString citationFailure = ProactiveResponseValidator::evidenceCitationFailure(
@@ -14392,6 +14510,9 @@ void AppController::finishAuxiliaryProactiveMessage(const QString &requestId, bo
         persisted = m_assistantRuntime.completeMessage(
             messageId, answer, true, citationDetail, deliveryChannels,
             citationDetail.isEmpty() ? alert : unverifiedAlert(alert));
+        if (persisted && citationDetail.isEmpty())
+            storeProactiveProposal(proactiveMessage.value(
+                QStringLiteral("proactiveJobId")).toString(), proposal);
         if (!persisted)
             m_assistantRuntime.markMessageUncertain(
                 messageId, QStringLiteral("La respuesta local no pudo guardarse; requiere revisión."));

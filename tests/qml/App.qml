@@ -4,6 +4,14 @@ import QtQuick
 // Stub del AppController (context property en el app).
 QtObject {
     property int langV: 0
+    // ProactiveActionCard (tst_proactive_action).
+    property var approvals: []
+    property var approvalResult: ({ ok: true })
+    function approveProactiveAction(id, hash) { approvals.push([id, hash]); return approvalResult }
+    property QtObject proactiveCoordinator: QtObject {
+        property var rejected: []
+        function rejectAction(id) { rejected.push(id); return true }
+    }
     property QtObject dataLab: QtObject {
         property var jobs: [{ id: "job-1", name: "Facturas", status: "created" }]
         signal jobChanged(string id)

@@ -3,6 +3,8 @@
 // que toda feature con diálogo tenga un camino api/headless equivalente.
 
 #include <QtTest>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QElapsedTimer>
 #include <memory>
 #include <QTcpSocket>
@@ -2013,6 +2015,11 @@ void AppControllerTests::proactiveWallBudgetIsBounded()
 void AppControllerTests::proactiveAnalysisUsesLocalRoleAndLeaseBudget()
 {
     ProactiveInferenceServer server;
+    const QByteArray plainResponse = server.responseBody;
+    const QString proposedDue = QDateTime::currentDateTime().addDays(2)
+                                    .toString(QStringLiteral("yyyy-MM-ddTHH:mm"));
+    server.responseBody.replace("vencimiento concreto.", "vencimiento concreto.\\nAcción propuesta: "
+        "recordatorio | " + proposedDue.toUtf8() + " | Responder el aviso");
     QVERIFY(server.listen(QHostAddress::LocalHost));
     QTemporaryDir reminderStoreDir;
     QVERIFY(reminderStoreDir.isValid());
@@ -2229,6 +2236,62 @@ void AppControllerTests::proactiveAnalysisUsesLocalRoleAndLeaseBudget()
         activityCardFound = true;
     }
     QVERIFY(activityCardFound);
+
+    // ING-04: la propuesta del modelo queda en la tarjeta y no crea nada hasta
+    // que se aprueba exactamente lo mostrado; repetir no crea otro.
+    server.responseBody = plainResponse;
+    QVERIFY(prompt.contains(QStringLiteral("Acción propuesta: recordatorio")));
+    const auto card = [&]() {
+        for (const QVariant &value : app.proactiveActivity())
+            if (value.toMap().value(QStringLiteral("id")).toString() == jobId)
+                return value.toMap().value(QStringLiteral("action")).toMap();
+        return QVariantMap{};
+    };
+    QVariantMap action = card();
+    QCOMPARE(action.value(QStringLiteral("state")).toString(), QStringLiteral("pending"));
+    QCOMPARE(action.value(QStringLiteral("dueLocal")).toString(),
+             QString(proposedDue).replace(QLatin1Char('T'), QLatin1Char(' ')));
+    QVERIFY(LocalReminderStore::all().isEmpty());
+    const QString actionId = action.value(QStringLiteral("id")).toString();
+    const QString oldHash = action.value(QStringLiteral("hash")).toString();
+    QVERIFY(!app.proposeProactiveReminder(jobId, proposedDue, QStringLiteral("Otro"))
+                 .value(QStringLiteral("ok")).toBool());
+    QVERIFY(!app.editProactiveAction(actionId, QStringLiteral("2020-01-01 10:00"),
+                                     QStringLiteral("Pasado")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(app.editProactiveAction(actionId, proposedDue, QStringLiteral("Responder hoy"))
+                .value(QStringLiteral("ok")).toBool());
+    const QVariantMap stale = app.approveProactiveAction(actionId, oldHash);
+    QVERIFY(!stale.value(QStringLiteral("ok")).toBool());
+    QVERIFY(stale.value(QStringLiteral("message")).toString().contains(QStringLiteral("cambió")));
+    QVERIFY(LocalReminderStore::all().isEmpty());
+    const QString newHash = card().value(QStringLiteral("hash")).toString();
+    const QVariantMap approved = app.approveProactiveAction(actionId, newHash);
+    QVERIFY2(approved.value(QStringLiteral("ok")).toBool(),
+             qPrintable(approved.value(QStringLiteral("error")).toString()));
+    QVERIFY(!app.approveProactiveAction(actionId, newHash).value(QStringLiteral("ok")).toBool());
+    app.reconcileProactiveActions(0);
+    QCOMPARE(card().value(QStringLiteral("state")).toString(), QStringLiteral("executed"));
+    const QVariantList createdReminders = LocalReminderStore::all();
+    QCOMPARE(createdReminders.size(), 1);
+    QCOMPARE(createdReminders.first().toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Responder hoy"));
+    // Corte después de crear y antes de anotarlo: se reconoce como hecha, no se repite.
+    {
+        const QString connection = QStringLiteral("ing04-crash");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+            db.setDatabaseName(databasePath);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("UPDATE proactive_actions SET state='executing',updated_at_ms=1")));
+        }
+        QSqlDatabase::removeDatabase(connection);
+        app.reconcileProactiveActions();
+        QCOMPARE(card().value(QStringLiteral("state")).toString(), QStringLiteral("executed"));
+        QCOMPARE(LocalReminderStore::all().size(), 1);
+        QVERIFY(LocalReminderStore::cancel(
+            createdReminders.first().toMap().value(QStringLiteral("id")).toString()));
+    }
 
     const QVariantMap memoryPolicy = coordinator->personalMemoryEvidence(jobId);
     QVERIFY(memoryPolicy.value(QStringLiteral("ok")).toBool());
