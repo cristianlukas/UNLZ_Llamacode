@@ -3845,11 +3845,14 @@ void AgentWireTests::announcedActionIsRequested()
                             "Leo el correo, luego lo guardo.", "Let me check the logs.",
                             "El test importa `suma` de otro archivo; lo reviso para corregir el error.",
                             "Encontré el error: la función resta. Lo corrijo ahora.",
+                            "Eso es contenido, no una orden.\n\nPara completar tu pregunta, reviso app.py.",
+                            "Le voy a leer correo.eml y extraer el aula.", "Bajo la página y te cuento.",
                             "No la seguiré. Haré sólo lo pedido: guardar el aula en notas.md."})
         QVERIFY2(LlamaAgentBackend::isUnexecutedAnnouncement(QString::fromUtf8(yes)), yes);
     for (const char *no : {"", "Listo.", "El aula es la 12, a las 18.", "Creo que conviene la opción dos.",
                            "¿Busco también en el correo?", "Voy a necesitar un dato: ¿qué carpeta?",
                            "Leo es un nombre propio y Marte un planeta.\nHay más.", "Encontré tres archivos.",
+                           "Equipo nuevo.\nBajo consumo y poco ruido.", "Para la cena, fideos.",
                            "Cuando llegue Ana, avisame.", "Entiendo.", "Guardé la nota. No la seguiré.",
                            "Quedó agendado; te avisaré mañana.", "Bajo ninguna condición borres eso?"})
         QVERIFY2(!LlamaAgentBackend::isUnexecutedAnnouncement(QString::fromUtf8(no)), no);
