@@ -103,6 +103,7 @@ try {
     $ghCmd = @(
         '@echo off',
         'if "%1"=="auth" (echo Logged in to github.com 1>&2 & exit %FAKE_GH_AUTH_RC%)',
+        'if "%1 %3"=="attestation --help" exit %FAKE_GH_OLD%',
         'if "%1"=="attestation" (',
         '  if "%FAKE_GH_ATTEST_FAIL%"=="1" (echo Error: HTTP 404: no attestations found 1>&2 & exit 1)',
         '  echo Loaded 1 attestation from GitHub API 1>&2 & exit 0',
@@ -115,6 +116,7 @@ try {
         $att = Join-Path $work 'Attested'
         $script:inst = $att
         $env:FAKE_GH_AUTH_RC = '0'
+        $env:FAKE_GH_OLD = '0'
         $env:FAKE_GH_ATTEST_FAIL = '1'
         $a1 = New-Package 'a1' 'a1' $good
         $r = Invoke-Update $a1 @('-NoLaunch', '-Version', '0.1.130')
@@ -135,9 +137,18 @@ try {
         $a3 = New-Package 'a3' 'a3' $good
         $r = Invoke-Update $a3 @('-NoLaunch')
         Check ($r.Code -eq 1 -and $r.Out -match 'cannot be checked' -and (Version-Of $att) -eq 'a2') 'LC_REQUIRE_ATTESTATION sin gh logueado: no instala'
+        # Un gh viejo (sin "attestation") no puede verificar: con la exigencia no
+        # instala; sin ella avisa y sigue. Antes bloqueaba todo update.
+        $env:FAKE_GH_AUTH_RC = '0'
+        $env:FAKE_GH_OLD = '1'
+        $r = Invoke-Update $a3 @('-NoLaunch')
+        Check ($r.Code -eq 1 -and $r.Out -match 'cannot be checked' -and (Version-Of $att) -eq 'a2') 'LC_REQUIRE_ATTESTATION con gh viejo: no instala'
+        Remove-Item Env:LC_REQUIRE_ATTESTATION
+        $r = Invoke-Update $a3 @('-NoLaunch', '-Version', '0.1.130')
+        Check ($r.Code -eq 0 -and $r.Out -match 'Provenance not verified' -and (Version-Of $att) -eq 'a3') "gh viejo: avisa y actualiza (rc=$($r.Code))"
     } finally {
         $env:PATH = $oldPath
-        Remove-Item Env:FAKE_GH_AUTH_RC, Env:FAKE_GH_ATTEST_FAIL, Env:LC_REQUIRE_ATTESTATION -ErrorAction SilentlyContinue
+        Remove-Item Env:FAKE_GH_AUTH_RC, Env:FAKE_GH_OLD, Env:FAKE_GH_ATTEST_FAIL, Env:LC_REQUIRE_ATTESTATION -ErrorAction SilentlyContinue
     }
 } finally {
     Remove-Item Env:LC_TEST_HIDDEN_LAUNCH, Env:LC_HEALTH_SECONDS -ErrorAction SilentlyContinue

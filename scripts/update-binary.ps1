@@ -376,6 +376,9 @@ try {
         $ErrorActionPreference = 'Continue'
         try {
             if ($gh) { & $gh.Source auth status *> $null; $ghReady = ($LASTEXITCODE -eq 0) }
+            # An old gh has no "attestation verify": that is "cannot check",
+            # not a bad signature. It used to block every update.
+            if ($ghReady) { & $gh.Source attestation verify --help *> $null; $ghReady = ($LASTEXITCODE -eq 0) }
             if ($ghReady) {
                 Info 'Verifying build provenance...'
                 $attestOut = & $gh.Source attestation verify $Zip --repo $Repo `
@@ -393,9 +396,9 @@ try {
             }
         } elseif ($env:LC_REQUIRE_ATTESTATION) {
             # Required means required: never fall back to the hash alone.
-            Die 'LC_REQUIRE_ATTESTATION is set but the provenance cannot be checked: install the GitHub CLI and run gh auth login. Nothing was changed.'
+            Die 'LC_REQUIRE_ATTESTATION is set but the provenance cannot be checked: install a recent GitHub CLI (with gh attestation) and run gh auth login. Nothing was changed.'
         } else {
-            Write-Host '[!] Provenance not verified (needs the GitHub CLI: gh auth login).' -ForegroundColor Yellow
+            Write-Host '[!] Provenance not verified (needs a recent GitHub CLI, logged in: gh auth login).' -ForegroundColor Yellow
             Write-Host '    The SHA-256 above only proves the download matches the release asset.'
         }
     }

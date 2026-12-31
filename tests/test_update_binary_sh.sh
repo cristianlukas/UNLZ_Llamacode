@@ -184,6 +184,9 @@ cat > "$ghbin/gh" <<'GH'
 case "$1 $2" in
     "auth status") exit "${FAKE_GH_AUTH:-0}" ;;
     "attestation verify")
+        # gh 2.45 (Ubuntu) no conoce el comando: FAKE_GH_OLD.
+        if [ -n "${FAKE_GH_OLD:-}" ]; then echo 'unknown command "attestation" for "gh"'; exit 1; fi
+        [ "${3:-}" = "--help" ] && exit 0
         echo "$*" >> "$FAKE_GH_LOG"
         if [ -n "${FAKE_GH_FAIL:-}" ]; then echo "Error: HTTP 404: Not Found"; exit 1; fi
         echo "Verification succeeded"; exit 0 ;;
@@ -208,6 +211,10 @@ PATH="$ghbin:$PATH" FAKE_GH_FAIL=1 LC_REQUIRE_ATTESTATION=1 run --asset-url "$wo
 check '[ $rc -eq 1 ] && grep -q "Provenance check failed" "$work/out.txt"' "LC_REQUIRE_ATTESTATION exige la firma sin version"
 PATH="$ghbin:$PATH" FAKE_GH_AUTH=1 LC_REQUIRE_ATTESTATION=1 run --asset-url "$work/v3.tar.gz" --sha256-url "$work/v3.tar.gz.sha256" --install-dir "$att" && rc=0 || rc=$?
 check '[ $rc -eq 1 ] && grep -q "cannot be checked" "$work/out.txt" && [ "$(cat "$att/version.txt")" = v2 ]' "LC_REQUIRE_ATTESTATION sin gh logueado: no instala (no cae al hash solo)"
+PATH="$ghbin:$PATH" FAKE_GH_OLD=1 LC_REQUIRE_ATTESTATION=1 run --asset-url "$work/v3.tar.gz" --sha256-url "$work/v3.tar.gz.sha256" --install-dir "$att" && rc=0 || rc=$?
+check '[ $rc -eq 1 ] && grep -q "cannot be checked" "$work/out.txt" && [ "$(cat "$att/version.txt")" = v2 ]' "LC_REQUIRE_ATTESTATION con un gh sin attestation: no instala"
+PATH="$ghbin:$PATH" FAKE_GH_OLD=1 run --asset-url "$work/v3.tar.gz" --sha256-url "$work/v3.tar.gz.sha256" --install-dir "$att" --version 0.1.130 && rc=0 || rc=$?
+check '[ $rc -eq 0 ] && grep -q "Provenance not verified" "$work/out.txt" && [ "$(cat "$att/version.txt")" = v3 ]' "gh viejo sin attestation: avisa y actualiza (antes bloqueaba todo update)"
 
 # Sin --asset-url busca el ultimo release en GitHub. La lista de 50 releases con
 # sus assets pasa los 128 KiB que Linux deja en UNA variable de entorno: antes

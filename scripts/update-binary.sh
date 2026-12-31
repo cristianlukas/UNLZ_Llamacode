@@ -269,7 +269,10 @@ ok "SHA-256 verified ($actual)"
 ATTESTED_SINCE="0.1.128"
 version_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]; }
 if { [ -n "$VERSION" ] && version_ge "$VERSION" "$ATTESTED_SINCE"; } || [ -n "${LC_REQUIRE_ATTESTATION:-}" ]; then
-    if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    # An old gh (2.45, the one Ubuntu ships) has no "attestation verify": that is
+    # "cannot check", not a bad signature. It used to block every update.
+    if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 \
+        && gh attestation verify --help >/dev/null 2>&1; then
         info "Verifying build provenance..."
         if gh attestation verify "$PKG" --repo "$REPO" \
             --signer-workflow "$REPO/.github/workflows/release-binaries.yml" >"$WORK/attest.txt" 2>&1; then
@@ -280,9 +283,9 @@ if { [ -n "$VERSION" ] && version_ge "$VERSION" "$ATTESTED_SINCE"; } || [ -n "${
         fi
     elif [ -n "${LC_REQUIRE_ATTESTATION:-}" ]; then
         # Required means required: never fall back to the hash alone.
-        fail "LC_REQUIRE_ATTESTATION is set but the provenance cannot be checked: install the GitHub CLI and run gh auth login. Nothing was changed."
+        fail "LC_REQUIRE_ATTESTATION is set but the provenance cannot be checked: install a recent GitHub CLI (with gh attestation) and run gh auth login. Nothing was changed."
     else
-        printf '\033[33m[!] Provenance not verified (needs the GitHub CLI: gh auth login).\033[0m\n'
+        printf '\033[33m[!] Provenance not verified (needs a recent GitHub CLI, logged in: gh auth login).\033[0m\n'
         echo "    The SHA-256 above only proves the download matches the release asset."
     fi
 fi
