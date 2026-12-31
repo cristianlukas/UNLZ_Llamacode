@@ -61,6 +61,7 @@ DESCARTADOS_DEFAULT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), 'descartados.txt')
 
 # Un documento con menos de esto (tras extraer) se considera sin texto util.
+MAX_SEGUNDOS_PDF = 1800     # por documento: un libro escaneado entero lleva minutos
 MIN_CHARS_UTIL = 200
 # Tamano objetivo de cada fragmento y cuanto se solapa con el siguiente.
 TAM_FRAGMENTO = 1200
@@ -205,8 +206,41 @@ def normalizar(t):
 # ── Extractores por formato ───────────────────────────────────────────────────
 # Todos devuelven (paginas, n_paginas) donde paginas = [(nro, texto), ...].
 
+def lector_pdf():
+    """El lector de PDF de la app: tablas, columnas y paginas escaneadas. Junto a este
+    archivo en la app instalada; en src/core en el codigo fuente. None si no se puede usar."""
+    aca = os.path.dirname(os.path.abspath(__file__))
+    for carpeta in (aca, os.path.join(aca, '..', '..', 'src', 'core')):
+        if os.path.isfile(os.path.join(carpeta, 'extract_doc.py')):
+            if carpeta not in sys.path:
+                sys.path.append(carpeta)
+            try:
+                import pdfplumber  # noqa: F401
+                import extract_doc
+                return extract_doc
+            except ImportError:
+                return None
+    return None
+
+
 def extraer_pdf(path):
-    from pypdf import PdfReader
+    lector = lector_pdf()
+    if lector:
+        try:
+            paginas, _ocr, sin_leer = lector.read_pages(path, MAX_SEGUNDOS_PDF)
+            if sin_leer:
+                print('  ! %s: %d paginas escaneadas sin leer' % (os.path.basename(path), len(sin_leer)),
+                      flush=True)
+            return [(i, t) for i, t in enumerate(paginas, 1)], len(paginas)
+        except Exception as e:
+            if 'Password' in type(e).__name__ or 'Password' in str(e):
+                raise RuntimeError('PDF protegido con contrasena')
+            # Un PDF danado: se prueba con el lector simple.
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise RuntimeError('falta el lector de PDF (scripts/install-doc-reader.sh, '
+                           'o pip install pdfplumber)')
     r = PdfReader(path)
     if r.is_encrypted:
         try:

@@ -42,6 +42,10 @@ QString rutaScript(const QString &archivo);
 // PATH. En Ubuntu sólo existe `python3`. "" si no hay ninguno.
 QString python();
 
+// El de los scripts que leen documentos: el entorno de scripts/install-doc-reader.sh
+// si está (trae pdfplumber, python-docx y python-pptx) y, si no, python().
+QString pythonDocumentos();
+
 // Ejecutable de Tesseract. El instalador de Windows no siempre lo agrega al
 // PATH, asi que ademas se lo busca donde suele quedar. "" si no esta.
 QString rutaTesseract();

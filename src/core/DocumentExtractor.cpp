@@ -289,6 +289,8 @@ QString extractRich(const QString &path, QString *err)
 
 namespace DocumentExtractor {
 
+QString python() { return pythonExe(); }
+
 bool isImage(const QString &path)
 {
     return imageExts().contains(QFileInfo(path).suffix().toLower());

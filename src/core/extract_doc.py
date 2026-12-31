@@ -542,6 +542,7 @@ def OCR(image):
 
 def scanned_pages(source):
     """{pagina: (palabras, tablas, ancho, alto, girada)} de las que son una imagen."""
+    READ[:], UNREAD[:] = [], []
     import pypdfium2
     from concurrent.futures import ThreadPoolExecutor
     doc, numbers = pypdfium2.PdfDocument(source), []
@@ -558,7 +559,7 @@ def scanned_pages(source):
     if not numbers:
         return {}
     global ENGINE
-    ENGINE = Indra()
+    ENGINE = ENGINE or Indra()      # queda abierto para el proximo documento; termina con este proceso
     LANGUAGES[:] = tesseract("--list-langs").decode().split() if shutil.which("tesseract") else []
     UNREAD[:] = [n + 1 for n in numbers]
     if not LANGUAGES and not ENGINE.available:
@@ -572,7 +573,6 @@ def scanned_pages(source):
             batch = numbers[i:i + workers]
             images = [doc[n].render(scale=DPI / 72, grayscale=True).to_pil().convert("L") for n in batch]
             out.update((n, page) for n, page in zip(batch, pool.map(read_scan, images)) if page)
-    ENGINE.close()
     UNREAD[:] = [n + 1 for n in numbers if n not in out]
     READ[:] = [n + 1 for n in sorted(out)]
     if hasattr(source, "seek"):
@@ -588,7 +588,12 @@ def same_columns(a, b):
         for x, y in zip(a["spans"], b["spans"]))
 
 
-def read_pdf(path):
+def line_text(b):
+    return " ".join(p[2] for p in b["parts"])
+
+
+def load_pages(path):
+    """(bloques de cada pagina, se corto). Un encabezado o pie repetido queda una sola vez."""
     import pdfplumber
     source = prepared(path)
     pages, total, cut = [], 0, False
@@ -615,32 +620,27 @@ def read_pdf(path):
             pages.append(blocks)
             page.close()
 
-    def line_text(b):
-        return " ".join(p[2] for p in b["parts"])
-    # Encabezados y pies repetidos: quedan una vez, asi no parten tablas de varias paginas.
     count = {}
     for blocks in pages:
         for key in {re.sub(r"\d+", "#", line_text(b)) for b in blocks if b["edge"]}:
             count[key] = count.get(key, 0) + 1
     seen, out = set(), []
     for blocks in pages:
-        first = True
+        keep = []
         for b in blocks:
-            if b["edge"]:
-                key = re.sub(r"\d+", "#", line_text(b))
-                if count[key] >= max(2, 0.6 * len(pages)):
-                    if key in seen:
-                        continue
-                    seen.add(key)
-            # La tabla de la pagina anterior sigue aca, aunque haya un pie en el medio.
-            last = next((o for o in reversed(out) if not o.get("edge")), None)
-            if "rows" in b and first and last and "rows" in last and same_columns(last, b):
-                last["rows"] += b["rows"][b["rows"][0] == last["rows"][0]:]
-            else:
-                out.append(b)
-            first = first and bool(b.get("edge"))
+            key = re.sub(r"\d+", "#", line_text(b)) if b["edge"] else None
+            if key is not None and count[key] >= max(2, 0.6 * len(pages)):
+                if key in seen:
+                    continue
+                seen.add(key)
+            keep.append(b)
+        out.append(keep)
+    return out, cut and total <= MAX_CHARS
+
+
+def render(blocks):
     text, previous = "", None
-    for b in out:
+    for b in blocks:
         if "rows" in b:
             text += "\n\n" + markdown(b["rows"]) + "\n\n"
         else:
@@ -648,10 +648,34 @@ def read_pdf(path):
                 > 0.8 * (b["bottom"] - b["top"])
             text += ("\n\n" if gap else "\n") + line_text(b)
         previous = b
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    if cut and total <= MAX_CHARS:
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def read_pdf(path):
+    pages, cut = load_pages(path)
+    out = []
+    for blocks in pages:
+        first = True
+        for b in blocks:
+            # La tabla de la pagina anterior sigue aca, aunque haya un pie en el medio.
+            last = next((o for o in reversed(out) if not o.get("edge")), None)
+            if "rows" in b and first and last and "rows" in last and same_columns(last, b):
+                last["rows"] += b["rows"][b["rows"][0] == last["rows"][0]:]
+            else:
+                out.append(b)
+            first = first and bool(b.get("edge"))
+    text = render(out)
+    if cut:
         text += "\n\n[... documento cortado en la pagina %d por tiempo ...]" % len(pages)
     return text
+
+
+def read_pages(path, seconds):
+    """Para StudIA, que cita la pagina: ([texto de cada una], paginas leidas con OCR, sin leer)."""
+    global START, MAX_SECONDS, MAX_CHARS
+    START, MAX_SECONDS, MAX_CHARS = time.time(), seconds, float("inf")
+    pages, _ = load_pages(path)
+    return [render(blocks) for blocks in pages], list(READ), list(UNREAD)
 
 
 def unread_notice():

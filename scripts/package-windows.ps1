@@ -74,6 +74,7 @@ New-Item -ItemType Directory -Force -Path $studiaDst | Out-Null
 Get-ChildItem (Join-Path $root 'tools\studia') -File |
     Where-Object { $_.Name -notlike 'test_*' } |
     ForEach-Object { Copy-Item $_.FullName $studiaDst }
+Copy-Item (Join-Path $root 'src\core\extract_doc.py') $studiaDst   # ingest.py reads PDFs with it
 # windeployqt drops the 25 MB vc_redist installer; the DLLs go app-local instead.
 Remove-Item -Force (Join-Path $stage 'vc_redist*.exe') -ErrorAction SilentlyContinue
 

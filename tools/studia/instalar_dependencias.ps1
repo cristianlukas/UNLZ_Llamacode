@@ -70,6 +70,7 @@ else {
 # modulo -> paquete de pip (no siempre se llaman igual)
 $libs = [ordered]@{
     "pypdf"      = "pypdf"
+    "pdfplumber" = "pdfplumber"
     "docx"       = "python-docx"
     "pptx"       = "python-pptx"
     "openpyxl"   = "openpyxl"

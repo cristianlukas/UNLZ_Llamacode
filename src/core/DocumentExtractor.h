@@ -23,4 +23,8 @@ bool isImage(const QString &path);
 // híbrido para decidir a qué archivos vale la pena pagarles la extracción.
 bool isRich(const QString &path);
 
+// El Python del lector: LLAMACODE_PYTHON, el entorno de install-doc-reader.sh o el del
+// sistema. "" si no hay ninguno. Lo usa también StudIA para indexar.
+QString python();
+
 }  // namespace DocumentExtractor

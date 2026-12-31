@@ -3356,6 +3356,18 @@ private slots:
 
     // En Ubuntu no hay `python`, sólo `python3`: el ingestor y el detector de
     // herramientas tienen que encontrarlo igual.
+    void integracion_indexaConElPythonDelLectorDeDocumentos()
+    {
+        // En Ubuntu el Python del sistema no trae las librerías: sin esto no se
+        // podía indexar ningún PDF, Word ni PowerPoint.
+        const QByteArray antes = qgetenv("LLAMACODE_PYTHON");
+        const QString propio = QCoreApplication::applicationFilePath();
+        qputenv("LLAMACODE_PYTHON", propio.toLocal8Bit());
+        const QString elegido = StudiaHerramientas::pythonDocumentos();
+        antes.isEmpty() ? qunsetenv("LLAMACODE_PYTHON") : qputenv("LLAMACODE_PYTHON", antes);
+        QCOMPARE(elegido, propio);
+    }
+
     void integracion_pythonSeBuscaTambienComoPython3()
     {
         const bool hay = !QStandardPaths::findExecutable(QStringLiteral("python")).isEmpty()

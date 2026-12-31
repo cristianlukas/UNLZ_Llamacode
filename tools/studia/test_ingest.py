@@ -13,6 +13,7 @@ import io
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -663,6 +664,36 @@ class TestExtraccion(unittest.TestCase):
             f.write('Mecánica'.encode('cp1252'))
         paginas, _ = extraer_texto_plano(p)
         self.assertIn('Mec', paginas[0][1])
+
+
+# El lector de PDF de la app vive en src/core; sus pruebas traen un generador de PDF.
+RAIZ = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+sys.path.insert(0, os.path.join(RAIZ, 'tests'))
+import test_extract_doc as lector  # noqa: E402
+
+
+@unittest.skipUnless(lector.reader_python(), 'falta pdfplumber (scripts/install-doc-reader.sh)')
+class TestPdfConTablas(unittest.TestCase):
+    def test_tabla_queda_como_tabla_y_con_su_pagina(self):
+        """Con pypdf las celdas salian pegadas y sin columnas."""
+        filas = [['Ensayo', 'Carga', 'Valor'], ['Traccion', '120', '7,25'], ['Flexion', '80', '3,10']]
+        prosa = [(50, 700 - 14 * n, 'Texto de relleno numero %d para llegar al minimo util.' % n)
+                 for n in range(12)]
+        datos = lector.pdf([prosa, lector.WholePdf.grid(self, filas)])
+        with tempfile.TemporaryDirectory() as d:
+            ruta, db = os.path.join(d, 'a.pdf'), os.path.join(d, 'i.db')
+            with open(ruta, 'wb') as f:
+                f.write(datos)
+            codigo = ('import sys; sys.path.insert(0, sys.argv[1]); import ingest; '
+                      'p, n = ingest.extraer_pdf(sys.argv[2]); print(n); print(p[1][0]); print(p[1][1]); '
+                      'sys.exit(ingest.ingestar_archivo(sys.argv[3], sys.argv[2], "Materiales"))')
+            r = subprocess.run([lector.reader_python(), '-B', '-c', codigo,
+                                os.path.dirname(os.path.abspath(__file__)), ruta, db],
+                               capture_output=True, timeout=60)
+            salida = r.stdout.decode('utf-8')
+            self.assertEqual(r.returncode, 0, salida + r.stderr.decode())
+            self.assertTrue(salida.startswith('2\n2\n'), salida)
+            self.assertIn('| Traccion | 120 | 7,25 |\n| Flexion | 80 | 3,10 |', salida)
 
 
 if __name__ == '__main__':

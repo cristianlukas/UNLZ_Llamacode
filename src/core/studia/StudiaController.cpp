@@ -278,7 +278,7 @@ void StudiaController::correrEtapaIndexado(const QString &etapa)
     const bool ingesta = etapa == QLatin1String("ingesta");
     const QString script = StudiaHerramientas::rutaScript(
         ingesta ? QStringLiteral("ingest.py") : QStringLiteral("vectorizar.py"));
-    const QString py = StudiaHerramientas::python();
+    const QString py = ingesta ? StudiaHerramientas::pythonDocumentos() : StudiaHerramientas::python();
     if (script.isEmpty() || py.isEmpty()) {
         terminarIndexado(script.isEmpty()
             ? QStringLiteral("No se encontró tools/studia/%1.")
@@ -827,7 +827,7 @@ void StudiaController::correrIngestor(const QStringList &args, const QString &qu
                                           "que es quien maneja el índice."));
         return;
     }
-    const QString py = StudiaHerramientas::python();
+    const QString py = StudiaHerramientas::pythonDocumentos();
     if (py.isEmpty()) {
         emit errorOcurrido(QStringLiteral("No se encontró Python, necesario para "
                                           "procesar documentos."));

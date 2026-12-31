@@ -116,6 +116,7 @@ cp "$out/llamacode.png" "$appdir/llamacode.png"
 mkdir -p "$appdir/usr/bin/tools/studia"
 find "$root/tools/studia" -maxdepth 1 -type f ! -name 'test_*' ! -name '*.bat' ! -name '*.ps1' \
     -exec cp {} "$appdir/usr/bin/tools/studia/" \;
+cp "$root/src/core/extract_doc.py" "$appdir/usr/bin/tools/studia/"    # ingest.py lee los PDF con este
 
 # Newest glibc symbol version any bundled ELF needs: update-binary.sh refuses
 # to install on an older system (it would not start) instead of breaking it.

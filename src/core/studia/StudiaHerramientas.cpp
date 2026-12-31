@@ -1,4 +1,5 @@
 #include "StudiaHerramientas.h"
+#include "core/DocumentExtractor.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -19,6 +20,8 @@ QString python()
     }
     return QString();
 }
+
+QString pythonDocumentos() { return DocumentExtractor::python(); }
 
 QString rutaScript(const QString &archivo)
 {
