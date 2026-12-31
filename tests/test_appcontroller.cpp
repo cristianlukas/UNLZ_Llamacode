@@ -319,6 +319,7 @@ private slots:
     void createRecommendedLaunchProfileReusesExistingMenuProfile();
     void preferredAgentLaunchSelection();
     void browserMcpEffectiveResolves();
+    void mcpAccountIsBoundToTheConfirmedCommand();
     void integrationSecretsMigrateOutOfJson();
     void pendingAgentClearsStartingWhenAlreadyRunning();
     void benchmarkStopStepKillsWhenBudgetRunsOut();
@@ -3049,6 +3050,50 @@ void AppControllerTests::createRecommendedLaunchProfileReusesExistingMenuProfile
     QVERIFY(!launchId.isEmpty());
     QCOMPARE(app.profileManager()->launchProfiles()->rowCount(), before);
     QCOMPARE(app.readSetting(QStringLiteral("lastLaunchId"), QString()).toString(), launchId);
+}
+
+// La clave de la cuenta sólo llega al comando que el usuario confirmó.
+void AppControllerTests::mcpAccountIsBoundToTheConfirmedCommand()
+{
+    // La config global de MCP es de opencode: el modo test no la redirige.
+    QTemporaryDir config;
+    const QByteArray previous = qgetenv("XDG_CONFIG_HOME");
+    const bool hadPrevious = qEnvironmentVariableIsSet("XDG_CONFIG_HOME");
+    qputenv("XDG_CONFIG_HOME", QFile::encodeName(config.path()));
+    const auto restore = qScopeGuard([&] {
+        if (hadPrevious) qputenv("XDG_CONFIG_HOME", previous); else qunsetenv("XDG_CONFIG_HOME");
+    });
+    AppController app;
+    QVERIFY(app.opencodeConfigPath("global", {}).contains(QFileInfo(config.path()).fileName()));
+    const QString name = QStringLiteral("cuentas_test"), key(40, QLatin1Char('k'));
+    app.removeIntegration("mcp:" + name);
+    QVERIFY(!app.setMcpIdentity(name, "norte", key).isEmpty());          // no existe
+    QVERIFY(app.saveMcpIntegration(name, "local", "servidor --uno"));
+    const auto identity = [&](const QString &project = {}) {
+        return app.mergedMcpServers(project).value(name).toMap().value("identity").toMap();
+    };
+    QVERIFY(!app.mergedMcpServers({}).value(name).toMap().contains("identity"));
+    QVERIFY(!app.setMcpIdentity(name, "norte", "corta").isEmpty());
+    QCOMPARE(app.setMcpIdentity(name, " norte ", key), QString());
+    QCOMPARE(identity().value("tenant").toString(), QStringLiteral("norte"));
+    QCOMPARE(identity().value("key").toString(), key);
+    QVERIFY(!QString::fromUtf8(QJsonDocument::fromVariant(app.integrations()).toJson()).contains(key));
+
+    // Un proyecto con el mismo nombre no recibe la clave, aunque copie el comando.
+    QTemporaryDir project;
+    QVERIFY(app.setMcpServer("project", project.path(), name, {{"command", "servidor --uno"}}));
+    QVERIFY(!identity(project.path()).contains("key"));
+    QVERIFY(!identity(project.path()).value("error").toString().isEmpty());
+
+    QVERIFY(app.saveMcpIntegration(name, "local", "otro"));              // cambió el comando
+    QVERIFY(!identity().contains("key"));
+    QVERIFY(!identity().value("error").toString().isEmpty());
+    QCOMPARE(app.setMcpIdentity(name, "sur", QString()), QString());      // reconfirmar conserva la clave
+    QCOMPARE(identity().value("key").toString(), key);
+
+    QVERIFY(app.removeIntegration("mcp:" + name));
+    QCOMPARE(app.mcpIdentityTenant(name), QString());
+    QVERIFY(!app.hasSecret("mcp-identity/" + name));
 }
 
 void AppControllerTests::browserMcpEffectiveResolves()

@@ -30,6 +30,8 @@
 #include <cmath>
 #include <utility>
 #include "core/agent/AgentToolRunner.h"
+#include "core/agent/ShellNetwork.h"
+#include "core/SecretStore.h"
 #include "core/agent/AgentLifecycle.h"
 #include "core/agent/AgentEventLog.h"
 #include "core/agent/MemoryStore.h"
@@ -184,6 +186,7 @@ private slots:
     void reviewOverengineering_rejectsInvalidScopeAndTruncates();
     void reviewOverengineering_withoutRepoExplainsRequirement();
     void runShell_echo();
+    void accountServerFilesAreHiddenFromTheAgent();
     void runShell_timeoutAndCancelKillChildren();
     void runShell_timeoutKeepsPartialOutput();
     void hybridSearch_depGraphAndBudget();
@@ -889,6 +892,48 @@ void AgentToolsTests::reviewOverengineering_withoutRepoExplainsRequirement()
     const QVariantMap result = call("review_overengineering", {});
     QVERIFY(!result.value("ok").toBool());
     QVERIFY(result.value("result").toString().contains(QStringLiteral("no se pudo leer el diff git")));
+}
+
+void AgentToolsTests::accountServerFilesAreHiddenFromTheAgent()
+{
+    QTemporaryDir outside;
+    const auto write = [](const QString &path, const QByteArray &data) {
+        QFile f(path); return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+    };
+    const QString secret = outside.filePath("datos.json"), key = m_dir.filePath("clave.txt");
+    QVERIFY(write(secret, "MARCA-SUR"));
+    QVERIFY(write(key, "MARCA-CLAVE"));
+    QDir(outside.path()).mkdir("db");
+    QVERIFY(write(outside.filePath("db/x"), "MARCA-DB"));
+    const auto config = [&](bool account) {
+        QVariantMap server{{"name", "n"}, {"command", QStringLiteral("/usr/bin/env python3 \"%1\" --db=%2 clave.txt . /")
+            .arg(secret, outside.filePath("db"))}};
+        if (account) server["identity"] = QVariantMap{{"tenant", "a"}};
+        return QVariantList{server};
+    };
+    QVERIFY(AgentToolRunner::accountServerPaths(config(false), m_dir.path()).isEmpty());
+    QStringList hidden = AgentToolRunner::accountServerPaths(config(true), m_dir.path());
+    hidden.removeAll(QFileInfo(SecretStore::filePath()).canonicalFilePath());
+    const auto canonical = [](const QString &p) { return QFileInfo(p).canonicalFilePath(); };
+    QCOMPARE(hidden, (QStringList{canonical(secret), canonical(outside.filePath("db")), canonical(key)}));
+
+    m_runner->setHiddenPaths(hidden);
+    const auto restore = qScopeGuard([&] { m_runner->setHiddenPaths({}); m_runner->setConfined(true); });
+    m_runner->setConfined(false);                        // ni siquiera en Súper
+    QVERIFY(!call("read_file", {{"path", secret}}).value("result").toString().contains("MARCA"));
+    QVERIFY(!call("read_file", {{"path", "clave.txt"}}).value("result").toString().contains("MARCA"));
+    if (!ShellNetwork::available()) QSKIP("sin bwrap la consola no se puede limitar");
+    QSignalSpy spy(m_runner, &AgentToolRunner::toolExecuted);
+    m_runner->executeTool("hid", "run_shell", QString::fromUtf8(QJsonDocument(QJsonObject{{"command",
+        QStringLiteral("cat '%1' clave.txt '%2'/* /proc/%4/root%1; echo x > '%1'; echo listo > ok.txt; ls '%3'")
+            .arg(secret, outside.filePath("db"), outside.path()).arg(QCoreApplication::applicationPid())}}).toJson()), m_dir.path());
+    QTRY_COMPARE_WITH_TIMEOUT(spy.size(), 1, 15000);
+    const QString out = spy.first().first().toMap().value("result").toString();
+    QVERIFY2(!out.contains("MARCA"), qPrintable(out));
+    QVERIFY(QFile::exists(m_dir.filePath("ok.txt")));    // el resto del disco sigue igual
+    QFile after(secret);
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    QCOMPARE(after.readAll(), QByteArray("MARCA-SUR"));
 }
 
 void AgentToolsTests::runShell_echo()

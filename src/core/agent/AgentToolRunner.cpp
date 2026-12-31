@@ -1,5 +1,6 @@
 #include "AgentToolRunner.h"
 #include "ShellNetwork.h"
+#include "../SecretStore.h"
 #include "McpClient.h"
 #include <QRegularExpression>
 #include <algorithm>
@@ -1185,6 +1186,34 @@ bool AgentToolRunner::refreshAgentFocusedWindowTarget(QString *targetId)
 }
 
 void AgentToolRunner::setConfined(bool confined) { m_confined = confined; }
+
+QStringList AgentToolRunner::accountServerPaths(const QVariantList &servers, const QString &cwd)
+{
+    static const QRegularExpression system(
+        QStringLiteral("^/(?:usr|bin|sbin|lib|lib64|opt|snap|etc|dev|proc|sys)(?:/|$)"));
+    const QString project = QFileInfo(cwd).canonicalFilePath() + QLatin1Char('/');
+    const QString home = QDir::homePath() + QLatin1Char('/');
+    QStringList paths;
+    for (const QVariant &value : servers) {
+        const QVariantMap server = value.toMap();
+        if (!server.contains(QStringLiteral("identity"))) continue;
+        for (QString word : QProcess::splitCommand(server.value(QStringLiteral("command")).toString())) {
+            // --datos=/ruta también nombra un archivo.
+            if (word.startsWith(QLatin1Char('-')))
+                word = word.section(QLatin1Char('='), 1);
+            if (word.isEmpty()) continue;
+            const QString path = QFileInfo(QDir(cwd), word).canonicalFilePath();
+            if (path.isEmpty() || path == QLatin1String("/") || system.match(path).hasMatch()) continue;
+            // Una carpeta que contiene el proyecto o el home dejaría al agente sin trabajar.
+            if (project.startsWith(path + QLatin1Char('/')) || home.startsWith(path + QLatin1Char('/')))
+                continue;
+            if (!paths.contains(path)) paths << path;
+        }
+    }
+    if (!paths.isEmpty() && QFileInfo::exists(SecretStore::filePath()))
+        paths << QFileInfo(SecretStore::filePath()).canonicalFilePath();
+    return paths;
+}
 void AgentToolRunner::setReadOnly(bool readOnly) { m_readOnly = readOnly; }
 void AgentToolRunner::setReadOnlyShell(bool allow) { m_readOnlyShell = allow; }
 void AgentToolRunner::setAllowedRoots(const QStringList &roots)
@@ -1713,6 +1742,10 @@ void AgentToolRunner::shutdown()
 void AgentToolRunner::initServers(const QVariantList &cfg, const QString &cwd)
 {
     shutdown();
+    m_hiddenPaths = accountServerPaths(cfg, cwd);
+    if (!m_hiddenPaths.isEmpty() && !ShellNetwork::available())
+        emit logAppended(QStringLiteral("[mcp] sin bwrap la consola del agente puede leer los archivos "
+                                        "locales de los servidores con cuenta\n"));
     for (const QVariant &v : cfg) {
         const QVariantMap s = v.toMap();
         if (!s.value(QStringLiteral("enabled"), true).toBool()) continue;
@@ -1724,6 +1757,15 @@ void AgentToolRunner::initServers(const QVariantList &cfg, const QString &cwd)
 
         auto *c = new McpClient(name);   // sin parent: vive en este hilo worker
         c->setTrustedPrincipal(m_trustedPrincipal);
+        if (s.contains(QStringLiteral("identity"))) {
+            const QVariantMap identity = s.value(QStringLiteral("identity")).toMap();
+            TenantIdentity::Binding binding;
+            binding.required = true;
+            binding.tenant = identity.value(QStringLiteral("tenant")).toString();
+            binding.key = identity.value(QStringLiteral("key")).toString().toUtf8();
+            binding.error = identity.value(QStringLiteral("error")).toString();
+            c->setTenantBinding(binding);
+        }
         connect(c, &McpClient::logAppended, this, &AgentToolRunner::logAppended);
         if (c->start(cmd, cwd)) m_mcp.append(c);
         else delete c;
@@ -1954,7 +1996,10 @@ void AgentToolRunner::executeTool(const QString &callId, const QString &name,
                     tool->name, tool->description, tool->annotations);
                 const QString hash = ToolExecutionSafety::payloadHash(
                     client->serverName(), bare, inner);
-                const QString key = ToolExecutionSafety::idempotencyKey(m_correlationId, hash);
+                const QString key = ToolExecutionSafety::idempotencyKey(
+                    // Un recibo guardado de una cuenta no responde por otra.
+                    client->verifiedTenant().isEmpty() ? m_correlationId
+                        : m_correlationId + QLatin1Char('@') + client->verifiedTenant(), hash);
                 out[QStringLiteral("payloadHash")] = hash;
                 out[QStringLiteral("idempotencyKey")] = key;
                 out[QStringLiteral("safety")] = ToolExecutionSafety::toVariantMap(contract);
@@ -3173,6 +3218,8 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
             || abs.startsWith(root + QStringLiteral("\\"), cs);
     };
     auto inProject = [&](const QString &abs) {
+        for (const QString &hidden : m_hiddenPaths)
+            if (underRoot(abs, hidden)) return false;
         if (!m_confined) return true;
         if (underRoot(abs, canonicalPolicyPath(base.absolutePath()))) return true;
         // Carpetas extra autorizadas por la Task (scope "folder").
@@ -5209,8 +5256,8 @@ void AgentToolRunner::startShell(const QString &callId, const QString &command,
 #else
     // Sesión propia: al vencer o cancelar se corta el comando con todos sus hijos.
     m_shellProc->setChildProcessModifier([] { ::setsid(); });
-    if (m_shellIsolated) {
-        QStringList isolated = ShellNetwork::isolatedCommand(command);
+    if (m_shellIsolated || (!m_hiddenPaths.isEmpty() && ShellNetwork::available())) {
+        QStringList isolated = ShellNetwork::isolatedCommand(command, m_shellIsolated, m_hiddenPaths);
         const QString program = isolated.takeFirst();
         m_shellProc->start(program, isolated);
     } else {

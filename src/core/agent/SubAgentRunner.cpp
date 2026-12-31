@@ -126,6 +126,7 @@ void SubAgentRunner::start()
     m_worker = new AgentToolRunner;
     m_worker->moveToThread(m_workerThread);
     m_worker->setConfined(true);
+    m_worker->setHiddenPaths(m_hiddenPaths);
     m_worker->setReadOnly(m_readOnly);
     m_worker->setReadOnlyShell(m_readOnlyShell);
     m_worker->setServerBaseUrl(m_serverBaseUrl);

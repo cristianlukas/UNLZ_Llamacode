@@ -24,8 +24,10 @@ QString approvalReason(const QString &command, bool wantsNetwork);
 
 // ¿Este sistema puede aislar? Linux con bwrap andando; se prueba una sola vez.
 bool available();
-// Programa y argumentos para correr `sh -c command` sin red.
-QStringList isolatedCommand(const QString &command);
+// Programa y argumentos para correr `sh -c command` sin red y/o sin ver las rutas
+// de `hiddenPaths` (archivos como vacíos, carpetas como vacías).
+QStringList isolatedCommand(const QString &command, bool withoutNetwork = true,
+                            const QStringList &hiddenPaths = {});
 // Aviso para el modelo si la salida muestra que faltó red; vacío si no.
 QString missingNetworkNote(const QString &output);
 

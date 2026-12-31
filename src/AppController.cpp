@@ -11,6 +11,7 @@
 #include "core/assistant/ProactiveLocalSources.h"
 #include "core/assistant/ProactiveAlertPolicy.h"
 #include "core/agent/ShellNetwork.h"
+#include "core/agent/TenantIdentity.h"
 #include "core/assistant/ProactiveResponseValidator.h"
 #include "core/agent/BrowserTeach.h"
 #include "core/agent/PortableSkillStore.h"
@@ -6737,12 +6738,7 @@ IAgentBackend *AppController::ensureAgentBackend(const QString &adapter,
 
         // Servers MCP: global + proyecto (el de proyecto pisa por nombre).
         const QString proj = currentAgentProjectDir();
-        QMap<QString, QVariant> merged;
-        for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
-            merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
-        if (!proj.isEmpty())
-            for (const QVariant &v : listMcpServers(QStringLiteral("project"), proj))
-                merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
+        QMap<QString, QVariant> merged = mergedMcpServers(proj);
         injectBrowserMcp(merged, m_activeLaunchId);
         cb->setMcpServers(merged.values());
     }
@@ -7146,12 +7142,7 @@ void AppController::setBrowserAutomationEnabled(bool enabled)
     // Re-inyectar al backend agente vivo (si lo hay).
     if (auto *cb = qobject_cast<LlamaAgentBackend *>(m_agentBackend)) {
         const QString proj = currentAgentProjectDir();
-        QMap<QString, QVariant> merged;
-        for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
-            merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
-        if (!proj.isEmpty())
-            for (const QVariant &v : listMcpServers(QStringLiteral("project"), proj))
-                merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
+        QMap<QString, QVariant> merged = mergedMcpServers(proj);
         injectBrowserMcp(merged, m_activeLaunchId);
         cb->setMcpServers(merged.values());
     }
@@ -7169,12 +7160,7 @@ void AppController::setPrivacyModeEnabled(bool enabled)
     if (auto *cb = qobject_cast<LlamaAgentBackend *>(m_agentBackend)) {
         cb->setPrivacyModeEnabled(enabled);
         const QString proj = currentAgentProjectDir();
-        QMap<QString, QVariant> merged;
-        for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
-            merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
-        if (!proj.isEmpty())
-            for (const QVariant &v : listMcpServers(QStringLiteral("project"), proj))
-                merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
+        QMap<QString, QVariant> merged = mergedMcpServers(proj);
         injectBrowserMcp(merged, m_activeLaunchId);
         cb->setMcpServers(merged.values());
     }
@@ -10927,12 +10913,7 @@ void AppController::applyTaskAgentPermissions(const QVariantMap &task)
     const bool desktop = task.value(QStringLiteral("executionMode")).toString()
                          == QLatin1String("desktop");
     const QString proj = currentAgentProjectDir();
-    QMap<QString, QVariant> merged;
-    for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
-        merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
-    if (!proj.isEmpty())
-        for (const QVariant &v : listMcpServers(QStringLiteral("project"), proj))
-            merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
+    QMap<QString, QVariant> merged = mergedMcpServers(proj);
     // ¿El Teach de esta automatización involucra la web? Si ninguna receta tiene
     // pasos de browser/web, un flujo de puro escritorio no necesita Playwright
     // (ver injectBrowserMcp: se ahorra su arranque + tools inútiles). En modo
@@ -15000,6 +14981,93 @@ QVariantList AppController::listMcpServers(const QString &scope, const QString &
     return out;
 }
 
+QMap<QString, QVariant> AppController::mergedMcpServers(const QString &projectDir) const
+{
+    QMap<QString, QVariant> merged;
+    for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
+        merged.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
+    QSet<QString> fromProject;
+    if (!projectDir.isEmpty()) {
+        for (const QVariant &v : listMcpServers(QStringLiteral("project"), projectDir)) {
+            const QString name = v.toMap().value(QStringLiteral("name")).toString();
+            merged.insert(name, v);
+            fromProject.insert(name);
+        }
+    }
+    const QJsonObject identities = mcpIdentities();
+    for (auto it = identities.constBegin(); it != identities.constEnd(); ++it) {
+        if (!merged.contains(it.key())) continue;
+        QVariantMap server = merged.value(it.key()).toMap();
+        const QJsonObject saved = it.value().toObject();
+        QVariantMap identity;
+        // La clave sólo va al comando que el usuario confirmó, nunca al que traiga un proyecto.
+        if (fromProject.contains(it.key()))
+            identity[QStringLiteral("error")] = QStringLiteral(
+                "el proyecto define un servidor con el mismo nombre que uno con cuenta");
+        else if (server.value(QStringLiteral("command")).toString()
+                 != saved.value(QStringLiteral("command")).toString())
+            identity[QStringLiteral("error")] = QStringLiteral(
+                "cambió el comando; volvé a confirmar la cuenta en Ajustes, Integraciones");
+        else {
+            identity[QStringLiteral("tenant")] = saved.value(QStringLiteral("tenant")).toString();
+            identity[QStringLiteral("key")] = m_secrets.resolve(mcpIdentityRef(it.key()));
+        }
+        server[QStringLiteral("identity")] = identity;
+        merged.insert(it.key(), server);
+    }
+    return merged;
+}
+
+QString AppController::mcpIdentityRef(const QString &name)
+{
+    return QStringLiteral("mcp-identity/") + name;
+}
+
+QJsonObject AppController::mcpIdentities() const
+{
+    QSettings s;
+    return QJsonDocument::fromJson(
+        s.value(QStringLiteral("agent/mcpIdentities")).toString().toUtf8()).object();
+}
+
+QString AppController::mcpIdentityTenant(const QString &name) const
+{
+    return mcpIdentities().value(name).toObject().value(QStringLiteral("tenant")).toString();
+}
+
+QString AppController::setMcpIdentity(const QString &name, const QString &tenant, const QString &key)
+{
+    QJsonObject identities = mcpIdentities();
+    const QString account = tenant.trimmed();
+    if (account.isEmpty()) {
+        identities.remove(name);
+        m_secrets.remove(mcpIdentityRef(name));
+    } else {
+        QString command;
+        for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
+            if (v.toMap().value(QStringLiteral("name")).toString() == name)
+                command = v.toMap().value(QStringLiteral("command")).toString();
+        if (command.isEmpty()) return QStringLiteral("La cuenta sólo se puede fijar en un servidor local.");
+        const QString secret = key.trimmed().isEmpty() ? m_secrets.resolve(mcpIdentityRef(name))
+                                                       : key.trimmed();
+        if (secret.toUtf8().size() < TenantIdentity::kMinKeyBytes)
+            return QStringLiteral("La clave necesita al menos %1 caracteres.").arg(TenantIdentity::kMinKeyBytes);
+        if (!key.trimmed().isEmpty() && !m_secrets.set(mcpIdentityRef(name), secret))
+            return QStringLiteral("No se pudo guardar la clave.");
+        identities[name] = QJsonObject{{QStringLiteral("tenant"), account},
+                                       {QStringLiteral("command"), command}};
+    }
+    writeSetting(QStringLiteral("agent/mcpIdentities"),
+                 QString::fromUtf8(QJsonDocument(identities).toJson(QJsonDocument::Compact)));
+    if (auto *cb = qobject_cast<LlamaAgentBackend *>(m_agentBackend)) {
+        QMap<QString, QVariant> merged = mergedMcpServers(currentAgentProjectDir());
+        injectBrowserMcp(merged, m_activeLaunchId);
+        cb->setMcpServers(merged.values());
+    }
+    emit integrationsChanged();
+    return {};
+}
+
 bool AppController::setMcpServer(const QString &scope, const QString &projectDir,
                                  const QString &name, const QVariantMap &def)
 {
@@ -15423,6 +15491,7 @@ QVariantList AppController::integrations() const
             ? m.value(QStringLiteral("url")).toString()
             : m.value(QStringLiteral("command")).toString();
         it[QStringLiteral("config")]  = m;
+        it[QStringLiteral("account")] = mcpIdentityTenant(m.value(QStringLiteral("name")).toString());
         out.append(it);
     }
     // API services desde integrations.json.
@@ -15510,6 +15579,7 @@ bool AppController::removeIntegration(const QString &id)
 {
     if (id.startsWith(QStringLiteral("mcp:"))) {
         const bool ok = removeMcpServer(QStringLiteral("global"), QString(), id.mid(4));
+        if (ok && !mcpIdentityTenant(id.mid(4)).isEmpty()) setMcpIdentity(id.mid(4), QString(), QString());
         if (ok) emit integrationsChanged();
         return ok;
     }
@@ -25781,11 +25851,7 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
         // ... escritorio" y eso llegó a habilitar desktop_* contra la sesión real.
         agent->setDesktopEscalationAllowed(false);
 
-        QMap<QString, QVariant> mergedMcp;
-        for (const QVariant &v : listMcpServers(QStringLiteral("global"), QString()))
-            mergedMcp.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
-        for (const QVariant &v : listMcpServers(QStringLiteral("project"), workspace))
-            mergedMcp.insert(v.toMap().value(QStringLiteral("name")).toString(), v);
+        QMap<QString, QVariant> mergedMcp = mergedMcpServers(workspace);
         injectBrowserMcp(mergedMcp, m_activeLaunchId);
         agent->setMcpServers(mergedMcp.values());
 

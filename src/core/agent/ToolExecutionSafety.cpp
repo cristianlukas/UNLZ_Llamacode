@@ -1,4 +1,5 @@
 #include "ToolExecutionSafety.h"
+#include "TenantIdentity.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -106,13 +107,19 @@ QJsonObject localPrincipal(const QString &homePath, const QString &workspacePath
 
 QString resourceAuthorizationError(const QJsonObject &annotations,
                                    const QJsonObject &arguments,
-                                   const QJsonObject &principal)
+                                   const QJsonObject &principal,
+                                   const QString &verifiedTenant)
 {
     const QJsonObject llamacode = annotations.value(QStringLiteral("llamacode")).toObject();
     const QJsonValue authorizationValue = llamacode.value(QStringLiteral("authorization"));
     const QJsonObject authorization = authorizationValue.toObject();
     const QString scope = authorization.value(QStringLiteral("scope")).toString().trimmed();
-    if (containsTenantSelector(arguments))
+    if (!verifiedTenant.isEmpty()) {
+        if (!TenantIdentity::selectorsMatch(arguments, verifiedTenant))
+            return QStringLiteral("La llamada nombra una cuenta distinta de la configurada; acceso denegado.");
+        // El recurso concreto lo autoriza el servidor con la identidad firmada.
+        if (scope == QLatin1String("tenant") || scope == QLatin1String("resource")) return {};
+    } else if (containsTenantSelector(arguments))
         return QStringLiteral("La tool envió un selector de tenant/organización; la ruta está bloqueada hasta configurar una identidad y política de tenant confiables.");
     if (authorizationValue.isUndefined()) return {};
     if (!authorizationValue.isObject() || scope.isEmpty())

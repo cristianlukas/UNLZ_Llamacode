@@ -35,6 +35,7 @@ public:
     // agente principal desde su propio m_hitlDestructive. Sin efecto en modo super.
     void setHitlDestructive(bool on) { m_hitlDestructive = on; }
     void setShellNetworkIsolation(bool on) { m_shellNetworkIsolation = on; }
+    void setHiddenPaths(const QStringList &paths) { m_hiddenPaths = paths; }
     // Hereda la política del agente principal. Sin esto los sub-agentes quedaban
     // a merced del default del servidor (habitualmente xhigh/unlimited).
     void setReasoningPolicy(const QString &effort, int budget);
@@ -93,6 +94,7 @@ private:
     QString m_reasoningEffort;
     int     m_reasoningBudget = -1;
     int     m_maxOutputTokens = 32768;
+    QStringList m_hiddenPaths;                // ver AgentToolRunner::accountServerPaths
     bool    m_shellNetworkIsolation = true;   // código local sin red (ver ShellNetwork)
     bool    m_hitlDestructive = true;   // guardrail: rechazar destructivas (headless)
     bool    m_readOnly = false;

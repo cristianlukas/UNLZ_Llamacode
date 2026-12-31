@@ -1,5 +1,7 @@
 #include <QtTest>
 
+#include "core/agent/McpClient.h"
+#include "core/agent/TenantIdentity.h"
 #include "core/agent/ToolExecutionSafety.h"
 #include "core/automation/DesktopComputerUse.h"
 
@@ -26,6 +28,8 @@ private slots:
     void idempotencyIsScopedByCorrelation();
     void localPrincipalIsBoundToWorkspace();
     void resourceAuthorizationFailsClosed();
+    void tenantTokenAndProofAreBound();
+    void tenantServerOnlyServesTheBoundAccount();
 };
 
 void ToolExecutionSafetyTests::unknownIsConservative()
@@ -486,6 +490,110 @@ void ToolExecutionSafetyTests::resourceAuthorizationFailsClosed()
     QVERIFY(!ToolExecutionSafety::resourceAuthorizationError(
         {}, {{QStringLiteral("filter"), QJsonObject{
                  {QStringLiteral("tenant_id"), QStringLiteral("other-tenant")}}}}, principal).isEmpty());
+}
+
+void ToolExecutionSafetyTests::tenantTokenAndProofAreBound()
+{
+    using namespace TenantIdentity;
+    Binding a; a.required = true; a.tenant = "norte"; a.key = QByteArray(32, 'k');
+    QVERIFY(a.valid());
+    const QString token = requestToken(a, {}, "erp", "leer", {{"id", 1}}, "n1", 1000);
+    QCOMPARE(token.count('.'), 1);
+    QVERIFY(!verifyProof(a, token, "erp", "n1"));       // devolver el pedido no es prueba
+    QVERIFY(!verifyProof(a, QString(), "erp", "n1"));
+    QVERIFY(!verifyProof(a, ".", "erp", "n1"));
+    Binding weak = a; weak.key = "corta";
+    QVERIFY(!weak.valid());
+    QVERIFY(requestToken(weak, {}, "erp", "leer", {}, "n", 1).isEmpty());
+    QVERIFY(newNonce() != newNonce());
+
+    QVERIFY(selectorsMatch({{"id", 1}, {"tenant_id", "norte"}}, "norte"));
+    QVERIFY(selectorsMatch({{"f", QJsonObject{{"orgId", "norte"}}}}, "norte"));
+    for (const QJsonObject &args : {QJsonObject{{"tenant_id", "sur"}}, QJsonObject{{"Tenant-ID", "NORTE"}},
+                                    QJsonObject{{"tenant", QJsonArray{"norte", "sur"}}},
+                                    QJsonObject{{"tenant", QJsonArray{}}}, QJsonObject{{"tenant", QJsonValue::Null}},
+                                    QJsonObject{{"l", QJsonArray{QJsonObject{{"organization_id", "sur"}}}}}})
+        QVERIFY2(!selectorsMatch(args, "norte"), QJsonDocument(args).toJson().constData());
+
+    const QJsonObject tenant{{"llamacode", QJsonObject{{"authorization", QJsonObject{{"scope", "tenant"}}}}}};
+    QVERIFY(ToolExecutionSafety::resourceAuthorizationError(tenant, {{"id", "1"}}, {}, "norte").isEmpty());
+    const QString denied = ToolExecutionSafety::resourceAuthorizationError(tenant, {{"tenant_id", "sur"}}, {}, "norte");
+    QVERIFY(!denied.isEmpty());
+    QVERIFY(!denied.contains("sur"));
+    // Una política inválida sigue cerrada aunque haya cuenta.
+    QVERIFY(!ToolExecutionSafety::resourceAuthorizationError(
+        {{"llamacode", QJsonObject{{"authorization", QJsonObject{{"scope", "x"}}}}}}, {}, {}, "norte").isEmpty());
+}
+
+// Con el servidor de ejemplo real: dos cuentas, clave equivocada y servidores que no verifican.
+void ToolExecutionSafetyTests::tenantServerOnlyServesTheBoundAccount()
+{
+#ifdef Q_OS_WIN
+    const QString python = QStringLiteral("python");
+#else
+    const QString python = QStringLiteral("python3");
+#endif
+    if (QStandardPaths::findExecutable(python).isEmpty()) QSKIP("sin python");
+    const QString script = QFINDTESTDATA("../tools/mcp/ejemplo_dos_cuentas.py");
+    QVERIFY(!script.isEmpty());
+    QTemporaryDir dir;
+    const auto write = [&](const QString &name, const QByteArray &data) {
+        QFile f(dir.filePath(name));
+        return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+    };
+    const QByteArray key(40, 'k');
+    QVERIFY(write("clave", key));
+    QVERIFY(write("datos.json", R"({"n1":{"cuenta":"norte","texto":"presupuesto 100"},
+                                    "s1":{"cuenta":"sur","texto":"presupuesto SECRETO-SUR"}})"));
+    const auto data = [&] { QFile f(dir.filePath("datos.json")); f.open(QIODevice::ReadOnly); return f.readAll(); };
+    const auto open = [&](McpClient &client, const QString &tenant, const QByteArray &secret, const QString &fault) {
+        client.setTrustedPrincipal(ToolExecutionSafety::localPrincipal("/home/a", dir.path()));
+        if (!tenant.isNull()) {
+            TenantIdentity::Binding b; b.required = true; b.tenant = tenant; b.key = secret;
+            client.setTenantBinding(b);
+        }
+        return client.start(QStringLiteral("%1 \"%2\" \"%3\" \"%4\" %5").arg(python, script,
+            dir.filePath("clave"), dir.filePath("datos.json"), fault), dir.path());
+    };
+    const QString note = QStringLiteral("SECRETO-SUR");
+    bool ok = false;
+    {
+        McpClient north("notas");
+        QVERIFY(open(north, "norte", key, {}));
+        QCOMPARE(north.verifiedTenant(), QStringLiteral("norte"));
+        const QString found = north.callTool("buscar_notas", {{"texto", "presupuesto"}}, &ok);
+        QVERIFY2(ok && found.contains("n1") && !found.contains(note), qPrintable(found));
+        QVERIFY(north.callTool("leer_nota", {{"id", "n1"}, {"tenant_id", "norte"}}, &ok).contains("100"));
+        QVERIFY(ok);
+        // Ajena por id, por selector, y para escribir.
+        const QString foreign = north.callTool("leer_nota", {{"id", "s1"}}, &ok);
+        QVERIFY(!ok);
+        QCOMPARE(foreign, north.callTool("leer_nota", {{"id", "no-existe"}}, &ok));
+        QVERIFY(!north.callTool("leer_nota", {{"id", "s1"}, {"tenant_id", "sur"}}, &ok).contains(note));
+        QVERIFY(!ok);
+        const QByteArray before = data();
+        north.callTool("cambiar_nota", {{"id", "s1"}, {"texto", "x"}}, &ok);
+        QVERIFY(!ok);
+        QCOMPARE(data(), before);
+        // Números, decimales y acentos: los argumentos firmados son los que llegan.
+        north.callTool("cambiar_nota", {{"id", "n1"}, {"texto", QStringLiteral("año \"ñ\" 1")}, {"x", 1.5}, {"y", 2}}, &ok);
+        QVERIFY(ok);
+        QVERIFY(data().contains("año"));
+    }
+    { McpClient c("notas"); QVERIFY(open(c, "sur", key, {})); QVERIFY(c.callTool("leer_nota", {{"id", "s1"}}, &ok).contains(note)); }
+    { McpClient c("notas"); QVERIFY(!open(c, "norte", QByteArray(40, 'z'), {})); QVERIFY(!c.ready()); }
+    { McpClient c("notas"); QVERIFY(!open(c, "norte", {}, {})); }              // sin clave
+    { McpClient c("otro"); QVERIFY(!open(c, "norte", key, {})); }              // token de otro servidor
+    { McpClient c("notas"); QVERIFY(!open(c, "norte", key, "eco")); }          // no verifica nada
+    for (const char *fault : {"sin-prueba", "prueba-ajena"}) {
+        McpClient c("notas");
+        QVERIFY(open(c, "norte", key, fault));
+        QJsonObject raw;
+        const QString text = c.callTool("leer_nota", {{"id", "n1"}}, &ok, &raw);
+        QVERIFY2(!ok && raw.isEmpty() && text.contains("denied"), qPrintable(text));
+    }
+    { McpClient c("notas"); QVERIFY(open(c, QString(), {}, {}));               // sin cuenta fijada: cerrado
+      QVERIFY(c.callTool("leer_nota", {{"id", "n1"}}, &ok).contains("denied")); QVERIFY(!ok); }
 }
 
 QTEST_MAIN(ToolExecutionSafetyTests)

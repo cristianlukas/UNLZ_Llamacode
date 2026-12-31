@@ -893,9 +893,9 @@ Una tool puede declarar
 "resourceParameter":"workspace_id"}`. En ese caso, LlamaCode permite la
 llamada sólo si el argumento identifica exactamente el workspace activo y el
 principal local está presente. Los selectores `tenant`, `tenant_id`,
-`organization_id` y `org_id` se rechazan; los alcances `tenant` y `resource`
-fallan cerrados porque todavía no existe un proveedor de identidad de tenant ni
-una política confiable que conceda recursos concretos.
+`organization_id` y `org_id`, y los alcances `tenant` y `resource`, se rechazan
+salvo que el usuario haya fijado la cuenta del servidor y este demuestre que la
+verifica (firma por llamada). Ver `docs/mcp-identidad.md`.
 
 La propagación por entorno y `_meta` aporta contexto, no una credencial
 criptográfica: un servidor MCP que controla su propio proceso puede ignorarla.

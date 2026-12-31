@@ -1338,6 +1338,12 @@ public:
 
     // ── MCP servers (sobre el bloque "mcp" del config) ──
     Q_INVOKABLE QVariantList listMcpServers(const QString &scope, const QString &projectDir) const;
+    // Servidores del agente: global + proyecto, con la cuenta que fijó el usuario.
+    QMap<QString, QVariant> mergedMcpServers(const QString &projectDir) const;
+    // Cuenta (tenant) de un servidor MCP global. Cuenta vacía = quitarla; clave vacía =
+    // conservar la guardada. Devuelve el error para mostrar, o vacío.
+    Q_INVOKABLE QString setMcpIdentity(const QString &name, const QString &tenant, const QString &key);
+    Q_INVOKABLE QString mcpIdentityTenant(const QString &name) const;
     // Inserta el server MCP de Playwright en el mapa mergeado si la automatización
     // de browser está efectivamente activa: override del LaunchProfile
     // (browserAutomation "on"/"off") pisa el toggle global; "inherit" usa el global.
@@ -2755,6 +2761,8 @@ private:
     QString   m_agentAuxiliaryRerankModel;
     QString   m_agentAuxiliaryKey;
     MasterCli m_masterCli;                      // detección de CLIs maestro (claude/codex)
+    static QString mcpIdentityRef(const QString &name);
+    QJsonObject mcpIdentities() const;           // nombre → {tenant, command}
     SecretStore m_secrets;                       // API keys cloud (fuera del repo)
     bool        m_mailAutoSend = false;          // permitir email_send sin aprobación
     GoogleWorkspaceSecurity::GoogleWorkspaceAuth *m_googleWorkspaceAuth = nullptr;

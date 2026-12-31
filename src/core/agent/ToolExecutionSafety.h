@@ -27,11 +27,12 @@ Contract fromMcpTool(const QString &name, const QString &description,
 // workspace; it is never accepted from model arguments or MCP responses.
 QJsonObject localPrincipal(const QString &homePath, const QString &workspacePath);
 // Enforces the host-side resource boundary declared by a tool. Tenant and
-// arbitrary-resource access fail closed until an authenticated policy provider
-// is configured; workspace resources must exactly match the active workspace.
+// arbitrary-resource access fail closed unless the server proved the tenant bound
+// by the user (TenantIdentity); workspace resources must exactly match the active workspace.
 QString resourceAuthorizationError(const QJsonObject &annotations,
                                    const QJsonObject &arguments,
-                                   const QJsonObject &principal);
+                                   const QJsonObject &principal,
+                                   const QString &verifiedTenant = {});
 // changed_paths coordina mutaciones del workspace, no cualquier efecto externo.
 // MCP browser actions remain subject to approval, but only require paths when
 // the call actually names a workspace output file.

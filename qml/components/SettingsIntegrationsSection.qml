@@ -108,6 +108,13 @@ ColumnLayout {
                                 onToggled: App.setIntegrationEnabled(modelData.id, checked)
                             }
                             LcButton {
+                                visible: modelData.type === "mcp" && modelData.config.type === "local"
+                                text: modelData.account ? "Cuenta: " + modelData.account : "Cuenta"
+                                secondary: true
+                                implicitHeight: 30
+                                onClicked: accountForm.visible = !accountForm.visible
+                            }
+                            LcButton {
                                 text: "Test"
                                 secondary: true
                                 implicitHeight: 30
@@ -126,6 +133,27 @@ ColumnLayout {
                             font.pixelSize: 11
                             elide: Text.ElideRight
                             Layout.fillWidth: true
+                        }
+                        ColumnLayout {
+                            id: accountForm
+                            visible: false
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Theme.textMuted
+                                font.pixelSize: 11
+                                text: "Para servidores con datos de varias cuentas: el agente sólo podrá ver y cambiar los de esta. El servidor tiene que tener la misma clave y saber verificarla. Dejá la cuenta vacía para quitarla."
+                            }
+                            LcTextField { id: accountName; Layout.fillWidth: true; placeholderText: "Cuenta"; text: modelData.account || "" }
+                            LcTextField { id: accountKey; Layout.fillWidth: true; placeholderText: "Clave compartida (vacía = conservar la guardada)"; echoMode: TextInput.Password }
+                            Text { id: accountError; visible: text.length > 0; color: Theme.btnDangerBg; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            LcButton {
+                                text: "Guardar cuenta"
+                                implicitHeight: 30
+                                onClicked: accountError.text = App.setMcpIdentity(modelData.name, accountName.text, accountKey.text)
+                            }
                         }
                         Text {
                             visible: section.testMsgId === modelData.id && section.testMsg.length > 0

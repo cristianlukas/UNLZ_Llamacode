@@ -8109,6 +8109,7 @@ void LlamaAgentBackend::launchSub(const QJsonObject &call)
     // Propagar el guardrail: en modo super el agente principal ya no gatea nada,
     // así que tampoco lo imponemos al sub-árbol (autonomía total, coherente).
     sub->setHitlDestructive(m_hitlDestructive && m_approvalMode != QLatin1String("super"));
+    sub->setHiddenPaths(AgentToolRunner::accountServerPaths(m_mcpConfig, m_cwd));
     sub->setShellNetworkIsolation(m_shellNetworkIsolation
                                   && m_approvalMode != QLatin1String("super"));
     connect(sub, &SubAgentRunner::finished, this, &LlamaAgentBackend::onSubFinished);
@@ -10859,6 +10860,20 @@ QJsonArray LlamaAgentBackend::buildToolSchemas() const
                                {QStringLiteral("function"), workerFunction}});
     }
     if (m_mcpToolsEnabled && !m_privacyModeEnabled && !m_mcpTools.isEmpty()) {
+        // Sin los nombres, el modelo buscaba "el servidor notas" con la consola por la PC.
+        static const QRegularExpression safeName(QStringLiteral("^[\\w.-]{1,40}$"),
+                                                 QRegularExpression::UseUnicodePropertiesOption);
+        QStringList servers;
+        for (const QVariant &tool : m_mcpTools) {
+            const QString server = tool.toMap().value(QStringLiteral("server")).toString();
+            if (servers.size() < 12 && !servers.contains(server) && safeName.match(server).hasMatch())
+                servers << server;
+        }
+        servers.sort();
+        const QString connected = servers.isEmpty() ? QString()
+            : QStringLiteral(" Servidores conectados: %1. Si el usuario nombra uno, usalo por acá (query con lo "
+                             "que necesitás, server con su nombre); no lo busques con la consola ni en archivos.")
+                  .arg(servers.join(QStringLiteral(", ")));
         const QJsonObject searchProperties{
             {"query", QJsonObject{{"type", "string"}, {"description", "Qué capacidad necesitás"}}},
             {"server", QJsonObject{{"type", "string"}, {"description", "Filtro opcional por servidor"}}},
@@ -10867,7 +10882,7 @@ QJsonArray LlamaAgentBackend::buildToolSchemas() const
                                            {"required", QJsonArray{"query"}}, {"additionalProperties", false}};
         all.append(QJsonObject{{"type", "function"}, {"function", QJsonObject{
             {"name", "mcp_search_tools"},
-            {"description", "Busca tools MCP por intención. Llamala antes de mcp_call_tool; devuelve nombres exactos y schemas de entrada."},
+            {"description", QStringLiteral("Busca tools MCP por intención. Llamala antes de mcp_call_tool; devuelve nombres exactos y schemas de entrada.%1").arg(connected)},
             {"parameters", searchParameters}}}});
 
         const QJsonObject callProperties{

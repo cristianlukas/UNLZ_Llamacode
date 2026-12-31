@@ -41,6 +41,10 @@ public slots:
                      const QString &argsJson, const QString &cwd);
     // Confinamiento al cwd. false = "Super Agente" (acceso a todo el disco).
     void setConfined(bool confined);
+    // Archivos de servidores MCP con cuenta fijada (datos, claves): ni la consola ni
+    // las tools de archivos los ven; se llega a ellos sólo por el servidor.
+    static QStringList accountServerPaths(const QVariantList &servers, const QString &cwd);
+    void setHiddenPaths(const QStringList &paths) { m_hiddenPaths = paths; }
     // Modo de inspección para revisores/verificadores: bloquea escrituras de
     // archivos y acciones externas. El shell sólo se habilita explícitamente
     // para verificadores que necesitan ejecutar tests.
@@ -177,6 +181,7 @@ private:
 
     QList<McpClient *> m_mcp;
     bool m_confined = true;
+    QStringList m_hiddenPaths;
     std::atomic_bool m_cancelExternalRequest{false};
     bool m_readOnly = false;
     bool m_readOnlyShell = false;

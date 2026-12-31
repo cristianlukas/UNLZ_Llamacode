@@ -214,11 +214,18 @@ bool available()
 #endif
 }
 
-QStringList isolatedCommand(const QString &command)
+QStringList isolatedCommand(const QString &command, bool withoutNetwork,
+                            const QStringList &hiddenPaths)
 {
-    return {QStandardPaths::findExecutable(QStringLiteral("bwrap")), QStringLiteral("--unshare-net"),
-            QStringLiteral("--dev-bind"), QStringLiteral("/"), QStringLiteral("/"), QStringLiteral("--"),
-            QStringLiteral("sh"), QStringLiteral("-c"), command};
+    QStringList line{QStandardPaths::findExecutable(QStringLiteral("bwrap"))};
+    if (withoutNetwork) line << QStringLiteral("--unshare-net");
+    line << QStringLiteral("--dev-bind") << QStringLiteral("/") << QStringLiteral("/");
+    for (const QString &path : hiddenPaths) {
+        const QFileInfo info(path);
+        if (info.isDir()) line << QStringLiteral("--tmpfs") << path;
+        else if (info.exists()) line << QStringLiteral("--ro-bind") << QStringLiteral("/dev/null") << path;
+    }
+    return line << QStringLiteral("--") << QStringLiteral("sh") << QStringLiteral("-c") << command;
 }
 
 QString missingNetworkNote(const QString &output)

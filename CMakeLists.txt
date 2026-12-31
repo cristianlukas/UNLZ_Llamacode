@@ -136,6 +136,7 @@ set(CORE_SOURCES
     src/core/agent/DecisionJudge.cpp
     src/core/agent/OutboundGuard.cpp
     src/core/agent/ShellNetwork.cpp
+    src/core/agent/TenantIdentity.cpp
     src/core/agent/AgentEventLog.cpp
     src/core/agent/AgentRunStore.cpp
     src/core/agent/AgentDeliverableStore.cpp
@@ -1273,6 +1274,9 @@ if (BUILD_TESTS)
         add_test(NAME test_studia_graficar
                  COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tools/studia/test_graficar.py)
+        add_test(NAME test_mcp_identity
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/mcp/test_llamacode_identity.py)
         add_test(NAME test_ingicharla_audit
                  COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ingicharla_audit.py)

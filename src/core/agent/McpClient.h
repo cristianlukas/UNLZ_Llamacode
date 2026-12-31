@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include "TenantIdentity.h"
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -26,6 +27,9 @@ public:
 
     // Lanza el server y hace el handshake + tools/list. true si quedó listo.
     void setTrustedPrincipal(const QJsonObject &principal);
+    // Cuenta fijada por el usuario: el servidor tiene que demostrar que la verifica.
+    void setTenantBinding(const TenantIdentity::Binding &binding) { m_tenant = binding; }
+    QString verifiedTenant() const { return m_tenantVerified ? m_tenant.tenant : QString(); }
     bool start(const QString &command, const QString &cwd);
     void shutdown();
 
@@ -52,4 +56,6 @@ private:
     int m_id = 0;
     QList<ToolDef> m_tools;
     QJsonObject m_principal;
+    TenantIdentity::Binding m_tenant;
+    bool m_tenantVerified = false;
 };
