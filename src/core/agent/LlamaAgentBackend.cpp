@@ -3888,6 +3888,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_turnIters = 0;
     m_emptyTextRetries = 0;
     m_announceNudges = 0;
+    m_announceTotal = 0;
     m_forceToolOnce = false;
     m_lastCallSignature.clear();
     m_sameCallStreak = 0;
@@ -5790,8 +5791,9 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
                 {QStringLiteral("role"), QStringLiteral("assistant")},
                 {QStringLiteral("content"), apiContent}});
         // "Dale, lo busco." y nada más: el turno terminaba sin haber hecho el pedido.
-        if (m_announceNudges < 2 && isUnexecutedAnnouncement(apiContent)
+        if (m_announceNudges < 2 && m_announceTotal < 5 && isUnexecutedAnnouncement(apiContent)
             && !buildToolSchemas().isEmpty()) {
+            ++m_announceTotal;
             m_forceToolOnce = ++m_announceNudges > 1;
             closeAssistantBubble();
             appendApiMessage(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
@@ -5830,6 +5832,7 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
     }
     // Hubo acción/respuesta: resetear el contador de reintentos por vacío.
     m_emptyTextRetries = 0;
+    m_announceNudges = 0;   // avanzó: puede volver a hacer falta en el paso siguiente
     // Una tool inicia una nueva fase ReAct; no consumir el presupuesto de
     // continuación de la respuesta posterior a la tool.
     m_lengthContinues = 0;

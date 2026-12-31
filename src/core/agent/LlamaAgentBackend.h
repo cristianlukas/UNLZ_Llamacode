@@ -1002,7 +1002,8 @@ private:
 
     QVariantList m_mcpConfig;        // config de servers MCP (de AppController)
     bool         m_forceToolOnce = false;   // el próximo pedido va con tool_choice=required
-    int          m_announceNudges = 0;      // avisos por anunciar sin actuar en este turno
+    int          m_announceNudges = 0;      // avisos seguidos por anunciar sin actuar
+    int          m_announceTotal = 0;       // y en todo el turno (tope)
     int          m_mcpInits = 0;            // initServers pedidos y sin responder
     bool         m_mcpExpected = false;     // la última configuración tiene servidores para arrancar
     bool         m_mcpHold = false;         // turno retenido hasta que respondan (o venza el tope)

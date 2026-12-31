@@ -3824,7 +3824,15 @@ protected:
             if (buf->startsWith("POST /v1/chat/completions")) {
                 const QString text = replies.value(qMin(bodies.size(), replies.size() - 1));
                 bodies.append(buf->mid(end + 4));
-                const QJsonObject choice{{"delta", QJsonObject{{"content", text}}}, {"finish_reason", "stop"}};
+                // "!ruta" = el modelo pide leer ese archivo.
+                const bool call = text.startsWith(QLatin1Char('!'));
+                const QJsonObject function{{"name", "read_file"}, {"arguments", QString::fromUtf8(
+                    QJsonDocument(QJsonObject{{"path", text.mid(1)}}).toJson(QJsonDocument::Compact))}};
+                const QJsonObject delta = call ? QJsonObject{{"tool_calls", QJsonArray{QJsonObject{
+                    {"index", 0}, {"id", QStringLiteral("c%1").arg(bodies.size())},
+                    {"type", "function"}, {"function", function}}}}}
+                    : QJsonObject{{"content", text}};
+                const QJsonObject choice{{"delta", delta}, {"finish_reason", call ? "tool_calls" : "stop"}};
                 type = "text/event-stream";
                 out = "data: " + QJsonDocument(QJsonObject{{"choices", QJsonArray{choice}}})
                           .toJson(QJsonDocument::Compact) + "\n\ndata: [DONE]\n\n";
@@ -3889,6 +3897,11 @@ void AgentWireTests::announcedActionIsRequested()
     QCOMPARE(stubborn.size(), 3);
     QVERIFY(stubborn.last().contains("\"tool_choice\":\"required\""));
     QCOMPARE(requests({answer}, true).size(), 1);
+    // Si avanzó y vuelve a quedarse en el anuncio, se le pide otra vez; con tope por turno.
+    QCOMPARE(requests({promise, "!a.txt", promise, "!b.txt", promise, answer}, true).size(), 6);
+    QStringList endless;
+    for (int i = 0; i < 12; ++i) endless << promise << QStringLiteral("!n%1.txt").arg(i);
+    QCOMPARE(requests(endless, true).size(), 11);
     QCOMPARE(requests({promise}, false).size(), 1);     // sin herramientas no hay qué pedir
 }
 
