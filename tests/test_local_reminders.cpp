@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "core/tasks/CommitmentSuggestionStore.h"
 #include "core/tasks/LocalReminderStore.h"
 
 #include <QSignalSpy>
@@ -18,6 +19,7 @@ private slots:
     void createPersistsDeduplicatesAndCancels();
     void commitmentStatesAndDeclaredSourcePersist();
     void schedulerDeliversDueReminderOnlyOnceAcrossRestart();
+    void suggestedCommitmentsNeedATextualQuoteAndConfirmation();
 
 private:
     QTemporaryDir m_dir;
@@ -177,6 +179,51 @@ void LocalReminderTests::schedulerDeliversDueReminderOnlyOnceAcrossRestart()
     recoveryScheduler.evaluate(dueAfterCrash.addSecs(2));
     QCOMPARE(recoverySpy.size(), 1);
     QVERIFY(recoveryScheduler.acknowledge(crashId));
+}
+
+void LocalReminderTests::suggestedCommitmentsNeedATextualQuoteAndConfirmation()
+{
+    CommitmentSuggestionStore::setFilePathForTests(m_dir.filePath(QStringLiteral("suggestions.json")));
+    const auto reset = qScopeGuard([] { CommitmentSuggestionStore::setFilePathForTests(QString()); });
+    const QString said = QStringLiteral("Hola.  Mañana le mando\nel informe a Pérez, ¿ok?");
+    const QString quote = QStringLiteral("mañana le mando el informe a Pérez");
+    const QString title = QStringLiteral("Mandar el informe a Pérez");
+    const QString due = QDateTime::currentDateTime().addDays(1).toString(QStringLiteral("yyyy-MM-ddTHH:mm"));
+    QString error;
+    // Cita inventada, demasiado corta o vacía: no entra.
+    for (const QString &bad : {QStringLiteral("le prometí plata a Pérez"), QStringLiteral("informe"), QString()})
+        QVERIFY(CommitmentSuggestionStore::suggest(bad, title, due, said, &error).isEmpty());
+    QVERIFY(!error.isEmpty());
+    QVERIFY(CommitmentSuggestionStore::suggest(quote, title, QStringLiteral("2020-01-01T10:00"), said).isEmpty());
+    QVERIFY(CommitmentSuggestionStore::pending().isEmpty());
+
+    const QString id = CommitmentSuggestionStore::suggest(quote, title, due, said, &error);
+    QVERIFY2(!id.isEmpty(), qPrintable(error));
+    QCOMPARE(CommitmentSuggestionStore::suggest(quote, QStringLiteral("Otro título"), QString(), said), id);
+    QCOMPARE(CommitmentSuggestionStore::pending().size(), 1);          // sobrevive y no se duplica
+    QVERIFY(LocalReminderStore::all().isEmpty());                      // nada guardado sin confirmar
+
+    QVERIFY(CommitmentSuggestionStore::confirm(id, QString(), title, &error).isEmpty());
+    const QString reminder = CommitmentSuggestionStore::confirm(id, due, title, &error);
+    QVERIFY2(!reminder.isEmpty(), qPrintable(error));
+    QVERIFY(CommitmentSuggestionStore::confirm(id, due, title, &error).isEmpty());
+    QVERIFY(CommitmentSuggestionStore::pending().isEmpty());
+    QCOMPARE(LocalReminderStore::all().size(), 1);
+    QVERIFY(LocalReminderStore::all().first().toMap().value(QStringLiteral("note")).toString().contains(quote));
+
+    // Lo descartado no vuelve a aparecer aunque se mencione otra vez.
+    const QString other = QStringLiteral("tengo que llamar al contador");
+    const QString dismissed = CommitmentSuggestionStore::suggest(other, QStringLiteral("Llamar"), QString(), other);
+    QVERIFY(CommitmentSuggestionStore::dismiss(dismissed));
+    QCOMPARE(CommitmentSuggestionStore::suggest(other, QStringLiteral("Llamar"), QString(), other), dismissed);
+    QVERIFY(CommitmentSuggestionStore::pending().isEmpty());
+    QCOMPARE(LocalReminderStore::all().size(), 1);
+
+    // Un archivo dañado no se pisa.
+    QFile broken(m_dir.filePath(QStringLiteral("suggestions.json")));
+    QVERIFY(broken.open(QIODevice::WriteOnly)); broken.write("{roto"); broken.close();
+    QVERIFY(CommitmentSuggestionStore::suggest(quote, title, due, said, &error).isEmpty());
+    QVERIFY(broken.open(QIODevice::ReadOnly)); QCOMPARE(broken.readAll(), QByteArray("{roto"));
 }
 
 QTEST_GUILESS_MAIN(LocalReminderTests)

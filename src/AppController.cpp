@@ -13,6 +13,7 @@
 #include "core/agent/ShellNetwork.h"
 #include "core/agent/TenantIdentity.h"
 #include "core/assistant/ProactiveActions.h"
+#include "core/tasks/CommitmentSuggestionStore.h"
 #include "core/assistant/ProactiveResponseValidator.h"
 #include "core/agent/BrowserTeach.h"
 #include "core/agent/PortableSkillStore.h"
@@ -10805,6 +10806,7 @@ void AppController::setTestAgentBackend(IAgentBackend *b)
         emit agentMessagesChanged();
     });
     connect(b, &IAgentBackend::turnFinished, this, [this]() { onAgentTurnFinished(); });
+    connect(b, &IAgentBackend::turnFinished, this, &AppController::commitmentSuggestionsChanged);
     wireComputerUseChoice(b);
     connect(b, &IAgentBackend::errorOccurred, this, [this](const QString &m) {
         if (!m_runningTaskId.isEmpty())
@@ -13468,6 +13470,28 @@ QVariantMap AppController::proposeProactiveReminder(const QString &jobId, const 
     return proactiveActionResult(m_proactiveCoordinator.proposeAction(
         jobId, QLatin1String(ProactiveActions::kReminderTool),
         {{QStringLiteral("dueAt"), dueAt}, {QStringLiteral("title"), title}}));
+}
+
+QVariantList AppController::commitmentSuggestions() const
+{
+    return CommitmentSuggestionStore::pending();
+}
+
+QVariantMap AppController::confirmCommitment(const QString &id, const QString &dueAt,
+                                             const QString &title)
+{
+    QString error;
+    const QString reminder = CommitmentSuggestionStore::confirm(id, dueAt, title, &error);
+    emit commitmentSuggestionsChanged();
+    return {{QStringLiteral("ok"), !reminder.isEmpty()}, {QStringLiteral("reminderId"), reminder},
+            {QStringLiteral("message"), error}};
+}
+
+bool AppController::dismissCommitment(const QString &id)
+{
+    const bool ok = CommitmentSuggestionStore::dismiss(id);
+    emit commitmentSuggestionsChanged();
+    return ok;
 }
 
 void AppController::reconcileProactiveActions(qint64 minAgeMs)

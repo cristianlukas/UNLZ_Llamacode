@@ -104,6 +104,11 @@ public:
     void setComputerUseModeForTest(const QString &mode) { m_computerUseMode = mode; }
     bool computerUseChoicePending() const { return m_cuAwaitingChoice; }
     // Marca los args de una tool desktop_* para que el runner no use mouse/teclado.
+    // Agrega lo que dijo el usuario a los argumentos de commitment_suggest.
+    static QJsonValue withUserText(const QJsonValue &arguments, const QString &text);
+    static QString userTurnsText(const QJsonArray &messages);
+    // Compromisos confirmados y cercanos para retomarlos en otra conversación.
+    static QString openCommitmentsSection(const QVariantList &reminders, const QDateTime &now);
     static QJsonValue markBackgroundDesktopArgs(const QJsonValue &arguments);
     // Instrucciones del turno cuando el usuario eligió "en segundo plano".
     static QString backgroundComputerUseNote();

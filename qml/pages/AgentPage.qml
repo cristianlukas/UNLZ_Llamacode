@@ -564,6 +564,58 @@ Item {
             }
             ColumnLayout {
                 Layout.fillWidth: true
+                visible: App.commitmentSuggestions.length > 0
+                spacing: 6
+                Text {
+                    text: "¿Lo guardo como compromiso?"
+                    color: Theme.textPrimary
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+                Repeater {
+                    model: App.commitmentSuggestions.slice(0, 3)
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Text {
+                            Layout.fillWidth: true
+                            text: modelData.title + (modelData.dueText.length > 0
+                                  ? " · " + modelData.dueText : " · sin fecha")
+                            textFormat: Text.PlainText
+                            color: Theme.textPrimary
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Dijiste: «" + modelData.quote + "»"
+                            textFormat: Text.PlainText
+                            color: Theme.textMuted
+                            font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            LcButton {
+                                text: "Guardar…"
+                                Accessible.name: "Revisar y guardar el compromiso " + modelData.title
+                                onClicked: proactiveActionDialog.openFor(
+                                    "", "", modelData.dueLocal, modelData.title, modelData.id)
+                            }
+                            LcButton {
+                                text: "Descartar"
+                                secondary: true
+                                Accessible.name: "Descartar el compromiso " + modelData.title
+                                onClicked: App.dismissCommitment(modelData.id)
+                            }
+                        }
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
                 visible: App.proactiveActivity.length > 0
                 Layout.preferredHeight: visible ? 194 : 0
                 spacing: 6
@@ -2157,13 +2209,15 @@ Item {
         id: proactiveActionDialog
         property string jobId: ""
         property string actionId: ""
+        property string commitmentId: ""
         modal: true
         parent: Overlay.overlay
         x: Math.round((parent.width - width) / 2)
         y: Math.round((parent.height - height) / 2)
         width: Math.min(420, parent.width - 40)
         title: "Recordatorio"
-        function openFor(job, action, dueLocal, title) {
+        function openFor(job, action, dueLocal, title, commitment) {
+            commitmentId = commitment ?? ""
             jobId = job
             actionId = action
             proactiveActionDue.text = dueLocal
@@ -2172,7 +2226,9 @@ Item {
             open()
         }
         function save() {
-            const result = actionId.length > 0
+            const result = commitmentId.length > 0
+                ? App.confirmCommitment(commitmentId, proactiveActionDue.text, proactiveActionTitle.text)
+                : actionId.length > 0
                 ? App.editProactiveAction(actionId, proactiveActionDue.text, proactiveActionTitle.text)
                 : App.proposeProactiveReminder(jobId, proactiveActionDue.text, proactiveActionTitle.text)
             if (result.ok) close()
@@ -2204,7 +2260,9 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: "Queda como propuesta: después tenés que aprobarla en la tarjeta."
+                text: proactiveActionDialog.commitmentId.length > 0
+                      ? "Al guardar se crea el recordatorio con esta fecha."
+                      : "Queda como propuesta: después tenés que aprobarla en la tarjeta."
                 color: Theme.textMuted
                 font.pixelSize: 10
                 wrapMode: Text.WordWrap

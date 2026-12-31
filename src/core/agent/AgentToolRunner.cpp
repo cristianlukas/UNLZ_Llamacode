@@ -25,6 +25,7 @@
 #include "core/automation/DesktopComputerUse.h"
 #include "core/automation/DesktopRecoveryPolicy.h"
 #include "core/automation/AutomationArtifactStore.h"
+#include "core/tasks/CommitmentSuggestionStore.h"
 #include "core/tasks/LocalReminderStore.h"
 #include "core/mail/MailClient.h" // tools email_send/list/read
 #include "core/google/GoogleWorkspaceApi.h"
@@ -2227,6 +2228,18 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         { DesktopAutomationBackend::setPhysicalInputBlocked(on); }
         ~PhysicalInputScope() { DesktopAutomationBackend::setPhysicalInputBlocked(previous); }
     } physicalScope(background);
+    if (name == QLatin1String("commitment_suggest")) {
+        QString error;
+        const QString id = CommitmentSuggestionStore::suggest(
+            args.value(QStringLiteral("quote")).toString(),
+            args.value(QStringLiteral("title")).toString(),
+            args.value(QStringLiteral("due_at")).toString(),
+            args.value(QStringLiteral("_lc_user_text")).toString(), &error);
+        if (id.isEmpty()) return QStringLiteral("[commitment_suggest: %1]").arg(error);
+        if (ok) *ok = true;
+        return QStringLiteral("Quedó como sugerencia para que el usuario la confirme en la app. "
+                              "Todavía NO es un compromiso guardado: no digas que lo agendaste.");
+    }
     if (name.startsWith(QLatin1String("local_reminder_"))) {
         if (name == QLatin1String("local_reminder_create")) {
             const QString dueAt = args.value(QStringLiteral("due_at")).toString();

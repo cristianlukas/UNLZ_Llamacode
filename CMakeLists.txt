@@ -202,6 +202,7 @@ set(CORE_SOURCES
     src/core/tasks/CronSchedule.cpp
     src/core/tasks/TaskSchedule.cpp
     src/core/tasks/TaskScheduler.cpp
+    src/core/tasks/CommitmentSuggestionStore.cpp
     src/core/tasks/LocalReminderStore.cpp
     src/core/tasks/SchedulerDaemonRegistration.cpp
     src/core/tasks/AgentDaemonRegistration.cpp
@@ -348,6 +349,7 @@ set(HEADERS
     src/core/tasks/CronSchedule.h
     src/core/tasks/TaskSchedule.h
     src/core/tasks/TaskScheduler.h
+    src/core/tasks/CommitmentSuggestionStore.h
     src/core/tasks/LocalReminderStore.h
     src/core/tasks/SchedulerDaemonRegistration.h
     src/core/tasks/AgentDaemonRegistration.h

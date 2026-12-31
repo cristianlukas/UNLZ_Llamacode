@@ -5,6 +5,7 @@ import QtQuick
 QtObject {
     property int langV: 0
     // ProactiveActionCard (tst_proactive_action).
+    property var commitmentSuggestions: []
     property var approvals: []
     property var approvalResult: ({ ok: true })
     function approveProactiveAction(id, hash) { approvals.push([id, hash]); return approvalResult }

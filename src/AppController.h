@@ -100,6 +100,8 @@ class AppController : public QObject
     Q_PROPERTY(QVariantList mutedAlertTopics READ mutedAlertTopics NOTIFY mutedAlertTopicsChanged)
     Q_PROPERTY(ProactiveCoordinator* proactiveCoordinator READ proactiveCoordinator CONSTANT)
     Q_PROPERTY(QVariantList proactiveActivity READ proactiveActivity NOTIFY proactiveActivityChanged)
+    Q_PROPERTY(QVariantList commitmentSuggestions READ commitmentSuggestions
+               NOTIFY commitmentSuggestionsChanged)
     Q_PROPERTY(bool backgroundAgentEnabled READ backgroundAgentEnabled
                WRITE setBackgroundAgentEnabled NOTIFY backgroundAgentChanged)
     Q_PROPERTY(bool backgroundDailyBriefingEnabled READ backgroundDailyBriefingEnabled
@@ -430,6 +432,11 @@ public:
                                                 const QString &title);
     Q_INVOKABLE QVariantMap proposeProactiveReminder(const QString &jobId, const QString &dueAt,
                                                      const QString &title);
+    // Compromisos detectados en la charla, siempre a confirmar.
+    Q_INVOKABLE QVariantMap confirmCommitment(const QString &id, const QString &dueAt,
+                                              const QString &title);
+    Q_INVOKABLE bool dismissCommitment(const QString &id);
+    QVariantList commitmentSuggestions() const;
     // Cierra las que quedaron a medias por un corte, mirando si se hicieron.
     void reconcileProactiveActions(qint64 minAgeMs = 60000);
     Q_INVOKABLE QVariantMap saveProactiveEvidenceToPersonalMemory(const QString &jobId);
@@ -2073,6 +2080,7 @@ signals:
     void agentAuxiliaryChanged();
     void auxiliaryJobsChanged();
     void proactiveActivityChanged();
+    void commitmentSuggestionsChanged();
     void modelRoleJobCompleted(const QString &jobId, const QString &roleId,
                                const QString &response);
     void modelRoleJobFailed(const QString &jobId, const QString &roleId,

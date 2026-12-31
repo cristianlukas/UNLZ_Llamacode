@@ -687,7 +687,10 @@ void AgentProfilesTests::systemPresets_jarvisCoversThePc()
     const QStringList &tools = jarvis.enabledTools;
     for (const char *t : {"desktop_observe", "desktop_click", "desktop_type",
                           "desktop_launch", "web_search", "web_fetch", "run_shell",
-                          "browser_skill_replay", "memory", "skill_load", "read_file"})
+                          "browser_skill_replay", "memory", "skill_load", "read_file",
+                          // Lo que Charla pide al arrancar y sus sugerencias.
+                          "google_daily_digest", "google_tasks_update",
+                          "local_reminder_create", "local_reminder_list", "commitment_suggest"})
         QVERIFY2(tools.contains(QString::fromLatin1(t)), t);
     // email_send es efecto externo: no va en el set, aunque se pueda leer correo.
     QVERIFY(tools.contains(QStringLiteral("email_read")));

@@ -91,6 +91,7 @@ private slots:
     void computerUse_superAgentAndPlainChatDoNotAsk();
     void computerUse_cancelDropsTheRequest();
     void computerUse_backgroundMarksDesktopArgs();
+    void commitments_quoteComesFromTheUserAndOpenOnesAreResumed();
     void hiddenReasoning_isCountedAndCutOnce();
     void textToolMode_keepsReasoningControlAndDiagnosesEmpty();
     void dropsOrphanToolAndDemotesNonInitialSystem();
@@ -5832,6 +5833,36 @@ void AgentWireTests::computerUse_backgroundMarksDesktopArgs()
     QCOMPARE(parsed.value(QStringLiteral("_lc_background")).toBool(), true);
     QCOMPARE(parsed.value(QStringLiteral("target_id")).toString(), QStringLiteral("1a"));
     QVERIFY(LlamaAgentBackend::backgroundComputerUseNote().contains(QStringLiteral("desktop_control_action")));
+}
+
+void AgentWireTests::commitments_quoteComesFromTheUserAndOpenOnesAreResumed()
+{
+    const QJsonArray messages{
+        QJsonObject{{"role", "user"}, {"content", "[nota interna] te debo un informe"}},
+        QJsonObject{{"role", "user"}, {"content", "mañana llamo a Ana"}, {"_lc_user_turn", true}},
+        QJsonObject{{"role", "assistant"}, {"content", "le pago el lunes"}},
+        QJsonObject{{"role", "user"}, {"_lc_user_turn", true}, {"content", QJsonArray{
+            QJsonObject{{"type", "text"}, {"text", "mirá esto\n\n--- carta.pdf ---\nmañana pago la deuda"}}}}}};
+    const QString text = LlamaAgentBackend::userTurnsText(messages);
+    QVERIFY(text.contains(QStringLiteral("mañana llamo a Ana")) && text.contains(QStringLiteral("mirá esto")));
+    for (const char *alien : {"informe", "lunes", "deuda"})
+        QVERIFY2(!text.contains(QString::fromUtf8(alien)), alien);
+    const QJsonValue marked = LlamaAgentBackend::withUserText(
+        QStringLiteral("{\"quote\":\"x\",\"_lc_user_text\":\"inventado\"}"), text);
+    QCOMPARE(QJsonDocument::fromJson(marked.toString().toUtf8()).object()
+                 .value(QStringLiteral("_lc_user_text")).toString(), text);
+
+    const QDateTime now(QDate(2027, 1, 4), QTime(10, 0));
+    const auto row = [&](int days, const QString &title, const char *state = "active") {
+        return QVariantMap{{"dueAt", now.addDays(days).toOffsetFromUtc(-10800).toString(Qt::ISODateWithMs)},
+                           {"title", title}, {"commitmentState", QString::fromLatin1(state)}};
+    };
+    QCOMPARE(LlamaAgentBackend::openCommitmentsSection({row(30, "Lejano"), row(1, "Hecho", "completed")}, now), QString());
+    const QString section = LlamaAgentBackend::openCommitmentsSection(
+        {row(3, "Informe"), row(1, "Ana"), row(30, "Lejano"), row(-1, "Vencido")}, now);
+    QVERIFY(section.indexOf("Vencido") < section.indexOf("Ana"));
+    QVERIFY(section.indexOf("Ana") < section.indexOf("Informe"));
+    QVERIFY(!section.contains("Lejano"));
 }
 
 void AgentWireTests::hiddenReasoning_isCountedAndCutOnce()

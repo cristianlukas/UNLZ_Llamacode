@@ -575,9 +575,14 @@ QList<AgentProfile> AgentProfile::systemPresets() {
     jarvis.spec = jarvis.toSpec();
     jarvis.hasSpec = true;
     jarvis.spec.tools.set = true;
-    jarvis.spec.tools.packs = QStringList{"core", "web", "rpa", "browser", "skills"};
+    jarvis.spec.tools.packs = QStringList{"core", "web", "rpa", "browser", "skills",
+                                          "recordatorios"};
+    // google_daily_digest es lo que Charla pide al arrancar, y sus sugerencias
+    // usan recordatorios y google_tasks_update (que siempre pide aprobación).
+    // Sin estas en el set, la app se lo pedía y después se lo rechazaba.
     jarvis.spec.tools.include = QStringList{"memory", "recent_actions", "email_list",
-                                            "email_read"};
+                                            "email_read", "google_daily_digest",
+                                            "google_tasks_update"};
     jarvis.spec.tools.exclude.clear();
     jarvis.spec.tools.mcpToolsEnabled = true;
     // Mismo set de tools en cada turno: recortarlo cambia el prefijo del prompt
