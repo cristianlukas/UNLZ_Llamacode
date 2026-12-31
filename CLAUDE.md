@@ -57,7 +57,8 @@ necesitan numpy/matplotlib se saltean solos con `skipUnless`.
 | LlamaBinary, ModelRoot, BinaryRegistry, ModelRootRegistry | `tests/test_registries.cpp` |
 | CatalogModel, ModelCatalog | `tests/test_catalog.cpp` |
 | CapabilityDetector | `tests/test_capability.cpp` |
-| DocumentExtractor | `tests/test_document_extractor.cpp` |
+| DocumentExtractor (lector embebido, caché por versión del lector, respaldo con `pdftotext`, aviso de instalación) + `read_file` del agente sobre PDF/Office devuelve el texto, nunca los bytes | `tests/test_document_extractor.cpp`, `tests/test_agent_tools.cpp` |
+| Lector de PDF `src/core/extract_doc.py` (tablas con y sin bordes, celdas partidas, varias páginas, giradas, dos columnas; no inventar tablas en texto corrido). Se instala con `scripts/install-doc-reader.sh`; la parte de PDF entero se saltea sin pdfplumber | `tests/test_extract_doc.py` (ctest `test_extract_doc`) |
 | MemoryStore, GraphStore | `tests/test_memory_graph.cpp` |
 | AutoTuner / tuner | `tests/test_tuner.cpp` |
 | EvalSuite | `tests/test_eval.cpp` |

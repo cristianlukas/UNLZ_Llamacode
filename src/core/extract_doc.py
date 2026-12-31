@@ -1,0 +1,361 @@
+"""Documento -> markdown por stdout. Lo corre DocumentExtractor (va embebido en la app).
+
+PDF: tablas con y sin bordes, texto a dos columnas y paginas giradas, con pdfplumber.
+Lo demas, y cualquier PDF que ese lector no pueda abrir: markitdown.
+"""
+import io
+import re
+import sys
+import time
+
+MAX_CHARS = 240000   # el mismo tope que DocumentExtractor: no leer paginas que se van a cortar
+MAX_SECONDS = 90     # la app corta a los 120
+WORD = 0.15          # espacio entre palabras, en alturas de letra (hay tipografias apretadas)
+GAP = 0.85           # hueco entre columnas, en alturas de letra
+
+
+def cell(text):
+    return re.sub(r"\s+", " ", text or "").strip().replace("|", "\\|")
+
+
+def markdown(rows):
+    out = ["| " + " | ".join(r) + " |" for r in rows]
+    out.insert(1, "|" + " --- |" * len(rows[0]))
+    return "\n".join(out)
+
+
+def upright(path):
+    """PDF con cada pagina girada para que su texto quede derecho."""
+    import pdfplumber
+    import pypdfium2
+    turns = {}
+    with pdfplumber.open(path) as pdf:
+        for number, page in enumerate(pdf.pages):
+            if time.time() - START > MAX_SECONDS / 3:
+                break
+            votes = {}
+            chars = page.chars
+            for c in chars[:: max(1, len(chars) // 200)]:
+                a, b = c["matrix"][:2]      # ya incluye la rotacion declarada
+                angle = (0 if a > 0 else 180) if abs(a) >= abs(b) else (90 if b > 0 else 270)
+                votes[angle] = votes.get(angle, 0) + 1
+            page.close()
+            angle = max(votes, key=votes.get) if votes else 0
+            if angle:
+                turns[number] = ((page.rotation or 0) + angle) % 360
+    if not turns:
+        return path
+    doc = pypdfium2.PdfDocument(path)
+    for number, rotation in turns.items():
+        doc[number].set_rotation(rotation)
+    out = io.BytesIO()
+    doc.save(out)
+    out.seek(0)
+    return out
+
+
+def text_lines(words):
+    """Palabras -> renglones; cada uno, lista de tramos separados por huecos de columna."""
+    lines = []
+    for w in sorted(words, key=lambda w: ((w["top"] + w["bottom"]) / 2, w["x0"])):
+        middle = (w["top"] + w["bottom"]) / 2
+        if lines and abs(middle - lines[-1]["mid"]) < 0.3 * (w["bottom"] - w["top"]):
+            lines[-1]["words"].append(w)
+        else:
+            lines.append({"mid": middle, "words": [w]})
+    for line in lines:
+        fill_line(line)
+    return lines
+
+
+def fill_line(line):
+    ws = sorted(line["words"], key=lambda w: w["x0"])
+    parts = [[ws[0]]]
+    for w in ws[1:]:
+        if w["x0"] - parts[-1][-1]["x1"] > GAP * (w["bottom"] - w["top"]):
+            parts.append([w])
+        else:
+            parts[-1].append(w)
+    line["parts"] = [(p[0]["x0"], p[-1]["x1"], " ".join(w["text"] for w in p)) for p in parts]
+    line.update(words=ws, top=min(w["top"] for w in ws), bottom=max(w["bottom"] for w in ws),
+                x0=ws[0]["x0"], x1=max(w["x1"] for w in ws))
+    line["size"] = line["bottom"] - line["top"]
+    return line
+
+
+def column_spans(block):
+    """Columnas: franjas verticales vacias en (casi) todos los renglones."""
+    size = sorted(line["size"] for line in block)[len(block) // 2]
+    spans = []
+    for x0, x1 in sorted((w["x0"], w["x1"]) for line in block for w in line["words"]):
+        if spans and x0 - spans[-1][1] < 0.45 * size:
+            spans[-1][1] = max(spans[-1][1], x1)
+        else:
+            spans.append([x0, x1])
+    # Un hueco angosto que solo separa palabras no es una columna.
+    i = 1
+    while i < len(spans):
+        cut = (spans[i - 1][1] + spans[i][0]) / 2
+        both = wide = 0
+        for line in block:
+            left = [w["x1"] for w in line["words"] if w["x1"] <= cut and w["x1"] > spans[i - 1][0]]
+            right = [w["x0"] for w in line["words"] if w["x0"] >= cut and w["x0"] < spans[i][1]]
+            if left and right:
+                both += 1
+                wide += min(right) - max(left) > GAP * size
+        if both and wide < 0.6 * both:
+            spans[i - 1][1] = spans.pop(i)[1]
+        else:
+            i += 1
+    return spans
+
+
+def table_rows(block, spans):
+    """Renglones -> filas, uniendo los de una misma celda partida (alineada arriba o al medio)."""
+    def row_of(lines):
+        cells = [[] for _ in spans]
+        for line in lines:
+            parts = {}
+            for w in line["words"]:
+                middle = (w["x0"] + w["x1"]) / 2
+                n = min(range(len(spans)), key=lambda n: max(spans[n][0] - middle, middle - spans[n][1], 0))
+                parts.setdefault(n, []).append(w["text"])
+            for n, texts in parts.items():
+                cells[n].append(" ".join(texts))
+        return cells
+    bands = []
+    for line in block:
+        top, bottom = line["top"] + 0.2 * line["size"], line["bottom"] - 0.2 * line["size"]
+        if bands and top < bands[-1][1]:
+            bands[-1][1] = max(bands[-1][1], bottom)
+            bands[-1][2].append(line)
+        else:
+            bands.append([top, bottom, [line]])
+    gaps = [b[0] - a[1] for a, b in zip(bands, bands[1:])]
+    size = sorted(line["size"] for line in block)[len(block) // 2]
+    ordered = sorted(gaps)
+    jump = max(((b - a, (a + b) / 2) for a, b in zip(ordered, ordered[1:])), default=(0, 0))
+    groups = [[b] for b in bands]
+    if jump[0] > 0.2 * size:
+        merged = [[bands[0]]]
+        for gap, band in zip(gaps, bands[1:]):
+            if gap < jump[1]:
+                merged[-1].append(band)
+            else:
+                merged.append([band])
+        # En una fila partida alguna celda ocupa un solo renglon; si no, son filas agrupadas.
+        joined = [row_of([l for b in g for l in b[2]]) for g in merged if len(g) > 1]
+        whole = sum(any(len(c) == 1 for c in row) for row in joined)
+        if whole >= 0.6 * len(joined):
+            groups = merged
+    return [[cell(" ".join(c)) for c in row_of([l for b in g for l in b[2]])] for g in groups]
+
+
+def borderless(block):
+    """Bloque de renglones -> lista de renglones sueltos y tablas sin bordes."""
+    if sum(len(line["parts"]) >= 2 for line in block) < 2:
+        return block
+    # Afuera los renglones de los extremos que cruzan columnas: titulos y parrafos.
+    core = [line for line in block if len(line["parts"]) >= 2]
+    spans = column_spans(core)
+    # Columna cuyas celdas siempre ocupan dos renglones: no comparte renglon con las demas.
+    alone = [line for line in block if len(line["parts"]) < 2
+             and not any(line["x0"] < s[1] and line["x1"] > s[0] for s in spans)]
+    if alone:
+        spans = column_spans(core + alone)
+    if len(spans) >= 2:
+        def fits(line):
+            return len(line["parts"]) >= 2 or sum(
+                line["x0"] < s[1] and line["x1"] > s[0] for s in spans) <= 1
+        flags = [fits(line) for line in block]
+        if not all(flags):
+            out, run = [], []
+            for line, ok in zip(block, flags):
+                if ok:
+                    run.append(line)
+                else:
+                    out += (borderless(run) if run else []) + [line]
+                    run = []
+            return out + (borderless(run) if run else [])
+        rows = table_rows(block, spans)
+        filled = [sum(map(bool, r)) for r in rows]
+        first = [r[0] for r in rows if r[0]]
+        lengths = sorted(len(c) for r in rows for c in r if c)
+        prose = len(spans) == 2 and (
+            lengths[len(lengths) // 2] > 60
+            or all(re.fullmatch(r"\W*|\w{1,3}\W*", c) for c in first))     # vinetas y numeracion
+        if len(rows) >= 3 and sum(n >= 2 for n in filled) >= 0.7 * len(rows) and not prose \
+                and min(filled[0], filled[-1]) >= 2:
+            return [{"rows": rows, "spans": spans, "top": block[0]["top"], "bottom": block[-1]["bottom"],
+                     "x0": spans[0][0], "x1": spans[-1][1]}]
+    if len(block) < 4:
+        return block
+    # Dos tablas seguidas, o un titulo pegado: cortar por el hueco mas grande y reintentar.
+    cut = max(range(1, len(block)), key=lambda i: block[i]["top"] - block[i - 1]["bottom"])
+    return borderless(block[:cut]) + borderless(block[cut:])
+
+
+def split_columns(items, width):
+    """Texto a dos columnas: primero la izquierda entera y despues la derecha."""
+    def prose(line, x):   # un solo tramo largo de cada lado; varios serian celdas
+        left, right = [p for p in line["parts"] if p[1] <= x], [p for p in line["parts"] if p[0] >= x]
+        return len(left) == len(right) == 1 and min(len(left[0][2]), len(right[0][2])) >= 20
+    lines = [i for i in items if "parts" in i]
+    best = None
+    for step in range(30, 71, 2):
+        x = width * step / 100
+        clean = [l for l in lines if all(p[1] <= x or p[0] >= x for p in l["parts"])]
+        both = sum(any(p[1] <= x for p in l["parts"]) and any(p[0] >= x for p in l["parts"]) for l in clean)
+        hits = sum(prose(l, x) for l in clean)
+        if hits >= 6 and hits >= 0.6 * both and (best is None or hits > best[0]):
+            best = (hits, x)
+    if not best:
+        return [items]
+    x = best[1]
+    groups, left, right = [], [], []
+    for item in items:
+        if "parts" in item and any(p[0] < x < p[1] for p in item["parts"]) \
+                or "parts" not in item and item["x0"] < x < item["x1"]:
+            groups += [left, right, [item]]
+            left, right = [], []
+        elif "parts" not in item:
+            (left if item["x1"] <= x else right).append(item)
+        else:
+            for side, keep in ((left, [w for w in item["words"] if w["x1"] <= x]),
+                               (right, [w for w in item["words"] if w["x0"] >= x])):
+                if keep:
+                    side.append(fill_line({"mid": item["mid"], "words": keep}))
+    return [g for g in groups + [left, right] if g]
+
+
+def page_blocks(page):
+    # Un fondo de color no es un borde (filas alternadas); los navegadores si dibujan
+    # los bordes como rectangulos muy finos.
+    lined = page.filter(lambda o: o["object_type"] != "rect" or o.get("stroke")
+                        or min(o["width"], o["height"]) < 3)
+    tables = []
+    for t in lined.find_tables():
+        rows = [[cell(c) for c in r] for r in t.extract(x_tolerance_ratio=WORD)]
+        keep = [i for i in range(len(rows[0])) if any(r[i] for r in rows)] if rows else []
+        rows = [[r[i] for i in keep] for r in rows if any(r)]
+        if len(rows) >= 2 and len(keep) >= 2:
+            x0, top, x1, bottom = t.bbox
+            tables.append({"rows": rows, "top": top, "bottom": bottom, "x0": x0, "x1": x1,
+                           "spans": [[x0, x1]]})
+
+    def outside(w):
+        x, y = (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2
+        return not any(t["x0"] <= x <= t["x1"] and t["top"] <= y <= t["bottom"] for t in tables)
+    lines = text_lines([w for w in page.extract_words(x_tolerance_ratio=WORD) if outside(w)])
+    items = sorted(lines + tables, key=lambda i: i["top"])
+    blocks = []
+    for group in split_columns(items, page.width):
+        run = []
+        for item in group:
+            if "rows" in item or run and item["top"] - run[-1]["bottom"] > 2.2 * item["size"]:
+                blocks += borderless(run)
+                run = []
+            if "rows" in item:
+                blocks.append(item)
+            else:
+                run.append(item)
+        blocks += borderless(run)
+    return blocks
+
+
+def same_columns(a, b):
+    if len(a["rows"][0]) != len(b["rows"][0]) or len(a["spans"]) != len(b["spans"]):
+        return False
+    return a["rows"][0] == b["rows"][0] or all(
+        min(x[1], y[1]) - max(x[0], y[0]) > 0.5 * min(x[1] - x[0], y[1] - y[0])
+        for x, y in zip(a["spans"], b["spans"]))
+
+
+def read_pdf(path):
+    import pdfplumber
+    source = upright(path)
+    pages, total, cut = [], 0, False
+    with pdfplumber.open(source) as pdf:
+        for page in pdf.pages:
+            if total > MAX_CHARS or time.time() - START > MAX_SECONDS:
+                cut = True
+                break
+            blocks = page_blocks(page)
+            for b in blocks:
+                b["edge"] = "parts" in b and (b["bottom"] < 0.1 * page.height or b["top"] > 0.9 * page.height)
+                total += sum(len(c) + 3 for r in b["rows"] for c in r) if "rows" in b \
+                    else sum(len(p[2]) for p in b["parts"])
+            pages.append(blocks)
+            page.close()
+
+    def line_text(b):
+        return " ".join(p[2] for p in b["parts"])
+    # Encabezados y pies repetidos: quedan una vez, asi no parten tablas de varias paginas.
+    count = {}
+    for blocks in pages:
+        for key in {re.sub(r"\d+", "#", line_text(b)) for b in blocks if b["edge"]}:
+            count[key] = count.get(key, 0) + 1
+    seen, out = set(), []
+    for blocks in pages:
+        first = True
+        for b in blocks:
+            if b["edge"]:
+                key = re.sub(r"\d+", "#", line_text(b))
+                if count[key] >= max(2, 0.6 * len(pages)):
+                    if key in seen:
+                        continue
+                    seen.add(key)
+            # La tabla de la pagina anterior sigue aca, aunque haya un pie en el medio.
+            last = next((o for o in reversed(out) if not o.get("edge")), None)
+            if "rows" in b and first and last and "rows" in last and same_columns(last, b):
+                last["rows"] += b["rows"][b["rows"][0] == last["rows"][0]:]
+            else:
+                out.append(b)
+            first = first and bool(b.get("edge"))
+    text, previous = "", None
+    for b in out:
+        if "rows" in b:
+            text += "\n\n" + markdown(b["rows"]) + "\n\n"
+        else:
+            gap = previous is not None and "parts" in previous and b["top"] - previous["bottom"] \
+                > 0.8 * (b["bottom"] - b["top"])
+            text += ("\n\n" if gap else "\n") + line_text(b)
+        previous = b
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if cut and total <= MAX_CHARS:
+        text += "\n\n[... documento cortado en la pagina %d por tiempo ...]" % len(pages)
+    return text
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.stderr.write("NO_PATH")
+        return 3
+    path, text, missing = sys.argv[1], "", False
+    if path.lower().endswith(".pdf"):
+        try:
+            text = read_pdf(path)
+        except ImportError:
+            missing = True
+        except Exception:
+            text = ""
+    if not text.strip():
+        try:
+            from markitdown import MarkItDown
+        except Exception:
+            if path.lower().endswith(".pdf") and not missing:
+                return 0
+            sys.stderr.write("MARKITDOWN_MISSING")
+            return 2
+        try:
+            text = MarkItDown().convert(path).text_content or ""
+        except Exception as error:
+            sys.stderr.write(str(error))
+            return 1
+    sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+    return 0
+
+
+START = time.time()
+if __name__ == "__main__":
+    sys.exit(main())

@@ -43,28 +43,16 @@ const QSet<QString> &richExts()
     return s;
 }
 
-// Script Python embebido. Se escribe a disco una vez (AppLocalData) y se corre
-// con el intérprete del sistema. Imprime el markdown a stdout.
-const char *kExtractScript = R"PY(
-import sys
-try:
-    from markitdown import MarkItDown
-except Exception:
-    sys.stderr.write("MARKITDOWN_MISSING")
-    sys.exit(2)
-if len(sys.argv) < 2:
-    sys.stderr.write("NO_PATH")
-    sys.exit(3)
-try:
-    md = MarkItDown()
-    res = md.convert(sys.argv[1])
-    out = res.text_content or ""
-    sys.stdout.buffer.write(out.encode("utf-8", "replace"))
-    sys.exit(0)
-except Exception as e:
-    sys.stderr.write(str(e))
-    sys.exit(1)
-)PY";
+// Lector en Python (extract_doc.py, embebido como recurso). Se escribe a disco y se
+// corre aparte; imprime el markdown a stdout.
+const QByteArray &extractScript()
+{
+    static const QByteArray script = [] {
+        QFile f(QStringLiteral(":/src/core/extract_doc.py"));
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }();
+    return script;
+}
 
 QString appDataDir()
 {
@@ -73,24 +61,61 @@ QString appDataDir()
     return d;
 }
 
-// Resuelve el intérprete Python (cacheado). Env LLAMACODE_PYTHON pisa todo.
+// Entorno propio que crea scripts/install-doc-reader.sh. En Ubuntu el Python del
+// sistema no deja instalar paquetes, así que sin esto no se leía ningún PDF.
+QString readerVenv()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+           + QStringLiteral("/llamacode/docreader/venv");
+}
+
+// Se resuelve en cada lectura: así una instalación nueva se usa sin reiniciar.
 QString pythonExe()
 {
-    static QString cached;
-    static bool resolved = false;
-    if (resolved) return cached;
-    resolved = true;
-    const QByteArray env = qgetenv("LLAMACODE_PYTHON");
-    if (!env.isEmpty() && QFileInfo::exists(QString::fromLocal8Bit(env))) {
-        cached = QString::fromLocal8Bit(env);
-        return cached;
-    }
+    const QString env = QString::fromLocal8Bit(qgetenv("LLAMACODE_PYTHON"));
+    if (!env.isEmpty() && QFileInfo::exists(env)) return env;
+#ifdef Q_OS_WIN
+    const QString own = readerVenv() + QStringLiteral("/Scripts/python.exe");
+#else
+    const QString own = readerVenv() + QStringLiteral("/bin/python");
+#endif
+    if (QFileInfo(own).isExecutable()) return own;
     for (const QString &cand : {QStringLiteral("python"), QStringLiteral("python3"),
                                 QStringLiteral("py")}) {
         const QString p = QStandardPaths::findExecutable(cand);
-        if (!p.isEmpty()) { cached = p; return cached; }
+        if (!p.isEmpty()) return p;
     }
-    return cached;  // vacío → no hay python
+    return {};
+}
+
+QString installHint()
+{
+    const QString packages = QStringLiteral("\"markitdown[pdf,docx,pptx,xlsx,xls]\" pdfplumber");
+#ifdef Q_OS_WIN
+    return QStringLiteral("falta el lector de documentos; instalalo con: pip install %1").arg(packages);
+#else
+    return QStringLiteral("falta el lector de documentos; instalalo con scripts/install-doc-reader.sh, "
+                          "o con: python3 -m venv '%1' && '%1/bin/pip' install %2")
+        .arg(readerVenv(), packages);
+#endif
+}
+
+// Respaldo sin Python para PDF: poppler conserva la posición de las columnas, así
+// que las tablas se entienden aunque no salgan como tabla.
+QString popplerText(const QString &path)
+{
+    const QString exe = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
+    if (exe.isEmpty()) return {};
+    QProcess pc;
+    pc.start(exe, {QStringLiteral("-layout"), QStringLiteral("-enc"), QStringLiteral("UTF-8"),
+                   QFileInfo(path).absoluteFilePath(), QStringLiteral("-")});
+    if (!pc.waitForFinished(60000)) {
+        pc.kill();
+        pc.waitForFinished(2000);
+        return {};
+    }
+    if (pc.exitStatus() != QProcess::NormalExit || pc.exitCode() != 0) return {};
+    return QString::fromUtf8(pc.readAllStandardOutput());
 }
 
 // Escribe el script embebido a AppLocalData una vez (idempotente).
@@ -98,7 +123,7 @@ QString ensureScript()
 {
     const QString path = appDataDir() + QStringLiteral("/extract_doc.py");
     QFile f(path);
-    const QByteArray want = QByteArray(kExtractScript);
+    const QByteArray &want = extractScript();
     bool needWrite = true;
     if (f.exists() && f.open(QIODevice::ReadOnly)) {
         needWrite = (f.readAll() != want);
@@ -137,6 +162,14 @@ QByteArray fileMd5(const QString &path)
     return h.result().toHex();
 }
 
+// Si cambia el lector, lo guardado con el anterior se vuelve a leer.
+QByteArray readerVersion()
+{
+    static const QByteArray v = ":" + QCryptographicHash::hash(
+        extractScript(), QCryptographicHash::Md5).toHex().left(8);
+    return v;
+}
+
 // Conexión de cache per-thread (markitdown puede correr en worker o main).
 QSqlDatabase cacheDb()
 {
@@ -149,6 +182,10 @@ QSqlDatabase cacheDb()
         QSqlQuery q(db);
         q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS doc_md ("
                               "key TEXT PRIMARY KEY, md TEXT)"));
+        // Lecturas hechas con una versión anterior del lector: ya no sirven.
+        q.prepare(QStringLiteral("DELETE FROM doc_md WHERE key NOT LIKE ?"));
+        q.addBindValue(QLatin1Char('%') + QString::fromLatin1(readerVersion()));
+        q.exec();
     }
     return db;
 }
@@ -177,52 +214,71 @@ void cachePut(const QByteArray &key, const QString &md)
     q.exec();
 }
 
-// Extrae un documento rico vía sidecar markitdown.
+// Corre el lector en Python. Devuelve "" y el motivo si no pudo.
+QString runReader(const QString &path, QString *why)
+{
+    const QString py = pythonExe();
+    if (py.isEmpty()) {
+        *why = installHint();
+        return {};
+    }
+    QProcess pc;
+    pc.start(py, {ensureScript(), QFileInfo(path).absoluteFilePath()});
+    if (!pc.waitForStarted(10000)) {
+        *why = QStringLiteral("no se pudo iniciar Python");
+        return {};
+    }
+    // Documentos grandes: hasta 120s (el lector corta solo a los 90).
+    if (!pc.waitForFinished(120000)) {
+        pc.kill();
+        pc.waitForFinished(2000);
+        *why = QStringLiteral("la extracción tardó demasiado");
+        return {};
+    }
+    if (pc.exitStatus() != QProcess::NormalExit) {
+        *why = QStringLiteral("la extracción se interrumpió");
+        return {};
+    }
+    const QString stderrTxt = QString::fromUtf8(pc.readAllStandardError()).trimmed();
+    if (pc.exitCode() == 2) {
+        *why = installHint();
+        return {};
+    }
+    if (pc.exitCode() != 0) {
+        *why = stderrTxt.isEmpty() ? QStringLiteral("fallo de extracción") : stderrTxt.right(500);
+        return {};
+    }
+    const QString text = QString::fromUtf8(pc.readAllStandardOutput());
+    if (text.trimmed().isEmpty())
+        *why = QStringLiteral("sin texto extraíble (¿PDF escaneado? requeriría OCR)");
+    return text;
+}
+
+// Extrae un documento rico: lector en Python y, si falta, poppler para los PDF.
 QString extractRich(const QString &path, QString *err)
 {
-    const QByteArray key = fileMd5(path);
+    QByteArray key = fileMd5(path);
+    if (!key.isEmpty()) key += readerVersion();
     const QString hit = cacheGet(key);
     if (!hit.isEmpty()) return hit;
 
-    const QString py = pythonExe();
-    if (py.isEmpty()) {
-        if (err) *err = QStringLiteral("Python no encontrado (necesario para extraer %1)")
-                            .arg(QFileInfo(path).suffix().toUpper());
-        return {};
+    QString why;
+    const QString md = runReader(path, &why);
+    if (!md.trimmed().isEmpty()) {
+        const QString out = budget(md);
+        cachePut(key, out);
+        return out;
     }
-    const QString script = ensureScript();
-
-    QProcess pc;
-    pc.start(py, {script, path});
-    if (!pc.waitForStarted(10000)) {
-        if (err) *err = QStringLiteral("no se pudo iniciar Python");
-        return {};
+    if (QFileInfo(path).suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) == 0) {
+        // Sin caché: al instalar el lector tiene que volver a leerse bien.
+        const QString plain = popplerText(path);
+        if (!plain.trimmed().isEmpty()) {
+            qWarning("DocumentExtractor: PDF leído con pdftotext (%s)", qPrintable(why));
+            return budget(plain);
+        }
     }
-    // Documentos grandes: hasta 120s.
-    pc.waitForFinished(120000);
-    const int code = pc.exitCode();
-    const QString stderrTxt = QString::fromUtf8(pc.readAllStandardError()).trimmed();
-
-    if (pc.exitStatus() != QProcess::NormalExit) {
-        if (err) *err = QStringLiteral("la extracción se interrumpió (timeout/crash)");
-        return {};
-    }
-    if (code == 2 || stderrTxt.contains(QLatin1String("MARKITDOWN_MISSING"))) {
-        if (err) *err = QStringLiteral("markitdown no instalado — corré: pip install \"markitdown[all]\"");
-        return {};
-    }
-    if (code != 0) {
-        if (err) *err = stderrTxt.isEmpty() ? QStringLiteral("fallo de extracción") : stderrTxt;
-        return {};
-    }
-    const QString md = QString::fromUtf8(pc.readAllStandardOutput());
-    if (md.trimmed().isEmpty()) {
-        if (err) *err = QStringLiteral("sin texto extraíble (¿PDF escaneado? requeriría OCR)");
-        return {};
-    }
-    const QString out = budget(md);
-    cachePut(key, out);
-    return out;
+    if (err) *err = why;
+    return {};
 }
 
 }  // namespace

@@ -393,6 +393,7 @@ qt_add_resources(llamacode_core "llamacode_core_assets"
         scripts/update-binary.sh
         # OCR opcional de computer use en Linux (OcrEngine lo escribe a AppLocalData).
         tools/ocr/indra_ocr_server.py
+        src/core/extract_doc.py
 )
 target_include_directories(llamacode_core PUBLIC src)
 # Versión única: LlamaCodeVersion.h sale de project(VERSION). Antes estaba
@@ -1265,6 +1266,9 @@ if (BUILD_TESTS)
     # sistema, no se registra (el resto de la suite sigue corriendo).
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if (Python3_Interpreter_FOUND)
+        add_test(NAME test_extract_doc
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_extract_doc.py)
         add_test(NAME test_studia_ingest
                  COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tools/studia/test_ingest.py)

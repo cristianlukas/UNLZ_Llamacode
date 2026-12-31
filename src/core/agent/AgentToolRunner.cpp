@@ -3251,12 +3251,25 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         if (!inProject(abs)) return outsideMsg(abs);
         QFile f(abs);
         if (!f.open(QIODevice::ReadOnly)) return QStringLiteral("[no se pudo abrir: %1]").arg(abs);
-        const QByteArray raw = f.read(4 * 1024 * 1024);
+        QByteArray raw;
+        // PDF y Office son binarios: crudos llenaban el contexto de basura. HTML queda
+        // como está, porque en un proyecto es código fuente.
+        const QString suffix = QFileInfo(abs).suffix().toLower();
+        const bool document = DocumentExtractor::isRich(abs) && !suffix.startsWith(QLatin1String("htm"));
+        if (document) {
+            QString why;
+            raw = DocumentExtractor::extract(abs, &why).toUtf8();
+            if (raw.isEmpty())
+                return QStringLiteral("[no se pudo leer %1: %2]").arg(QFileInfo(abs).fileName(), why);
+        } else {
+            raw = f.read(4 * 1024 * 1024);
+        }
         if (ok) *ok = true;
         const QString sha256 = sha256File(abs);
         if (sha256.isEmpty()) return QStringLiteral("[no se pudo calcular la huella: %1]").arg(abs);
         out[QStringLiteral("sha256")] = sha256;
-        const QString hashHeader = QStringLiteral("[archivo sha256=%1]\n").arg(sha256);
+        const QString hashHeader = QStringLiteral("[archivo sha256=%1]\n").arg(sha256)
+            + (document ? QStringLiteral("[documento convertido a texto: sólo lectura]\n") : QString());
 
         const int offset = args.value(QStringLiteral("offset")).toInt(0);
         const int limit  = args.value(QStringLiteral("limit")).toInt(0);

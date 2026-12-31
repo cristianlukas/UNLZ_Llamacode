@@ -3,7 +3,10 @@
 
 // Extrae texto/markdown de documentos para inlinear al contexto del LLM.
 //  - Texto plano / código  → lectura directa.
-//  - PDF / Office / HTML / EPUB → sidecar Python (markitdown).
+//  - PDF → sidecar Python (extract_doc.py): las tablas, con o sin bordes, salen como
+//    tablas markdown. Sin el lector instalado, `pdftotext -layout`.
+//  - Office / HTML / EPUB → el mismo sidecar, con markitdown.
+//    Se instala con scripts/install-doc-reader.sh.
 //  - Imágenes → "" (las maneja la visión/mmproj, no se extrae texto).
 // Cache por md5 del CONTENIDO (ediciones invalidan). Cap de tamaño.
 namespace DocumentExtractor {

@@ -166,6 +166,7 @@ private slots:
     void writeFile_trimsModelPathWhitespace();
     void readAndList_trimsModelPathWhitespace();
     void readFile_compactViewAndSafeFallback();
+    void readFile_documentsAreReadAsText();
     void projectBrain_persistsWorkspaceIndex();
     void confinement_blocksOutsideCwd();
     void missingNestedPathReturnsError();
@@ -517,6 +518,48 @@ void AgentToolsTests::readAndList_trimsModelPathWhitespace()
     const QVariantMap list = call("list_dir", {{"path", "\n.\n"}});
     QVERIFY2(list.value("ok").toBool(), qPrintable(list.value("result").toString()));
     QVERIFY(list.value("result").toString().contains("solution.py"));
+}
+
+// Un PDF u Office del proyecto llega como texto (con rango por líneas) y nunca como
+// bytes crudos; el HTML sigue siendo código fuente.
+void AgentToolsTests::readFile_documentsAreReadAsText()
+{
+#ifdef Q_OS_WIN
+    QSKIP("lector falso en sh");
+#endif
+    QTemporaryDir reader;
+    const QString script = reader.filePath("py.sh");
+    auto fake = [&](const QByteArray &body) {
+        QFile f(script);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("#!/bin/sh\n" + body + "\n");
+        f.close();
+        QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    };
+    const QByteArray oldPython = qgetenv("LLAMACODE_PYTHON");
+    qputenv("LLAMACODE_PYTHON", script.toLocal8Bit());
+    const QString unique = QString::number(QDateTime::currentMSecsSinceEpoch());
+    call("write_file", {{"path", "planilla.xlsx"}, {"content", "BYTES-CRUDOS a" + unique}});
+    call("write_file", {{"path", "roto.docx"}, {"content", "BYTES-CRUDOS b" + unique}});
+    call("write_file", {{"path", "pagina.html"}, {"content", "<b>fuente</b>"}});
+    fake("printf '| Calle | Valor |\\n| --- | --- |\\n| Alem | 10,50 |\\n'");
+    const QVariantMap whole = call("read_file", {{"path", "planilla.xlsx"}});
+    const QVariantMap part = call("read_file", {{"path", "planilla.xlsx"}, {"offset", 3}, {"limit", 1}});
+    const QVariantMap html = call("read_file", {{"path", "pagina.html"}});
+    fake("exit 2");
+    const QVariantMap broken = call("read_file", {{"path", "roto.docx"}});
+    if (oldPython.isEmpty()) qunsetenv("LLAMACODE_PYTHON");
+    else qputenv("LLAMACODE_PYTHON", oldPython);
+
+    QVERIFY(whole.value("ok").toBool());
+    QVERIFY(whole.value("result").toString().contains("| Alem | 10,50 |"));
+    QVERIFY(!whole.value("result").toString().contains("BYTES-CRUDOS"));
+    QVERIFY(part.value("result").toString().contains("| Alem | 10,50 |"));
+    QVERIFY(!part.value("result").toString().contains("Calle"));
+    QVERIFY(html.value("result").toString().contains("<b>fuente</b>"));
+    QVERIFY(!broken.value("ok").toBool());
+    QVERIFY(!broken.value("result").toString().contains("BYTES-CRUDOS"));
+    QVERIFY(broken.value("result").toString().contains("markitdown"));
 }
 
 void AgentToolsTests::readFile_compactViewAndSafeFallback()

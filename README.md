@@ -1663,8 +1663,12 @@ errores se mantienen en estado `needs_review`. El detalle del contrato está en
 
 ## Adjuntos (documentos + visión)
 
-`DocumentExtractor` convierte adjuntos **pdf/office → markdown** vía sidecar
-**markitdown** (con caché por md5), para inyectarlos al contexto del chat/agente. Con
+`DocumentExtractor` convierte adjuntos **pdf/office → markdown** en local (con caché
+por md5), para inyectarlos al contexto del chat/agente. Los PDF pasan por un lector
+propio sobre **pdfplumber** (`src/core/extract_doc.py`) que devuelve las tablas como
+tablas, tengan o no bordes, sigan en varias páginas o estén giradas; Office y HTML,
+por **markitdown**. En Linux se instala una vez con `scripts/install-doc-reader.sh`;
+sin eso los PDF se leen con `pdftotext`. Con
 un modelo de visión (server lanzado con `--mmproj`) también acepta **imágenes**.
 Antes de construir el payload multimodal, el harness normaliza sólo la copia que
 viaja al endpoint: las capturas ultraanchas se reducen a un máximo de 768 px en su
@@ -2902,7 +2906,8 @@ Código, datos y diseño tomados de otros proyectos:
 | **llama.cpp** | Binarios orquestados (`llama-server`), API OpenAI-compat, formato GGUF | https://github.com/ggml-org/llama.cpp |
 | **opencode** | Harness de agente externo (HTTP API + SSE); formato de config MCP `mcp{}` | https://github.com/sst/opencode |
 | **aider** | Harness de agente externo soportado | https://github.com/Aider-AI/aider |
-| **markitdown** | Sidecar de extracción de documentos (pdf/office → markdown) en `DocumentExtractor` | https://github.com/microsoft/markitdown |
+| **markitdown** | Sidecar de extracción de documentos (office/html → markdown) en `DocumentExtractor` | https://github.com/microsoft/markitdown |
+| **pdfplumber** | Palabras, líneas y tablas de los PDF en `src/core/extract_doc.py` | https://github.com/jsvine/pdfplumber |
 | **Odysseus cookbook** | Base del catálogo hardware-fit `assets/hwfit/hf_models.json` (~900 modelos) | https://github.com/TheBlokeAI/odysseus-cookbook |
 | **Artificial Analysis** | Scores de calidad bundled `assets/benchmarks/aa_intelligence.json` (Intelligence Index) | https://artificialanalysis.ai |
 | **Playwright (MCP)** | Automatización de browser + codegen (modo teach) | https://github.com/microsoft/playwright-mcp |

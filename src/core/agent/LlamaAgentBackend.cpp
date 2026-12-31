@@ -9323,7 +9323,7 @@ QJsonArray LlamaAgentBackend::toolSchemas()
     };
     return QJsonArray{
         fn(QStringLiteral("read_file"),
-           QStringLiteral("Lee un archivo de texto del proyecto. Para archivos grandes, "
+           QStringLiteral("Lee un archivo del proyecto (texto, PDF u Office). Para archivos grandes, "
                           "leé sólo el tramo que necesites con offset/limit en vez de todo. "
                           "Devuelve una huella SHA-256 del archivo: conservála para proteger "
                           "la edición si hay otros agentes trabajando en paralelo."),
