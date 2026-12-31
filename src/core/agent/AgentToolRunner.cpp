@@ -63,6 +63,10 @@
 #include <QtSql/QSqlQuery>
 #include <cmath>
 #include <cstring>
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 // Alcance efectivo: el explícito, o "window" si el target_id es una ventana.
 static QString desktopScopeKind(const QJsonObject &args, const QString &fallback)
@@ -366,6 +370,37 @@ static bool differsOnlyInWhitespace(const QString &content, const QString &needl
     return norm(content).count(norm(needle)) == 1;
 }
 
+#ifdef Q_OS_UNIX
+// Mata todo lo que quedó en la sesión del comando (ver startShell: setsid).
+// El grupo no alcanza: `timeout` y los pipelines con control de jobs arman el
+// suyo, pero siguen en la sesión.
+static void killShellSession(qint64 sid)
+{
+    if (sid <= 1 || sid == ::getsid(0)) return;
+    ::kill(-static_cast<pid_t>(sid), SIGKILL);
+#ifdef Q_OS_LINUX
+    for (int pass = 0; pass < 3; ++pass) { // un fork en vuelo aparece en la siguiente
+        bool found = false;
+        const QStringList pids = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs);
+        for (const QString &entry : pids) {
+            bool isPid = false;
+            const qint64 pid = entry.toLongLong(&isPid);
+            if (!isPid || pid <= 1) continue;
+            QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+            if (!stat.open(QIODevice::ReadOnly)) continue;
+            // "pid (comm) estado ppid pgrp sesión ...": comm puede traer espacios.
+            const QByteArray line = stat.readAll();
+            const QList<QByteArray> f = line.mid(line.lastIndexOf(')') + 2).split(' ');
+            if (f.size() < 4 || f.at(0) == "Z" || f.at(3).toLongLong() != sid) continue;
+            ::kill(static_cast<pid_t>(pid), SIGKILL);
+            found = true;
+        }
+        if (!found) break;
+    }
+#endif
+}
+#endif
+
 static void terminateProcessTree(QProcess *proc)
 {
     if (!proc) return;
@@ -379,6 +414,11 @@ static void terminateProcessTree(QProcess *proc)
                       QStringLiteral("/T"), QStringLiteral("/F")});
         killer.waitForFinished(2000);
     }
+#else
+    // Matar sólo el `sh` dejaba vivo lo que había lanzado: un benchmark que se
+    // pasó del tiempo siguió 44 minutos al 100% de CPU "terminado".
+    if (proc->state() != QProcess::NotRunning)
+        killShellSession(proc->processId());
 #endif
     if (proc->state() != QProcess::NotRunning)
         proc->kill();
@@ -1596,7 +1636,7 @@ void AgentToolRunner::shutdown()
     if (m_shellTimer) m_shellTimer->stop();
     if (m_shellProc) {
         m_shellProc->disconnect(this);
-        m_shellProc->kill();
+        terminateProcessTree(m_shellProc);
         m_shellProc->waitForFinished(2000);
         delete m_shellProc;
         m_shellProc = nullptr;
@@ -5051,7 +5091,7 @@ void AgentToolRunner::startShell(const QString &callId, const QString &command,
 {
     // Solo un shell a la vez (el loop ReAct es secuencial). Si quedó uno vivo,
     // matarlo sin emitir (no debería pasar).
-    if (m_shellProc) { m_shellProc->kill(); m_shellProc->deleteLater(); m_shellProc = nullptr; }
+    if (m_shellProc) { terminateProcessTree(m_shellProc); m_shellProc->deleteLater(); m_shellProc = nullptr; }
 
     m_shellCallId = callId;
     m_shellOut.clear();
@@ -5067,6 +5107,12 @@ void AgentToolRunner::startShell(const QString &callId, const QString &command,
     m_shellProc = new QProcess(this);   // vive en el hilo worker
     m_shellProc->setWorkingDirectory(cwd);
     m_shellProc->setProcessChannelMode(QProcess::MergedChannels);
+    // Hacia un pipe Python guarda la salida hasta el final: un script cortado por
+    // tiempo volvía vacío y el modelo no sabía hasta dónde había llegado.
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (!env.contains(QStringLiteral("PYTHONUNBUFFERED")))
+        env.insert(QStringLiteral("PYTHONUNBUFFERED"), QStringLiteral("1"));
+    m_shellProc->setProcessEnvironment(env);
     connect(m_shellProc, &QProcess::readyRead, this, &AgentToolRunner::onShellReadyRead);
     connect(m_shellProc, &QProcess::finished, this, &AgentToolRunner::onShellFinished);
 
@@ -5076,6 +5122,8 @@ void AgentToolRunner::startShell(const QString &callId, const QString &command,
     m_shellProc->setNativeArguments(QStringLiteral("/c ") + command);
     m_shellProc->start();
 #else
+    // Sesión propia: al vencer o cancelar se corta el comando con todos sus hijos.
+    m_shellProc->setChildProcessModifier([] { ::setsid(); });
     m_shellProc->start(QStringLiteral("sh"), {QStringLiteral("-c"), command});
 #endif
     if (!m_shellProc->waitForStarted(5000)) {
@@ -5153,7 +5201,10 @@ void AgentToolRunner::finishShell(bool timedOut, bool cancelled)
     bool ok = true;
     if (cancelled) { result = QStringLiteral("[cancelado por el usuario]\n") + outStr; ok = false; }
     else if (timedOut) { result = QStringLiteral("[timeout tras %1s — proceso terminado]\n%2")
-                                       .arg(m_shellTimeoutS).arg(outStr); ok = false; }
+                                       .arg(m_shellTimeoutS)
+                                       .arg(!outStr.trimmed().isEmpty() ? outStr : QStringLiteral(
+                                           "[no imprimió nada: antes de repetirlo con más tiempo, "
+                                           "probá un caso más chico o medí por partes]")); ok = false; }
     else result = QStringLiteral("exit=%1\n%2").arg(exitCode).arg(outStr);
 
     emit toolExecuted(QVariantMap{

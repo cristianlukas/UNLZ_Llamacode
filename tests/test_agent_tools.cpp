@@ -182,6 +182,8 @@ private slots:
     void reviewOverengineering_rejectsInvalidScopeAndTruncates();
     void reviewOverengineering_withoutRepoExplainsRequirement();
     void runShell_echo();
+    void runShell_timeoutAndCancelKillChildren();
+    void runShell_timeoutKeepsPartialOutput();
     void hybridSearch_depGraphAndBudget();
     void hybridSearch_embeddingGemmaQ44E2E();
     void hybridSearch_compactReturnsSpans();
@@ -853,6 +855,66 @@ void AgentToolsTests::runShell_echo()
     QVERIFY(spy.wait(15000));
     const QVariantMap out = spy.last().first().toMap();
     QVERIFY(out.value("result").toString().contains("hola_test"));
+}
+
+// Al vencer el tiempo o cancelar no puede quedar nada corriendo, tampoco lo que
+// arma su propio grupo de procesos (`timeout`) o va a segundo plano.
+void AgentToolsTests::runShell_timeoutAndCancelKillChildren()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("usa /proc y sh");
+#else
+    const auto alive = [](const QString &pid) {
+        QFile f(QStringLiteral("/proc/%1/stat").arg(pid));
+        if (!f.open(QIODevice::ReadOnly)) return false;
+        const QByteArray s = f.readAll();
+        return s.mid(s.lastIndexOf(')') + 2, 1) != "Z";
+    };
+    for (const bool cancel : {false, true}) {
+        const QString pidFile = m_dir.filePath(cancel ? "c.pids" : "t.pids");
+        const QString command = QStringLiteral(
+            "sleep 300 & echo $! >> '%1'; timeout 300 sh -c 'echo $$ >> \"%1\"; sleep 300; :'; echo fin")
+            .arg(pidFile);
+        QSignalSpy spy(m_runner, &AgentToolRunner::toolExecuted);
+        m_runner->executeTool("shk", "run_shell", QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"command", command}, {"timeout_s", cancel ? 60 : 2}}).toJson()), m_dir.path());
+        QStringList pids;
+        const auto readPids = [&] {
+            QFile f(pidFile);
+            if (f.open(QIODevice::ReadOnly))
+                pids = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+            return pids.size();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(readPids(), 2, 1800);
+        for (const QString &pid : std::as_const(pids)) QVERIFY(alive(pid));
+        if (cancel) m_runner->cancelShell();
+        QTRY_COMPARE_WITH_TIMEOUT(spy.size(), 1, 10000);
+        QVERIFY(!spy.last().first().toMap().value("ok").toBool());
+        for (const QString &pid : std::as_const(pids))
+            QTRY_VERIFY2_WITH_TIMEOUT(!alive(pid), qPrintable(pid), 3000);
+    }
+#endif
+}
+
+void AgentToolsTests::runShell_timeoutKeepsPartialOutput()
+{
+#ifdef Q_OS_WIN
+    QSKIP("usa sh");
+#else
+    const auto run = [&](const QString &command) {
+        QSignalSpy spy(m_runner, &AgentToolRunner::toolExecuted);
+        m_runner->executeTool("shp", "run_shell", QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"command", command}, {"timeout_s", 2}}).toJson()), m_dir.path());
+        if (!spy.wait(10000)) return QString();
+        return spy.last().first().toMap().value("result").toString();
+    };
+    const QString silent = run("sleep 30");
+    QVERIFY2(silent.contains("timeout tras 2s") && silent.contains("caso más chico"), qPrintable(silent));
+    if (QStandardPaths::findExecutable("python3").isEmpty()) QSKIP("sin python3");
+    const QString partial = run("python3 -c 'import time; print(\"paso 1\"); time.sleep(30)'");
+    QVERIFY2(partial.contains("paso 1"), qPrintable(partial));
+    QVERIFY(!partial.contains("caso más chico"));
+#endif
 }
 
 // hybrid_search sin server: cae a BM25 puro, pero igual debe empaquetar por
