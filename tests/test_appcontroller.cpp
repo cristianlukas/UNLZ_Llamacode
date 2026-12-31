@@ -3757,6 +3757,15 @@ void AppControllerTests::benchmarkRepairAttemptsEachReachTheModel()
     int withRepair = 0;
     for (const QByteArray &body : bodies) withRepair += body.contains("MODO REPARACION BENCHMARK");
     QVERIFY2(withRepair >= 3, qPrintable(QString::number(withRepair)));
+
+    // La suite declara answer.json: el modelo tiene que recibir ese nombre y las
+    // instrucciones de proyecto. Antes le llegaba solution_solve.py y la orden de
+    // escribirlo sin mirar el workspace.
+    QVERIFY(!bodies.isEmpty());
+    QVERIFY(bodies.first().contains("Entrega ademas `answer.json`"));
+    for (const QByteArray &body : bodies) QVERIFY(!body.contains("solution_solve.py"));
+    // Y la reparación puede tocar el proyecto, no sólo el entregable.
+    QVERIFY(bodies.last().contains("en los archivos del workspace que la producen"));
 }
 
 // Charla multitarea: con slots libres en el server, un pedido dicho mientras el
@@ -4665,6 +4674,23 @@ void AppControllerTests::benchmarkUsesOneArtifactPerTask()
 {
     QCOMPARE(AppController::benchmarkTaskArtifactNameForTest(QStringLiteral("HumanEval/0")),
              QStringLiteral("solution_HumanEval_0.py"));
+
+    const auto declared = [](const QString &name) {
+        return AppController::benchmarkDeclaredArtifactForTest(
+            {{QStringLiteral("artifactFile"), name}});
+    };
+    QCOMPARE(declared(QStringLiteral(" docs/plan.json ")), QStringLiteral("docs/plan.json"));
+    QCOMPARE(declared(QString()), QString());
+    for (const QString &bad : {QStringLiteral("../fuera.py"), QStringLiteral("a/../../fuera.py"),
+                               QStringLiteral("/etc/x"), QStringLiteral("C:/x.py"),
+                               QStringLiteral("a`b.py")})
+        QVERIFY2(declared(bad).isEmpty(), qPrintable(bad));
+    // El pedido va textual, aunque traiga marcadores de QString::arg.
+    const QString project = AppController::benchmarkProjectPromptForTest(
+        QStringLiteral("Aplicá 10 %1 y %2."), QStringLiteral("e4.md"));
+    QVERIFY(project.endsWith(QStringLiteral("TAREA ORIGINAL:\nAplicá 10 %1 y %2.")));
+    QVERIFY(project.contains(QStringLiteral("`e4.md`")));
+    QVERIFY(project.contains(QStringLiteral("leelos primero")));
 
     QTemporaryDir ws;
     QVERIFY(ws.isValid());

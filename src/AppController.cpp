@@ -17976,6 +17976,7 @@ struct BenchTaskDef {
     bool isSpeed;
     std::function<bool(const QString &)> eval;
     QVariantMap acceptance;
+    QString artifactFile;   // entregable declarado por la suite; vacío = nombre por defecto
 };
 
 // Los evaluadores del benchmark miran texto libre de un LLM, así que tienen que
@@ -21974,6 +21975,7 @@ static QVector<BenchTaskDef> buildCustomBenchTasks(const QVariantList &custom)
         d.maxTokens = m.value("maxTokens", 8192).toInt();
         d.eval      = nullptr;
         d.acceptance = m.value("acceptance").toMap();
+        d.artifactFile = AppController::benchmarkDeclaredArtifactForTest(m);
         t.append(d);
     }
     return t;
@@ -23684,6 +23686,8 @@ void AppController::runBenchmarkInternal(const QStringList &profileIds, const QS
         };
         if (!task.acceptance.isEmpty())
             value[QStringLiteral("acceptance")] = QJsonObject::fromVariantMap(task.acceptance);
+        if (!task.artifactFile.isEmpty())
+            value[QStringLiteral("artifactFile")] = task.artifactFile;
         taskFingerprintPayload.append(value);
     }
 
@@ -23803,6 +23807,7 @@ void AppController::runBenchmarkInternal(const QStringList &profileIds, const QS
             to["prompt"]    = t.prompt;
             if (!t.acceptance.isEmpty())
                 to["acceptance"] = QJsonObject::fromVariantMap(t.acceptance);
+            if (!t.artifactFile.isEmpty()) to["artifactFile"] = t.artifactFile;
             taskArr.append(to);
         }
         meta["tasks"] = taskArr;
@@ -24105,8 +24110,12 @@ void AppController::runBenchmarkInternal(const QStringList &profileIds, const QS
                         tm[QStringLiteral("id")] = t.id;
                         tm[QStringLiteral("prompt")] = t.prompt;
                         tm[QStringLiteral("acceptance")] = t.acceptance;
-                        tm[QStringLiteral("artifactFile")] =
-                            benchmarkTaskArtifactNameForTest(t.id);
+                        // El nombre inventado sólo vale si la suite no declaró uno:
+                        // pisarlo mandaba la solución a solution_<id>.py, fuera del
+                        // proyecto que se evalúa.
+                        tm[QStringLiteral("artifactDeclared")] = !t.artifactFile.isEmpty();
+                        tm[QStringLiteral("artifactFile")] = t.artifactFile.isEmpty()
+                            ? benchmarkTaskArtifactNameForTest(t.id) : t.artifactFile;
                         agentTasks.append(tm);
                     }
                     runAgentBenchmark(profileId, profName, idx, runProfileIds.size(),
@@ -24740,6 +24749,39 @@ QString AppController::benchmarkTaskArtifactNameForTest(const QString &taskId)
     safe = safe.left(80);
     if (safe.isEmpty()) safe = QStringLiteral("task");
     return QStringLiteral("solution_%1.py").arg(safe);
+}
+
+QString AppController::benchmarkDeclaredArtifactForTest(const QVariantMap &task)
+{
+    const QString raw = task.value(QStringLiteral("artifactFile")).toString().trimmed();
+    if (raw.isEmpty()) return {};
+    const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(raw));
+    static const QRegularExpression drive(QStringLiteral("^[A-Za-z]:"));
+    if (clean == QLatin1String(".") || clean == QLatin1String("..")
+        || clean.startsWith(QStringLiteral("../")) || QDir::isAbsolutePath(clean)
+        || drive.match(clean).hasMatch() || clean.contains(QRegularExpression(QStringLiteral("[`\\r\\n]"))))
+        return {};
+    return clean;
+}
+
+// Con un entregable declarado la tarea puede ser sobre un proyecto que ya está
+// en el workspace: hay que leerlo y cambiarlo ahí. El texto de los packs de una
+// función ("escribe primero en ese path, no leas nada antes") haría lo contrario.
+QString AppController::benchmarkProjectPromptForTest(const QString &prompt,
+                                                     const QString &artifactFile)
+{
+    QString text = QStringLiteral(
+        "MODO AGENTE BENCHMARK:\n"
+        "- Trabaja en el directorio actual con las herramientas y no salgas del workspace. El resultado tiene que quedar en disco; no alcanza con responder en el chat.\n"
+        "- Tu primera accion debe ser una llamada de herramienta, no un plan escrito.\n"
+        "- Si el workspace ya tiene archivos que la tarea usa o cambia, leelos primero y modifica esos mismos archivos. No dejes la solucion en un archivo paralelo.\n"
+        "- Entrega ademas `%ARTEFACTO%`, con ese nombre exacto y con el contenido que pide la tarea.\n"
+        "- Conserva exactamente los nombres, firmas y formatos que pide la tarea.\n"
+        "- No dejes stubs, `TODO` ni ramas sin resolver. Antes de terminar, ejecuta lo que hiciste con casos normales y de borde, y corrige lo que falle.\n"
+        "- Al terminar, responde breve indicando que archivos cambiaste y que comprobaste.\n\n"
+        "TAREA ORIGINAL:\n");
+    text.replace(QStringLiteral("%ARTEFACTO%"), artifactFile);
+    return text + prompt;
 }
 
 int AppController::benchmarkGeneratedCharsDeltaForTest(int previous, int current)
@@ -25515,6 +25557,7 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
     QStringList prompts;
     QStringList taskIds;
     QStringList taskArtifacts;
+    QList<bool> taskArtifactDeclared;
     for (const QVariant &tv : benchTasks) {
         const QVariantMap task = tv.toMap();
         const QString prompt = task.value(QStringLiteral("prompt")).toString();
@@ -25525,8 +25568,19 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             QString artifact = task.value(QStringLiteral("artifactFile")).toString();
             if (artifact.isEmpty()) artifact = benchmarkTaskArtifactNameForTest(taskId);
             taskArtifacts << artifact;
+            taskArtifactDeclared << task.value(QStringLiteral("artifactDeclared")).toBool();
         }
     }
+
+    auto toolRecoveryStep = [=](int promptIndex) {
+        return (taskArtifactDeclared.value(promptIndex)
+                    ? QStringLiteral("Usa ahora mismo las herramientas para hacer la tarea en los "
+                                     "archivos del workspace y entregar `%1`; despues comproba el "
+                                     "resultado.")
+                    : QStringLiteral("Usa ahora mismo la herramienta write_file para crear `%1` en "
+                                     "disco; despues ejecuta los checks de aceptacion."))
+            .arg(taskArtifacts.value(promptIndex));
+    };
 
     auto passNo = std::make_shared<int>(1);
     auto runOnePass = std::make_shared<std::function<void()>>();
@@ -25897,10 +25951,14 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
             }
             if (files.isEmpty()) {
                 const QString artifact = fallbackArtifact;
-                if (!artifact.isEmpty()) {
-                    const QString outName = taskArtifacts.isEmpty()
-                        ? requiredFileName(prompts.isEmpty() ? QString() : prompts.first())
-                        : taskArtifacts.first();
+                const QString outName = taskArtifacts.isEmpty()
+                    ? requiredFileName(prompts.isEmpty() ? QString() : prompts.first())
+                    : taskArtifacts.first();
+                // El rescate sólo reconoce Python: no llenar con código un
+                // entregable declarado de otro tipo (plan.json, informe.md).
+                if (!artifact.isEmpty()
+                    && (!taskArtifactDeclared.value(0)
+                        || outName.endsWith(QStringLiteral(".py"), Qt::CaseInsensitive))) {
                     QFile out(QDir(workspace).filePath(outName));
                     if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
                         out.write(artifact.toUtf8());
@@ -26124,11 +26182,13 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                     ? QStringLiteral("(sin archivos detectados)")
                     : files.join(QStringLiteral("\n"));
                 QString failedPrompts;
+                bool failedProjectTask = false;
                 for (const QVariant &tv : benchTasks) {
                     const QVariantMap task = tv.toMap();
                     const QString taskId = task.value(QStringLiteral("id")).toString();
                     if (!failedTaskIds.contains(taskId))
                         continue;
+                    failedProjectTask |= task.value(QStringLiteral("artifactDeclared")).toBool();
                     failedPrompts += QStringLiteral(
                         "\n\n--- TAREA FALLIDA %1 ---\nArchivo requerido: `%2`\n%3")
                         .arg(taskId,
@@ -26155,15 +26215,26 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                 }
                 if (failedPrompts.isEmpty())
                     failedPrompts = prompts.join(QStringLiteral("\n\n---\n\n"));
+                // En una tarea sobre un proyecto la falla casi nunca está en el
+                // entregable declarado (e4.md, plan.json) sino en los archivos que usa.
+                const QString repairScope = failedProjectTask
+                    ? QStringLiteral(
+                        "haz el cambio mínimo en los archivos del workspace que la producen; el archivo "
+                        "requerido solo se cambia si el criterio fallido habla de él.\n\n"
+                        "LECTURA ACOTADA: lee solo los archivos que necesites para esa causa y edita apenas "
+                        "la tengas; no leas rutas padre ni uses web_search/browser. No crees nombres "
+                        "alternativos.\n\n")
+                    : QStringLiteral(
+                        "haz el cambio mínimo en el archivo requerido de esa tarea.\n\n"
+                        "LECTURA ACOTADA: si el contenido del archivo requerido no está ya en el contexto, "
+                        "haz como máximo una lectura directa de ese archivo; no listes directorios, no busques "
+                        "por glob/grep, no leas rutas padre ni uses web_search/browser. La siguiente llamada "
+                        "debe editar el archivo requerido. No crees nombres alternativos.\n\n");
                 const QString repair = QStringLiteral(
                     "MODO REPARACION BENCHMARK:\n"
                     "La implementacion anterior fallo criterios de aceptacion. "
-                    "No reinicies desde cero: identifica la causa concreta del criterio fallido y "
-                    "haz el cambio mínimo en el archivo requerido de esa tarea.\n\n"
-                    "LECTURA ACOTADA: si el contenido del archivo requerido no está ya en el contexto, "
-                    "haz como máximo una lectura directa de ese archivo; no listes directorios, no busques "
-                    "por glob/grep, no leas rutas padre ni uses web_search/browser. La siguiente llamada "
-                    "debe editar el archivo requerido. No crees nombres alternativos.\n\n"
+                    "No reinicies desde cero: identifica la causa concreta del criterio fallido y ")
+                    + repairScope + QStringLiteral(
                     "PROTECCIÓN DE CRITERIOS: los criterios marcados PASS en el estado por tarea son "
                     "guardas de regresión. Conserva sus valores y hechos exactamente; edita sólo los "
                     "campos necesarios para los criterios FAIL. Después del cambio, verifica todos los "
@@ -26563,8 +26634,16 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                                               {QStringLiteral("taskId"), taskIds.value(currentPrompt)},
                                               {QStringLiteral("artifactFile"), taskArtifacts.value(currentPrompt)},
                                               {QStringLiteral("promptChars"), prompts.at(currentPrompt).size()}});
-            agent->sendMessage(agentPrompt(prompts.at(currentPrompt),
-                                           taskArtifacts.value(currentPrompt)));
+            // El pedido visible es el de la suite: los controles que lo comparan
+            // con el resultado no tienen que leer las instrucciones del benchmark.
+            if (taskArtifactDeclared.value(currentPrompt))
+                agent->sendMessageWithVisibleText(
+                    benchmarkProjectPromptForTest(prompts.at(currentPrompt),
+                                                  taskArtifacts.value(currentPrompt)),
+                    prompts.at(currentPrompt));
+            else
+                agent->sendMessage(agentPrompt(prompts.at(currentPrompt),
+                                               taskArtifacts.value(currentPrompt)));
             // sendMessage() no devuelve éxito. El backend sí queda ocupado de
             // forma observable cuando aceptó el request; si no, reintentamos
             // conservando promptIdx en vez de perder la tarea.
@@ -26626,10 +26705,8 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                     *turnCompletionHandled = false;   // recién acá: ver la reparación
                     agent->sendMessage(QStringLiteral(
                         "CORRECCION CRITICA: no describas un plan ni escribas codigo en el chat. "
-                        "Usa ahora mismo la herramienta write_file para crear `%1` "
-                        "en disco; despues ejecuta los checks de aceptacion. Responde solo luego "
-                        "de usar la herramienta.")
-                        .arg(taskArtifacts.value(qMax(0, *promptIdx - 1))));
+                        "%1 Responde solo luego de usar la herramienta.")
+                        .arg(toolRecoveryStep(qMax(0, *promptIdx - 1))));
                 });
                 return;
             }
@@ -26700,10 +26777,8 @@ void AppController::runAgentBenchmark(const QString &profileId, const QString &p
                                                               {QStringLiteral("trigger"), QStringLiteral("abort_unwound")} });
                             agent->sendMessage(QStringLiteral(
                                 "CORRECCION CRITICA: no describas un plan ni escribas codigo en el chat. "
-                                "Usa ahora mismo la herramienta write_file para crear `%1` "
-                                "en disco; despues ejecuta los checks de aceptacion. Responde solo luego "
-                                "de usar la herramienta.")
-                                .arg(taskArtifacts.value(qMax(0, *promptIdx - 1))));
+                                "%1 Responde solo luego de usar la herramienta.")
+                                .arg(toolRecoveryStep(qMax(0, *promptIdx - 1))));
                         });
                     } else {
                         agent->cancelGeneration();

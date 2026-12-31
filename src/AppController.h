@@ -1895,6 +1895,10 @@ public:
     static QVariantMap runAgentBenchmarkAcceptanceCommandForTest(const QString &workspace,
                                                                  const QVariantMap &cmd);
     static QString benchmarkTaskArtifactNameForTest(const QString &taskId);
+    // Entregable que declara la suite, o vacío si no hay o si sale del workspace.
+    static QString benchmarkDeclaredArtifactForTest(const QVariantMap &task);
+    static QString benchmarkProjectPromptForTest(const QString &prompt,
+                                                 const QString &artifactFile);
     static int benchmarkGeneratedCharsDeltaForTest(int previous, int current);
     static bool serverHealthReplyAcceptedForTest(int httpStatus, bool networkError,
                                                   bool remoteServerActive);
