@@ -3888,6 +3888,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_turnIters = 0;
     m_emptyTextRetries = 0;
     m_announceNudges = 0;
+    m_forceToolOnce = false;
     m_lastCallSignature.clear();
     m_sameCallStreak = 0;
     m_replannedCallSigs.clear();
@@ -4541,7 +4542,10 @@ void LlamaAgentBackend::runCompletion()
         if (!requireDesktopObservation || isDesktopObservationTool(name))
             availableTools.append(value);
     }
-    const QJsonValue toolChoice = requireDesktopObservation
+    // Anunció dos veces sin actuar: esta respuesta tiene que ser una llamada.
+    const bool forceTool = m_forceToolOnce && !usingTextTools() && !availableTools.isEmpty();
+    m_forceToolOnce = false;
+    const QJsonValue toolChoice = requireDesktopObservation || forceTool
         ? QJsonValue(QStringLiteral("required")) : QJsonValue(QStringLiteral("auto"));
     if (requireDesktopObservation) {
         emit logAppended(QStringLiteral(
@@ -5784,9 +5788,9 @@ void LlamaAgentBackend::handleStreamFinished(bool ok, const QString &err)
                 {QStringLiteral("role"), QStringLiteral("assistant")},
                 {QStringLiteral("content"), apiContent}});
         // "Dale, lo busco." y nada más: el turno terminaba sin haber hecho el pedido.
-        if (m_announceNudges < 1 && isUnexecutedAnnouncement(apiContent)
+        if (m_announceNudges < 2 && isUnexecutedAnnouncement(apiContent)
             && !buildToolSchemas().isEmpty()) {
-            ++m_announceNudges;
+            m_forceToolOnce = ++m_announceNudges > 1;
             closeAssistantBubble();
             appendApiMessage(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
                                          {QStringLiteral("content"), QStringLiteral(

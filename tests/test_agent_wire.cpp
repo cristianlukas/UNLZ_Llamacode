@@ -113,7 +113,7 @@ private slots:
     void stoppingDuringCompletionReleasesTurn();
     void differentProjectsRunTurnsConcurrently();
     void firstRequestWaitsForMcpServers();
-    void announcedActionIsRequestedOnce();
+    void announcedActionIsRequested();
     void restartRepublishesPersistedMessages();
     void taskSessionIsEphemeralAndRestoresPrevious();
     void newSessionDropsPreviousEmptySession();
@@ -3837,7 +3837,7 @@ protected:
     }
 };
 
-void AgentWireTests::announcedActionIsRequestedOnce()
+void AgentWireTests::announcedActionIsRequested()
 {
     for (const char *yes : {"Dale, lo busco.", "Voy a leer correo.eml para buscar el aula.",
                             "Bajando la página con curl para buscar aula y hora de la reunión.",
@@ -3876,7 +3876,11 @@ void AgentWireTests::announcedActionIsRequestedOnce()
     const QList<QByteArray> asked = requests({promise, answer}, true);
     QCOMPARE(asked.size(), 2);
     QVERIFY(asked.last().contains("Anunciaste una acción"));
-    QCOMPARE(requests({promise}, true).size(), 2);      // insiste una sola vez
+    QVERIFY(!asked.last().contains("\"tool_choice\":\"required\""));
+    // Si vuelve a anunciar, el tercer pedido exige una llamada; después no insiste más.
+    const QList<QByteArray> stubborn = requests({promise}, true);
+    QCOMPARE(stubborn.size(), 3);
+    QVERIFY(stubborn.last().contains("\"tool_choice\":\"required\""));
     QCOMPARE(requests({answer}, true).size(), 1);
     QCOMPARE(requests({promise}, false).size(), 1);     // sin herramientas no hay qué pedir
 }
