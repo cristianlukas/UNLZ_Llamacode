@@ -212,6 +212,61 @@ QVariantList snapshotIdentityWindows(const QString &scopeKind,
     return target.isEmpty() ? QVariantList{} : QVariantList{target};
 }
 
+bool controlUnderPointUnchanged(const QVariantList &before, const QRect &beforeBounds,
+                                const QVariantList &after, const QRect &afterBounds,
+                                double xNorm, double yNorm)
+{
+    // El más chico que contiene el punto: los contenedores no dicen qué se aprieta.
+    const auto under = [xNorm, yNorm](const QVariantList &controls, const QRect &bounds) {
+        const QPoint point(bounds.x() + qRound(xNorm * bounds.width()),
+                           bounds.y() + qRound(yNorm * bounds.height()));
+        QVariantMap best;
+        qint64 bestArea = -1;
+        for (const QVariant &value : controls) {
+            const QVariantMap c = value.toMap();
+            const QRect r(c.value(QStringLiteral("x")).toInt(), c.value(QStringLiteral("y")).toInt(),
+                          c.value(QStringLiteral("width")).toInt(), c.value(QStringLiteral("height")).toInt());
+            const qint64 area = qint64(r.width()) * r.height();
+            if (!r.contains(point) || c.value(QStringLiteral("offscreen")).toBool()
+                || (bestArea >= 0 && area >= bestArea)) continue;
+            best = c;
+            best[QStringLiteral("relX")] = r.x() - bounds.x();
+            best[QStringLiteral("relY")] = r.y() - bounds.y();
+            bestArea = area;
+        }
+        return best;
+    };
+    const QVariantMap was = under(before, beforeBounds);
+    if (was.isEmpty() || !was.value(QStringLiteral("invokable")).toBool()) return true;
+    const QVariantMap now = under(after, afterBounds);
+    // En una lista los botones se llaman igual: si entró una fila, en el mismo lugar
+    // hay otro "Aprobar". Se mira qué dice el renglón. Con que quede la mitad de los
+    // textos alcanza, así una hora que corre en la fila no traba.
+    const auto rowTexts = [](const QVariantList &controls, const QVariantMap &button) {
+        const int top = button.value(QStringLiteral("y")).toInt();
+        const int bottom = top + button.value(QStringLiteral("height")).toInt();
+        QSet<QString> texts;
+        for (const QVariant &value : controls) {
+            const QVariantMap c = value.toMap();
+            const int middle = c.value(QStringLiteral("y")).toInt()
+                + c.value(QStringLiteral("height")).toInt() / 2;
+            const QString text = c.value(QStringLiteral("name")).toString().trimmed();
+            if (!text.isEmpty() && !c.value(QStringLiteral("invokable")).toBool()
+                && c.value(QStringLiteral("height")).toInt() <= 2 * (bottom - top)
+                && middle >= top && middle <= bottom) texts.insert(text);
+        }
+        return texts;
+    };
+    const QSet<QString> rowBefore = rowTexts(before, was);
+    QSet<QString> rowKept = rowBefore;
+    rowKept.intersect(rowTexts(after, now));
+    if (rowKept.size() * 2 < rowBefore.size()) return false;
+    return was.value(QStringLiteral("name")) == now.value(QStringLiteral("name"))
+        && was.value(QStringLiteral("role")) == now.value(QStringLiteral("role"))
+        && qAbs(was.value(QStringLiteral("relX")).toInt() - now.value(QStringLiteral("relX")).toInt()) <= 3
+        && qAbs(was.value(QStringLiteral("relY")).toInt() - now.value(QStringLiteral("relY")).toInt()) <= 3;
+}
+
 QVariantList snapshotIdentityControls(const QVariantList &presentedControls,
                                       const QVariantList &canonicalControls)
 {

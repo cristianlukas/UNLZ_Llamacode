@@ -1,8 +1,10 @@
 #include "AgentDesktopCli.h"
+#include "DesktopComputerUse.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
 #include <QProcess>
 #include <QStandardPaths>
 
@@ -20,6 +22,27 @@ void collectRefs(const QVariantMap &node, QVariantList *out)
     if (text || node.contains(QStringLiteral("ref_id"))) out->append(node);
     for (const QVariant &c : children)
         collectRefs(c.toMap(), out);
+}
+
+// Últimas capturas, por si agent-desktop rechaza una ref ambigua.
+QMutex capturesMutex;
+QList<QPair<QString, QVariantList>> captures;
+
+QString captureOf(const QString &controlId)
+{
+    return controlId.section(QLatin1Char(':'), 0, 1);      // "ad:@<captura>:e3"
+}
+
+void rememberCapture(const QVariantList &rows)
+{
+    for (const QVariant &row : rows) {
+        const QString id = row.toMap().value(QStringLiteral("controlId")).toString();
+        if (id.isEmpty()) continue;
+        QMutexLocker lock(&capturesMutex);
+        captures.append({captureOf(id), rows});
+        while (captures.size() > 12) captures.removeFirst();
+        return;
+    }
 }
 
 } // namespace
@@ -184,7 +207,35 @@ QVariantList controlsForPid(qint64 pid, const QString &query, int max, QString *
                                QStringLiteral("--compact"),
                                QStringLiteral("--include-bounds"), QStringLiteral("--max-depth"),
                                QStringLiteral("30")}, error);
+    rememberCapture(rowsFromSnapshot(snap, QString(), 400));
     return rowsFromSnapshot(snap, query, max, includeTexts);
+}
+
+QVariantList rowsSeenWith(const QString &controlId)
+{
+    QMutexLocker lock(&capturesMutex);
+    for (const auto &capture : std::as_const(captures))
+        if (capture.first == captureOf(controlId)) return capture.second;
+    return {};
+}
+
+QRect rectForAmbiguous(const QString &controlId, const QVariantList &seen,
+                       const QVariantList &current, const QRect &window)
+{
+    if (!window.isValid()) return {};
+    for (const QVariant &value : seen) {
+        const QVariantMap row = value.toMap();
+        if (row.value(QStringLiteral("controlId")).toString() != controlId) continue;
+        const QRect rect(row.value(QStringLiteral("x")).toInt(), row.value(QStringLiteral("y")).toInt(),
+                         row.value(QStringLiteral("width")).toInt(), row.value(QStringLiteral("height")).toInt());
+        if (!rect.isValid() || !row.value(QStringLiteral("invokable")).toBool()) return {};
+        const QPointF centre = QRectF(rect).center();
+        return DesktopComputerUse::controlUnderPointUnchanged(
+                   seen, window, current, window,
+                   (centre.x() - window.x()) / window.width(),
+                   (centre.y() - window.y()) / window.height()) ? rect : QRect();
+    }
+    return {};
 }
 
 bool controlAction(const QString &controlId, const QString &action, const QString &value,

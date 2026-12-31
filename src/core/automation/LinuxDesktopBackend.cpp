@@ -688,9 +688,38 @@ bool LinuxDesktopBackend::controlAction(const QString &windowTargetId, const QSt
                                         const QString &action, const QString &value,
                                         QString *error, QVariantMap *trace)
 {
-    Q_UNUSED(windowTargetId)
-    if (AgentDesktopCli::isControlId(controlId))
-        return AgentDesktopCli::controlAction(controlId, action, value, error, trace);
+    if (AgentDesktopCli::isControlId(controlId)) {
+        QString adError;
+        if (AgentDesktopCli::controlAction(controlId, action, value, &adError, trace)) return true;
+        if (error) *error = adError;
+        const QString wanted = action.trimmed().toLower();
+        if (!adError.contains(QLatin1String("AMBIGUOUS_TARGET"))
+            || !(wanted.isEmpty() || wanted == QLatin1String("invoke") || wanted == QLatin1String("click")))
+            return false;
+        // Hay varios iguales y no apretó ninguno: el que se leyó, por posición y AT-SPI.
+        const QRect window = targetBounds(QStringLiteral("window"), windowTargetId);
+        const qint64 pid = windowPid(windowTargetId);
+        const QRect rect = AgentDesktopCli::rectForAmbiguous(
+            controlId, AgentDesktopCli::rowsSeenWith(controlId),
+            AgentDesktopCli::controlsForPid(pid, QString(), 400, nullptr), window);
+        if (!rect.isValid()) return false;
+        QString match;
+        for (const QVariant &v : atspiControlsFor(rect, QString(), 50, QDeadlineTimer(5000), pid)) {
+            const QVariantMap c = v.toMap();
+            const QRect r(c.value(QStringLiteral("x")).toInt(), c.value(QStringLiteral("y")).toInt(),
+                          c.value(QStringLiteral("width")).toInt(), c.value(QStringLiteral("height")).toInt());
+            if (!c.value(QStringLiteral("invokable")).toBool()
+                || (r.center() - rect.center()).manhattanLength() > 4
+                || qAbs(r.width() - rect.width()) > 8) continue;
+            if (!match.isEmpty()) return false;
+            match = c.value(QStringLiteral("controlId")).toString();
+        }
+        if (match.isEmpty()
+            || !controlAction(windowTargetId, match, QStringLiteral("invoke"), {}, error, trace)) return false;
+        if (error) error->clear();
+        if (trace) (*trace)[QStringLiteral("matchedBy")] = QStringLiteral("position");
+        return true;
+    }
     AtspiRef ref;
     if (!refFromId(controlId, &ref)) { if (error) *error = QStringLiteral("controlId AT-SPI inválido."); return false; }
     const QString address = atspiAddress();

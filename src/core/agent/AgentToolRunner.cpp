@@ -1144,6 +1144,13 @@ static QSet<QString> extractImportRefs(const QString &text)
 AgentToolRunner::AgentToolRunner(QObject *parent) : QObject(parent) {}
 AgentToolRunner::~AgentToolRunner() { shutdown(); }
 
+void AgentToolRunner::rememberSeenControls(const QString &windowId, const QVariantList &controls)
+{
+    m_seenControlsWindow = windowId;
+    m_seenControls = controls;
+    m_seenControlsBounds = DesktopAutomationBackend::scopeBounds(QStringLiteral("window"), windowId);
+}
+
 void AgentToolRunner::setAgentFocusedWindowTarget(const QString &id, qulonglong knownPid)
 {
     const qulonglong previousProcessId = m_agentFocusedProcessId;
@@ -2692,6 +2699,8 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         // Path de la captura para que el loop la inyecte como imagen al contexto
         // (el modelo VE la observación que pidió, no sólo su ruta en texto).
         out[QStringLiteral("imagePath")] = saved;
+        if (kind == QLatin1String("window"))
+            rememberSeenControls(target, snap.value(QStringLiteral("controls")).toList());
         out[QStringLiteral("desktopSnapshotId")] = snap.value(QStringLiteral("snapshotId"));
         out[QStringLiteral("desktopSnapshot")] = snap;
         out[QStringLiteral("desktopTarget")] = snap.value(QStringLiteral("target"));
@@ -2708,6 +2717,25 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
         const QString target = DesktopComputerUse::targetIdText(args.value(QStringLiteral("target_id")));
         if (!validateDesktopSnapshot(kind, target, &error))
             return QStringLiteral("[desktop_click: %1]").arg(error);
+        // Entre mirar y apretar la pantalla puede correrse (un aviso, una lista que
+        // carga). Medido: el clic caía en el botón de la fila de al lado.
+        if (kind == QLatin1String("window")) {
+            const QRect bounds = DesktopAutomationBackend::scopeBounds(kind, target);
+            if (m_seenControlsWindow == target && !m_seenControls.isEmpty()
+                && m_seenControlsBounds.isValid() && bounds.isValid()) {
+                const QVariantList current = DesktopAutomationBackend::controls(target, QString(), 200, nullptr);
+                if (!current.isEmpty()
+                    && !DesktopComputerUse::controlUnderPointUnchanged(
+                        m_seenControls, m_seenControlsBounds, current, bounds,
+                        args.value(QStringLiteral("x")).toDouble(),
+                        args.value(QStringLiteral("y")).toDouble())) {
+                    if (ok) *ok = false;
+                    return QStringLiteral("[desktop_click: la pantalla cambió desde tu última lectura y en ese "
+                                          "punto ya no está el mismo control. No se hizo clic. Volvé a leer la "
+                                          "ventana y usá la posición nueva.]");
+                }
+            }
+        }
         QVariantMap trace;
         QStringList modifiers;
         for (const QJsonValue &v : args.value(QStringLiteral("modifiers")).toArray())
@@ -2954,6 +2982,7 @@ QString AgentToolRunner::runNative(const QString &name, const QJsonObject &args,
             const QVariantList visibleControls =
                 DesktopAutomationBackend::controls(target, QString(), 200, &uiaError,
                                                    /*includeDocumentText=*/true);
+            rememberSeenControls(target, visibleControls);
             uiaText = DesktopComputerUse::uiaReadableText(visibleControls, query, 30);
             // Árboles con listas grandes (p. ej. una hoja de cálculo) pueden
             // colocar las celdas después de los primeros controles de la app.

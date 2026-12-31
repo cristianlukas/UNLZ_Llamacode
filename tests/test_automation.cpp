@@ -941,6 +941,44 @@ void AutomationTests::desktopComputerUseContractsAndReceipts()
     QVERIFY(adId(adControls(QStringLiteral("s201gqs"), QStringLiteral("Importe"), {})) != adBase);
     QVERIFY(adId(adControls(QStringLiteral("s201gqs"), QStringLiteral("Nombre"), QStringLiteral("Ana"))) != adBase);
 
+    // Antes de apretar por coordenadas: ¿sigue ahí lo que el agente leyó?
+    const QRect win(100, 200, 400, 400);
+    const auto control = [](const QString &name, int x, int y, bool button) {
+        return QVariant(QVariantMap{
+            {QStringLiteral("name"), name}, {QStringLiteral("role"), button ? QStringLiteral("button")
+                                                                            : QStringLiteral("text")},
+            {QStringLiteral("x"), x}, {QStringLiteral("y"), y}, {QStringLiteral("width"), 80},
+            {QStringLiteral("height"), 30}, {QStringLiteral("invokable"), button}});
+    };
+    const auto rows = [&](const QStringList &codes, int dx, int dy) {
+        QVariantList out;
+        for (int i = 0; i < codes.size(); ++i)
+            out << control(codes.at(i), 100 + dx, 200 + dy + 40 * i, false)
+                << control(QStringLiteral("Aprobar"), 300 + dx, 200 + dy + 40 * i, true);
+        return out;
+    };
+    const QVariantList seen = rows({QStringLiteral("A-1"), QStringLiteral("A-2")}, 0, 0);
+    const double bx = 240 / 400.0, by = 55 / 400.0;                       // Aprobar de A-2
+    QVERIFY(controlUnderPointUnchanged(seen, win, seen, win, bx, by));
+    QVERIFY(!controlUnderPointUnchanged(seen, win, rows({QStringLiteral("A-1"), QStringLiteral("A-2")}, 0, 28),
+                                        win, bx, by));                     // se corrió
+    QVERIFY(!controlUnderPointUnchanged(seen, win, rows({QStringLiteral("A-0"), QStringLiteral("A-1"),
+                                                         QStringLiteral("A-2")}, 0, 0), win, bx, by));
+    QVERIFY(controlUnderPointUnchanged(seen, win, rows({QStringLiteral("A-1"), QStringLiteral("A-2")}, 50, 60),
+                                       win.translated(50, 60), bx, by));   // se movió la ventana entera
+    QVERIFY(controlUnderPointUnchanged(seen, win, {}, win, 0.05, 0.95));   // ahí no había nada conocido
+
+    // Dos "Aprobar" iguales: se aprieta el de la fila que se leyó, o ninguno.
+    QVariantList withIds = seen;
+    QVariantMap secondRow = withIds.at(3).toMap();
+    secondRow[QStringLiteral("controlId")] = QStringLiteral("ad:@s1:e2");
+    withIds[3] = secondRow;
+    QCOMPARE(AgentDesktopCli::rectForAmbiguous(QStringLiteral("ad:@s1:e2"), withIds, seen, win),
+             QRect(300, 240, 80, 30));
+    QVERIFY(!AgentDesktopCli::rectForAmbiguous(QStringLiteral("ad:@s1:e2"), withIds,
+        rows({QStringLiteral("A-0"), QStringLiteral("A-1"), QStringLiteral("A-2")}, 0, 0), win).isValid());
+    QVERIFY(!AgentDesktopCli::rectForAmbiguous(QStringLiteral("ad:@s9:e2"), withIds, seen, win).isValid());
+
     const ActionReceipt receipt = makeReceipt(
         QStringLiteral("desktop_control_action"),
         QJsonObject{{QStringLiteral("action"), QStringLiteral("set_value")},

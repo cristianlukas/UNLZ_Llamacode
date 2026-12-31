@@ -2,6 +2,7 @@
 #include <QObject>
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QRect>
 #include <QSet>
 #include <QHash>
 #include <QJsonObject>
@@ -171,6 +172,7 @@ private:
     void startShell(const QString &callId, const QString &command,
                     const QString &cwd, int timeoutS);
     void finishShell(bool timedOut, bool cancelled);
+    void rememberSeenControls(const QString &windowId, const QVariantList &controls);
     void setAgentFocusedWindowTarget(const QString &id, qulonglong knownPid = 0);
     bool isAgentSelectedWindowTarget(const QString &id) const;
     bool refreshAgentFocusedWindowTarget(QString *targetId);
@@ -199,6 +201,10 @@ private:
     QString m_agentFocusedWindow;
     qulonglong m_agentFocusedProcessId = 0;
     QStringList m_agentFocusedWindowIds;
+    // Lo último que el agente leyó de una ventana: desktop_click no aprieta si ahí hay otra cosa.
+    QString m_seenControlsWindow;
+    QVariantList m_seenControls;
+    QRect m_seenControlsBounds;
     DesktopComputerUse::LaunchDocumentGuard m_launchDocumentGuard;
     QString m_correlationId;
     QVariantList m_mailAccounts;   // cuentas de correo con password resuelto

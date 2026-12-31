@@ -126,6 +126,13 @@ QVariantList snapshotIdentityWindows(const QString &scopeKind,
                                      const QVariantList &visibleWindows);
 // Presentation may filter the controls sent to the model; snapshot identity
 // uses the canonical full-tree controls used again during validation.
+// ¿Sigue bajo `point` el mismo control que en la última lectura? Sólo dice que no
+// cuando antes había uno ahí y ahora hay otro o se corrió: un reloj que cambia en
+// otra parte de la ventana no frena nada.
+// Las posiciones se comparan respecto de la ventana: moverla entera no cambia nada.
+bool controlUnderPointUnchanged(const QVariantList &before, const QRect &beforeBounds,
+                                const QVariantList &after, const QRect &afterBounds,
+                                double xNorm, double yNorm);
 QVariantList snapshotIdentityControls(const QVariantList &presentedControls,
                                       const QVariantList &canonicalControls);
 bool snapshotMatches(const QString &expected, const QString &actual, QString *error = nullptr);

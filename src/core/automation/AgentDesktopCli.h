@@ -1,5 +1,6 @@
 #pragma once
 #include <QByteArray>
+#include <QRect>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -46,6 +47,12 @@ inline QString refFromControlId(const QString &id) { return id.mid(3); }
 // ── Con el binario ──
 QVariantList controlsForPid(qint64 pid, const QString &query, int max, QString *error,
                             bool includeTexts = true);
+// La captura de la que salió un controlId, entera (con textos). Vacío si ya se olvidó.
+QVariantList rowsSeenWith(const QString &controlId);
+// agent-desktop no acciona un control si hay otro igual (varios "Aprobar"). Con las
+// filas de esa captura y las de ahora dice qué rect apretar, o vacío si la fila cambió.
+QRect rectForAmbiguous(const QString &controlId, const QVariantList &seen,
+                       const QVariantList &current, const QRect &window);
 bool controlAction(const QString &controlId, const QString &action, const QString &value,
                    QString *error, QVariantMap *trace);
 
