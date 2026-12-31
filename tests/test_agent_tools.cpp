@@ -155,6 +155,7 @@ class AgentToolsTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void mcpSearchShowsToolsWhenNothingMatches();
     void subAgentDesktopBlockedHidesDesktopTools();
     void initTestCase();
     void init();
@@ -2375,6 +2376,45 @@ void AgentToolsTests::subAgentDesktopBlockedHidesDesktopTools()
     QVERIFY(bg.contains(QStringLiteral("web_fetch")));
     QCOMPARE(all.size() - bg.size(),
              int(std::count_if(all.cbegin(), all.cend(), [](const QString &n) { return n.startsWith("desktop_"); })));
+}
+
+void AgentToolsTests::mcpSearchShowsToolsWhenNothingMatches()
+{
+    QString python = QStandardPaths::findExecutable("python3");
+    if (python.isEmpty()) python = QStandardPaths::findExecutable("python");
+    if (python.isEmpty()) QSKIP("sin Python");
+    const QString script = m_dir.filePath("srv.py");
+    QFile f(script);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(R"(import json,sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if 'id' not in m: continue
+    r = {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'n', 'version': '1'}}
+    if m['method'] == 'tools/list':
+        r = {'tools': [{'name': n, 'description': d, 'inputSchema': {'type': 'object', 'properties': {}}}
+                       for n, d in (('leer', 'Lee una'), ('buscar', 'Busca por texto'))]}
+    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)
+)");
+    f.close();
+    m_runner->initServers({QVariantMap{{"name", "notas"}, {"type", "local"},
+                                       {"command", QStringLiteral("\"%1\" \"%2\"").arg(python, script)}}}, m_dir.path());
+    const auto search = [&](const char *json) {
+        QSignalSpy spy(m_runner, &AgentToolRunner::toolExecuted);
+        m_runner->executeTool("m", "mcp_search_tools", QString::fromUtf8(json), m_dir.path());
+        if (spy.isEmpty()) spy.wait(5000);
+        return QJsonDocument::fromJson(spy.value(0).value(0).toMap().value("result").toString().toUtf8()).object();
+    };
+    QJsonObject r = search(R"({"query":"texto"})");
+    QCOMPARE(r["matched"].toInt(), 1);
+    QVERIFY(!r.contains("note"));
+    r = search(R"({"query":"list notes","server":"notas"})");
+    QCOMPARE(r["matched"].toInt(), 0);
+    QCOMPARE(r["tools"].toArray().size(), 2);
+    QVERIFY(r["note"].toString().contains("2 de las 2"));
+    r = search(R"({"query":"texto","server":"otro"})");      // un servidor que no existe no se disfraza
+    QVERIFY(r["tools"].toArray().isEmpty() && !r.contains("note"));
+    m_runner->shutdown();
 }
 
 QTEST_MAIN(AgentToolsTests)

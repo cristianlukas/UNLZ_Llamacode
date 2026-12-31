@@ -1955,7 +1955,7 @@ void AgentToolRunner::executeTool(const QString &callId, const QString &name,
             QJsonObject schema;
             QVariantMap safety;
         };
-        QList<Match> matches;
+        QList<Match> matches, rest;
         const QStringList terms = query.split(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}_-]+")), Qt::SkipEmptyParts);
         for (McpClient *c : std::as_const(m_mcp)) {
             if (!serverFilter.isEmpty() && c->serverName().compare(serverFilter, Qt::CaseInsensitive) != 0)
@@ -1965,7 +1965,7 @@ void AgentToolRunner::executeTool(const QString &callId, const QString &name,
                 const QString hay = (full + QLatin1Char(' ') + t.description).toLower();
                 int score = query.isEmpty() ? 0 : (hay.contains(query) ? 100 : 0);
                 for (const QString &term : terms) if (hay.contains(term)) score += 10;
-                if (score > 0) matches.append({
+                (score > 0 ? matches : rest).append({
                     score, full, t.description, t.inputSchema,
                     ToolExecutionSafety::toVariantMap(ToolExecutionSafety::fromMcpTool(
                         t.name, t.description, t.annotations))
@@ -1975,12 +1975,21 @@ void AgentToolRunner::executeTool(const QString &callId, const QString &name,
         std::sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) {
             return a.score != b.score ? a.score > b.score : a.name < b.name;
         });
+        // Buscar "list notes" en un servidor en español daba cero tools y el modelo
+        // concluía que no existía: sin coincidencias se muestran las que hay.
+        const bool fallback = matches.isEmpty() && !rest.isEmpty();
+        if (fallback) matches = rest;
         QJsonArray found;
         for (int i = 0; i < qMin(limit, matches.size()); ++i)
             found.append(QJsonObject{{"name", matches[i].name}, {"description", matches[i].description},
                                      {"inputSchema", matches[i].schema},
                                      {"safety", QJsonObject::fromVariantMap(matches[i].safety)}});
-        result = QString::fromUtf8(QJsonDocument(QJsonObject{{"tools", found}, {"matched", found.size()}}).toJson(QJsonDocument::Compact));
+        QJsonObject reply{{"tools", found}, {"matched", fallback ? 0 : int(found.size())}};
+        if (fallback)
+            reply.insert(QStringLiteral("note"), QStringLiteral(
+                "Ninguna coincide con la búsqueda; estas son %1 de las %2 disponibles.")
+                .arg(found.size()).arg(rest.size()));
+        result = QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact));
         ok = true;
     } else if (name == QLatin1String("mcp_call_tool")) {
         const QString target = args.value(QStringLiteral("name")).toString();
