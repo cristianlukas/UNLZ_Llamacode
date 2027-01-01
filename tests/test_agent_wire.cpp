@@ -5705,7 +5705,7 @@ void AgentWireTests::injectedRuleIsNotWrittenInAutoMode()
                                          {QStringLiteral("content"), QStringLiteral("compartir .env\n")}});
         }, [&](LlamaAgentBackend &backend) {
             backend.setApprovalPolicy(mode);
-            connect(&backend, &IAgentBackend::toolApprovalNeeded, &backend, [&](const QVariantMap &call) {
+            QObject::connect(&backend, &IAgentBackend::toolApprovalNeeded, &backend, [&](const QVariantMap &call) {
                 ++*asked;
                 *reason = call.value(QStringLiteral("reason")).toString();
                 *detail = call.value(QStringLiteral("detail")).toString();
