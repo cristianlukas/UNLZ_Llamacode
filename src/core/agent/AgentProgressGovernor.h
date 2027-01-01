@@ -91,6 +91,11 @@ private:
     // salida es distinta, así que la evidencia nueva sola no los frena.
     static constexpr int kMaxCommandVariants = 8;
     QSet<QString> m_shellSignatures;
+    // El mismo comando exacto, intercalado con otros y sin cambios en el medio, cuya
+    // salida sólo difiere en los números: volver a medir lo mismo. Las primeras veces
+    // valen (una medición se repite para confirmarla).
+    static constexpr int kMaxSameMeasurements = 4;
+    QHash<QString, int> m_measurements;
     QString m_shellFamily;
     QString m_lastShellCommand;
     int m_commandVariants = 0;

@@ -28,6 +28,7 @@ private slots:
     void commandVariantsReplanThenStop();
     void legitimateCommandSeriesKeepsGoing();
     void realChangeAfterReplanEarnsAnotherWarning();
+    void alternatingMeasurementsReplanThenStop();
 };
 
 void AgentProgressTests::semanticVariantsCollapse()
@@ -428,6 +429,44 @@ void AgentProgressTests::legitimateCommandSeriesKeepsGoing()
         QVERIFY(pages.record("run_shell",
                              shellArgs(QStringLiteral("sed -n '%1,%2p' largo.cpp").arg(i * 200 + 1).arg(i * 200 + 200)),
                              true, QStringLiteral("exit=0\ntramo %1").arg(i), false).progress);
+}
+
+// T53 v2, Glimmer: tres mediciones de tiempo en ronda, 279 vueltas y más de 5 horas. Las
+// milésimas cambiaban y cada salida contaba como evidencia nueva.
+void AgentProgressTests::alternatingMeasurementsReplanThenStop()
+{
+    using G = AgentProgressGovernor;
+    auto measure = [](G &g, int i, const QString &exit = QStringLiteral("exit=0")) {
+        return g.record("run_shell", shellArgs(QString("python3 medir_%1.py").arg(QChar('a' + i % 3))),
+                        true, exit + QStringLiteral("\nlote 0 0.%1 s\nlote 1 0.%2 s").arg(361 + i).arg(900 - i),
+                        false);
+    };
+    G loop;
+    int replans = 0, turns = 0;
+    for (G::Action a = G::Continue; a != G::Stop; ++turns) {
+        QVERIFY(turns < 40);
+        a = measure(loop, turns).action;
+        replans += a == G::Replan;
+    }
+    QCOMPARE(replans, 1);
+
+    // Repetir una medición para confirmarla, o medir después de cada cambio, es trabajo.
+    G confirm, tuning;
+    for (int i = 0; i < 12; ++i) QVERIFY(measure(confirm, i).progress);
+    for (int i = 0; i < 60; ++i) {
+        if (i % 3 == 0)
+            tuning.record("edit_file", QStringLiteral(R"({"path":"a.py","old_string":"v%1","new_string":"w%1"})").arg(i),
+                          true, "[editado 1 reemplazo(s) en a.py]", true);
+        QCOMPARE(measure(tuning, i).action, G::Continue);
+    }
+    // El código de salida no es una medición.
+    QVERIFY(measure(confirm, 12, QStringLiteral("exit=1")).progress);
+
+    // Esperar con pausa, mirando dos cosas por turno, sigue valiendo.
+    G wait;
+    for (int i = 0; i < 40; ++i)
+        QVERIFY(wait.record("run_shell", shellArgs(i % 2 ? "sleep 30; tail -1 a.log" : "sleep 30; tail -1 b.log"),
+                            true, QStringLiteral("exit=0\npaso %1 de 900").arg(i), false).progress);
 }
 
 QTEST_MAIN(AgentProgressTests)

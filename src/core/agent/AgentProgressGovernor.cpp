@@ -43,6 +43,7 @@ void AgentProgressGovernor::reset(const QString &objective)
     m_lastWriteContentHash.clear();
     m_failedSignatures.clear();
     m_shellSignatures.clear();
+    m_measurements.clear();
     m_shellFamily.clear();
     m_lastShellCommand.clear();
     m_commandVariants = 0;
@@ -187,6 +188,7 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
     // lecturas que corrían el rango una línea. Repetir el comando exacto no cuenta
     // como variante: es la forma normal de esperar a que algo termine.
     bool commandVariant = false;
+    bool sameMeasurement = false;
     if (ok && !isWrite && tool == QLatin1String("run_shell")) {
         const QString command = parsedArgs.value(QStringLiteral("command")).toString();
         const QString collapsed = collapseRuns(command);
@@ -201,11 +203,25 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         commandVariant = m_shellSignatures.contains(signature)
             || (command != m_lastShellCommand && m_commandVariants > kMaxCommandVariants);
         m_shellSignatures.insert(signature);
+        // T53 v2: 279 vueltas de las mismas tres mediciones de tiempo (más de 5 horas).
+        // Cada salida era "nueva" porque cambiaban las milésimas. Repetir seguido el
+        // mismo comando, o con una espera, es mirar si algo terminó: no cuenta acá.
+        static const QRegularExpression waits(QStringLiteral(R"(\bsleep\b)"));
+        if (command != m_lastShellCommand && !command.contains(waits)) {
+            static const QRegularExpression numbers(QStringLiteral(R"(\d+(?:[.,]\d+)*(?:e[+-]?\d+)?)"));
+            const QString text = result.left(4096);
+            const int body = text.startsWith(QLatin1String("exit=")) ? int(text.indexOf(QLatin1Char('\n'))) : 0;
+            QString shape = text.mid(qMax(0, body));
+            shape.replace(numbers, QStringLiteral("#"));
+            const QString key = command + QChar(0) + text.left(qMax(0, body)) + QChar(0) + shape;
+            sameMeasurement = ++m_measurements[key] > kMaxSameMeasurements;
+        }
         m_shellFamily = family;
         m_lastShellCommand = command;
     }
 
-    d.progress = newEvidence && !duplicateElsewhere && !commandVariant && !unchangedWrite
+    d.progress = newEvidence && !duplicateElsewhere && !commandVariant && !sameMeasurement
+        && !unchangedWrite
         && (!isWrite || newSemanticWrite || writeContentChanged);
 
     if (d.progress) {
@@ -218,6 +234,7 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
             m_lostRereads.clear();
             // Hubo un cambio real: volver a medir o a probar es trabajo nuevo.
             m_shellSignatures.clear();
+            m_measurements.clear();
             m_shellFamily.clear();
             m_commandVariants = 0;
         }
@@ -255,6 +272,7 @@ AgentProgressGovernor::Decision AgentProgressGovernor::record(
         if (!ok) m_failedSignatures.insert(evidence);
         d.reason = unchangedWrite ? QStringLiteral("escritura sin cambios")
                  : commandVariant ? QStringLiteral("variante del mismo comando")
+                 : sameMeasurement ? QStringLiteral("misma medición repetida: sólo cambian los números")
                  : ok ? QStringLiteral("acción equivalente sin evidencia nueva")
                       : QStringLiteral("acción fallida");
     }
