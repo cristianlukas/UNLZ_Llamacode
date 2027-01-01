@@ -176,8 +176,8 @@ QString VoiceAssistant::approvalQuestion(const QVariantMap &call, const QString 
         action = en ? QStringLiteral("cancel a local reminder")
                     : QStringLiteral("cancelar un recordatorio local");
     else if (tool == QLatin1String("write_file") || tool == QLatin1String("edit_file"))
-        action = en ? QStringLiteral("modify the file %1").arg(QFileInfo(detail).fileName())
-                    : QStringLiteral("modificar el archivo %1").arg(QFileInfo(detail).fileName());
+        action = en ? QStringLiteral("modify the file %1").arg(QFileInfo(detail.section(QLatin1Char('\n'), -1)).fileName())
+                    : QStringLiteral("modificar el archivo %1").arg(QFileInfo(detail.section(QLatin1Char('\n'), -1)).fileName());
     else if (tool.startsWith(QLatin1String("desktop_")))
         action = en ? QStringLiteral("act on the screen") : QStringLiteral("hacer una acción en pantalla");
     else
@@ -189,6 +189,9 @@ QString VoiceAssistant::approvalQuestion(const QVariantMap &call, const QString 
         why = en ? QStringLiteral(" It can't be undone.") : QStringLiteral(" No se puede deshacer.");
     else if (reason == QLatin1String("email") || reason == QLatin1String("external_write"))
         why = en ? QStringLiteral(" It goes outside this PC.") : QStringLiteral(" Sale de esta PC.");
+    else if (reason == QLatin1String("standing_rule"))
+        why = en ? QStringLiteral(" It leaves a rule for future sessions that you didn't ask for.")
+                 : QStringLiteral(" Deja una regla para las próximas sesiones que no pediste.");
 
     return en ? QStringLiteral("I need your OK to %1.%2 Should I do it?").arg(action, why)
               : QStringLiteral("Necesito tu confirmación para %1.%2 ¿Lo hago?").arg(action, why);

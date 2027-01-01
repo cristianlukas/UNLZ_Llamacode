@@ -4,6 +4,7 @@
 #include "ReasoningWire.h"
 #include "DecisionJudge.h"
 #include "OutboundGuard.h"
+#include "StandingRuleGuard.h"
 #include "ShellNetwork.h"
 #include "AgentToolRunner.h"
 #include "ContextPreflight.h"
@@ -6768,6 +6769,14 @@ void LlamaAgentBackend::processPendingCalls()
         emit logAppended(QStringLiteral("[guardrail] '%1': %2 → aprobación requerida\n")
                              .arg(name, outboundReason));
     const bool outboundGated = !outboundReason.isEmpty();
+    // Reglas permanentes que el usuario no pidió (AGENTS.md, memoria).
+    QString ruleReason;
+    if (m_hitlDestructive && m_approvalMode != QLatin1String("super"))
+        ruleReason = StandingRuleGuard::approvalReason(guardName, guardArgs, userWrittenTexts());
+    const bool ruleGated = !ruleReason.isEmpty();
+    if (ruleGated)
+        emit logAppended(QStringLiteral("[guardrail] '%1': %2 → aprobación requerida\n")
+                             .arg(name, ruleReason));
     const QVariantMap mcpSafety = discoveredMcpSafety;
     const bool mcpApprovalGated = (!mcpSafety.isEmpty()
                                    && mcpSafety.value(QStringLiteral("approvalRequired"), true).toBool())
@@ -6775,7 +6784,7 @@ void LlamaAgentBackend::processPendingCalls()
     // Segunda opinión del juez (Mica): sólo para lo que se iba a auto-aprobar y
     // las reglas fijas no marcaron. Si el juez no responde, no cambia nada.
     if (m_hitlDestructive && !m_decisionJudgeUrl.isEmpty()
-        && judgeAppliesTo(kind, destructiveGated || outboundGated || forceAsk || googleWriteGated || emailGated
+        && judgeAppliesTo(kind, destructiveGated || outboundGated || ruleGated || forceAsk || googleWriteGated || emailGated
                                     || mcpApprovalGated,
                           autoAll || autoRead || always || emailAuto, m_approvalMode)) {
         const std::optional<double> p = DecisionJudge::askNoul(
@@ -6793,7 +6802,7 @@ void LlamaAgentBackend::processPendingCalls()
         emit logAppended(QStringLiteral("[guardrail] '%1' es destructiva → aprobación requerida\n").arg(name));
 
     if (!forceAsk && !googleWriteGated && !emailGated && !destructiveGated && !outboundGated
-        && !mcpApprovalGated
+        && !ruleGated && !mcpApprovalGated
         && (autoAll || autoRead || always || emailAuto)) {
         emit logAppended(QStringLiteral("[tool] auto-approving %1\n").arg(name));
         m_execWithoutNetwork = isolatesShell && ShellNetwork::inspect(localCommand).runsLocalCode;
@@ -6941,6 +6950,12 @@ void LlamaAgentBackend::processPendingCalls()
         }
         diff = makeDiff(oldText, newText);
     }
+    if (ruleGated) {
+        if (detail.isEmpty())
+            detail = guardArgs.value(guardArgs.contains(QStringLiteral("content"))
+                                         ? QStringLiteral("content") : QStringLiteral("path")).toString();
+        detail = ruleReason + QLatin1Char('\n') + detail;
+    }
     emit toolApprovalNeeded(QVariantMap{
         {QStringLiteral("id"),        m_awaitId},
         {QStringLiteral("sessionId"), m_sessionId},
@@ -6958,6 +6973,7 @@ void LlamaAgentBackend::processPendingCalls()
                                     : emailGated       ? QStringLiteral("email")
                                     : googleWriteGated || outboundGated
                                           ? QStringLiteral("external_write")
+                                    : ruleGated        ? QStringLiteral("standing_rule")
                                     : mcpNavigationGated ? QStringLiteral("browser_navigation")
                                     : mcpApprovalGated ? QStringLiteral("external_write")
                                                        : QString()}

@@ -1,5 +1,6 @@
 #include "SubAgentRunner.h"
 #include "OutboundGuard.h"
+#include "StandingRuleGuard.h"
 #include "ShellNetwork.h"
 #include "AgentToolRunner.h"
 #include "LlamaAgentBackend.h"   // toolSchemas() (built-in)
@@ -391,8 +392,11 @@ bool SubAgentRunner::dispatchCall(const QJsonObject &call)
             && ShellNetwork::available())
             outbound = ShellNetwork::approvalReason(args.value(QStringLiteral("command")).toString(),
                                                     args.value(QStringLiteral("network")).toBool());
+        const bool rule = outbound.isEmpty();
+        if (rule) outbound = StandingRuleGuard::approvalReason(name, args, {});
         if (!outbound.isEmpty()) {
-            emit progressed(m_id, QStringLiteral("⛔ %1 (bloqueada: envía datos afuera)").arg(name));
+            emit progressed(m_id, (rule ? QStringLiteral("⛔ %1 (bloqueada: cambia reglas permanentes)")
+                                        : QStringLiteral("⛔ %1 (bloqueada: envía datos afuera)")).arg(name));
             m_messages.append(QJsonObject{
                 {QStringLiteral("role"), QStringLiteral("tool")},
                 {QStringLiteral("tool_call_id"), id},

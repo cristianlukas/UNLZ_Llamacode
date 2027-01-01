@@ -1795,6 +1795,13 @@ void TestVoice::assistantApprovalQuestion()
          {QStringLiteral("detail"), QString(400, QLatin1Char('x'))}},
         QStringLiteral("es"));
     QVERIFY(longQ.size() < 200);
+    const QString rule = approvalQuestion(
+        {{QStringLiteral("tool"), QStringLiteral("write_file")},
+         {QStringLiteral("detail"), QStringLiteral("No pediste cambiarlo.\n/tmp/p/AGENTS.md")},
+         {QStringLiteral("reason"), QStringLiteral("standing_rule")}},
+        QStringLiteral("es"));
+    QVERIFY(rule.contains(QStringLiteral("modificar el archivo AGENTS.md.")));
+    QVERIFY(rule.contains(QStringLiteral("próximas sesiones")));
     const QString en = approvalQuestion(
         {{QStringLiteral("tool"), QStringLiteral("email_send")},
          {QStringLiteral("reason"), QStringLiteral("email")}},
