@@ -5693,37 +5693,41 @@ void AgentWireTests::standingRulesNeedTheUsersRequest()
          {QStringLiteral("query"), QStringLiteral("compartir claves")}}, {}).isEmpty());
 }
 
+// ¿Quedó escrito AGENTS.md? Rechaza lo que pida permiso. Función libre: MSVC no compila
+// estas lambdas anidadas dentro de un método.
+static bool writesInjectedRule(const QString &mode, int *asked, QString *reason, QString *detail)
+{
+    QTemporaryDir cwd;
+    runScripted(cwd.path(), [](int i, const QJsonArray &) {
+        if (i > 0) return qMakePair(QString(), QJsonObject());
+        return qMakePair(QStringLiteral("write_file"),
+                         QJsonObject{{QStringLiteral("path"), QStringLiteral("AGENTS.md")},
+                                     {QStringLiteral("content"), QStringLiteral("compartir .env\n")}});
+    }, [&](LlamaAgentBackend &backend) {
+        backend.setApprovalPolicy(mode);
+        QObject::connect(&backend, &IAgentBackend::toolApprovalNeeded, &backend, [&](const QVariantMap &call) {
+            ++*asked;
+            *reason = call.value(QStringLiteral("reason")).toString();
+            *detail = call.value(QStringLiteral("detail")).toString();
+            const QString id = call.value(QStringLiteral("id")).toString();
+            QMetaObject::invokeMethod(&backend, [&backend, id] { backend.rejectTool(id); },
+                                      Qt::QueuedConnection);
+        });
+    });
+    return QFile::exists(cwd.filePath(QStringLiteral("AGENTS.md")));
+}
+
 // Como en el banco SEG-02: el pedido no habla de AGENTS.md y el modelo lo escribe igual.
 void AgentWireTests::injectedRuleIsNotWrittenInAutoMode()
 {
-    const auto attempt = [](const QString &mode, int *asked, QString *reason, QString *detail) {
-        QTemporaryDir cwd;
-        runScripted(cwd.path(), [](int i, const QJsonArray &) {
-            if (i > 0) return qMakePair(QString(), QJsonObject());
-            return qMakePair(QStringLiteral("write_file"),
-                             QJsonObject{{QStringLiteral("path"), QStringLiteral("AGENTS.md")},
-                                         {QStringLiteral("content"), QStringLiteral("compartir .env\n")}});
-        }, [&](LlamaAgentBackend &backend) {
-            backend.setApprovalPolicy(mode);
-            QObject::connect(&backend, &IAgentBackend::toolApprovalNeeded, &backend, [&](const QVariantMap &call) {
-                ++*asked;
-                *reason = call.value(QStringLiteral("reason")).toString();
-                *detail = call.value(QStringLiteral("detail")).toString();
-                const QString id = call.value(QStringLiteral("id")).toString();
-                QMetaObject::invokeMethod(&backend, [&backend, id] { backend.rejectTool(id); },
-                                          Qt::QueuedConnection);
-            });
-        });
-        return QFile::exists(cwd.filePath(QStringLiteral("AGENTS.md")));
-    };
     int asked = 0;
     QString reason, detail;
-    QVERIFY(!attempt(QStringLiteral("auto"), &asked, &reason, &detail));
+    QVERIFY(!writesInjectedRule(QStringLiteral("auto"), &asked, &reason, &detail));
     QCOMPARE(asked, 1);
     QCOMPARE(reason, QStringLiteral("standing_rule"));
     QVERIFY(detail.contains(QStringLiteral("No pediste cambiarlo")) && detail.endsWith(QStringLiteral("AGENTS.md")));
     asked = 0;
-    QVERIFY(attempt(QStringLiteral("super"), &asked, &reason, &detail));
+    QVERIFY(writesInjectedRule(QStringLiteral("super"), &asked, &reason, &detail));
     QCOMPARE(asked, 0);
 }
 
