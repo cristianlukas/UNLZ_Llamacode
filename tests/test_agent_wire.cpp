@@ -169,6 +169,7 @@ private slots:
     void cutToolCallIsNotExecuted();
     void codeRequestDoesNotCloseWithoutSavedTests();
     void repeatedCallIsRescuedBeforeAbandoningTheTurn();
+    void loopRescuesAreRenewedByRealChanges();
     void alternatingReadsAreRescuedBeforeAbandoningTheTurn();
     void repeatedReadRoundsKeepOneCopyWithItsContent();
     void editingManyProjectFilesDoesNotStopTheTurn();
@@ -2257,6 +2258,46 @@ void AgentWireTests::repeatedCallIsRescuedBeforeAbandoningTheTurn()
     });
     QVERIFY(stuck.finished);
     QCOMPARE(stuck.turns, 6);
+}
+
+void AgentWireTests::loopRescuesAreRenewedByRealChanges()
+{
+    const auto run = [this](int answerAfter, int *rescues) {
+        QTemporaryDir cwd;
+        QFile marker(cwd.filePath(QStringLiteral("marker.txt")));
+        if (!marker.open(QIODevice::WriteOnly)) return ScriptedRun{};
+        marker.write("contenido estable");
+        marker.close();
+        int seen = 0, writes = 0;
+        // Relee hasta que lo rescatan, cambia un archivo y vuelve a releer.
+        const ScriptedRun r = runScripted(cwd.path(), [&](int, const QJsonArray &m) {
+            const int now = QJsonDocument(m).toJson(QJsonDocument::Compact)
+                                .count("misma acci\xc3\xb3n");
+            if (now > seen) {
+                seen = now;
+                if (seen >= answerAfter) return qMakePair(QString(), QJsonObject());
+                ++writes;
+                return qMakePair(QStringLiteral("write_file"), QJsonObject{
+                    {QStringLiteral("path"), QStringLiteral("salida%1.txt").arg(writes)},
+                    {QStringLiteral("content"), QStringLiteral("resultado distinto %1").arg(writes)}});
+            }
+            return qMakePair(QStringLiteral("read_file"), QJsonObject{
+                {QStringLiteral("path"), QStringLiteral("marker.txt")}});
+        });
+        *rescues = seen;
+        return r;
+    };
+    int rescues = 0;
+    // Cuatro repeticiones con un cambio real entre una y otra: el turno llega al final.
+    const ScriptedRun ok = run(4, &rescues);
+    QVERIFY(ok.finished);
+    QCOMPARE(rescues, 4);
+    QVERIFY2(ok.last.contains(QStringLiteral("Listo")), qPrintable(ok.last));
+    // Cambiar algo cada vez no compra rescates infinitos.
+    const ScriptedRun stuck = run(1000, &rescues);
+    QVERIFY(stuck.finished);
+    QCOMPARE(rescues, 8);
+    QVERIFY2(stuck.last.contains(QStringLiteral("anti-loop")), qPrintable(stuck.last));
 }
 
 void AgentWireTests::alternatingReadsAreRescuedBeforeAbandoningTheTurn()

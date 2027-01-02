@@ -1122,8 +1122,14 @@ private:
     int m_sameCallStreak = 0;            // repeticiones consecutivas de esa firma
     QSet<QString> m_replannedCallSigs;    // firmas ya devueltas al modelo para cambiar estrategia
     void omitPendingCalls(const QString &notice);
-    int m_loopRescues = 0;               // salidas de bucle usadas en el turno
+    int m_loopRescues = 0;               // salidas de bucle usadas desde el último cambio real
+    int m_loopRescuesTotal = 0;          // las de todo el turno
     static constexpr int kMaxLoopRescues = 2;
+    static constexpr int kMaxLoopRescuesPerTurn = 8;
+    bool canRescueLoop() const
+    {
+        return m_loopRescues < kMaxLoopRescues && m_loopRescuesTotal < kMaxLoopRescuesPerTurn;
+    }
     QString m_failureFingerprint;        // error normalizado de la racha actual
     int m_equivalentFailures = 0;        // fallos consecutivos equivalentes
     bool m_turnHadDifficulty = false;    // hubo al menos una tool fallida en este turno

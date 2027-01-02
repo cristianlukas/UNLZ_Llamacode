@@ -3895,6 +3895,7 @@ void LlamaAgentBackend::sendMessageImpl(const QString &text, const QString &visi
     m_sameCallStreak = 0;
     m_replannedCallSigs.clear();
     m_loopRescues = 0;
+    m_loopRescuesTotal = 0;
     m_turnHadDifficulty = false;
     m_turnRecovered = false;
     m_progressGovernor.reset(visibleTrimmed);
@@ -6181,11 +6182,12 @@ void LlamaAgentBackend::processPendingCalls()
                 "entregá el resultado final.]").arg(name);
         appendToolResult(id, name, notice);
         if (alreadyReplanned && !desktopMutation && m_pendingCalls.isEmpty()
-            && m_loopRescues < kMaxLoopRescues) {
+            && canRescueLoop()) {
             // Cada copia de la misma llamada empuja al modelo a escribirla otra vez, sobre
             // todo sin razonamiento. Antes el turno se abandonaba acá, a veces sin haber
             // cambiado nada: se sacan las copias y sigue con otra indicación.
             ++m_loopRescues;
+            ++m_loopRescuesTotal;
             int removed = 0;
             if (!m_textToolFallback) m_apiMessages = dropRepeatedCalls(m_apiMessages, sig, &removed);
             m_sentPayload = {};
@@ -7681,6 +7683,9 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
         isWrite || externalWrite || unchangedWrite, rereadAfterLoss,
         !result.value(QStringLiteral("existed")).toBool(), unchangedWrite);
     if (progress.progress) ++m_progressEvents; else ++m_stagnationEvents;
+    // Cambió un archivo después del rescate: el modelo salió de ese bucle. Sin esto, en T53
+    // un turno que iba arreglando el código se cortaba en la tercera repetición suelta.
+    if (progress.progress && isWrite && ok && !unchangedWrite) m_loopRescues = 0;
     AgentEventLog::append(m_cwd, m_sessionId,
                           progress.progress ? QStringLiteral("progress")
                                             : QStringLiteral("stagnation"),
@@ -7729,11 +7734,12 @@ void LlamaAgentBackend::onToolExecuted(const QVariantMap &result)
 
     if (progress.action == AgentProgressGovernor::Stop
         && !progress.reason.startsWith(QLatin1String("demasiados"))
-        && !name.startsWith(QLatin1String("desktop_")) && m_loopRescues < kMaxLoopRescues) {
+        && !name.startsWith(QLatin1String("desktop_")) && canRescueLoop()) {
         // Mismo criterio que el anti-loop: T53 v2 abandonó dos etapas enteras porque el
         // modelo pedía en bucle el mismo PAR de lecturas, sin haber cambiado nada.
         omitPendingCalls(QStringLiteral("[omitida: LlamaCode cortó una repetición]"));
         ++m_loopRescues;
+        ++m_loopRescuesTotal;
         int removed = 0;
         if (!m_textToolFallback) m_apiMessages = dropRepeatedReadRounds(m_apiMessages, &removed);
         m_sentPayload = {};
