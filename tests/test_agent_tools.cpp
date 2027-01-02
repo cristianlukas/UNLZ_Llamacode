@@ -192,6 +192,7 @@ private slots:
     void accountServerFilesAreHiddenFromTheAgent();
     void runShell_timeoutAndCancelKillChildren();
     void runShell_timeoutKeepsPartialOutput();
+    void runShell_isFirstToDieWithoutMemory();
     void hybridSearch_depGraphAndBudget();
     void hybridSearch_embeddingGemmaQ44E2E();
     void hybridSearch_compactReturnsSpans();
@@ -1048,6 +1049,31 @@ void AgentToolsTests::runShell_timeoutKeepsPartialOutput()
     const QString partial = run("python3 -c 'import time; print(\"paso 1\"); time.sleep(30)'");
     QVERIFY2(partial.contains("paso 1"), qPrintable(partial));
     QVERIFY(!partial.contains("caso más chico"));
+#endif
+}
+
+// Un script que agotó la RAM hizo que el sistema matara al servidor del modelo: el
+// comando (y sus hijos) tiene que ser el primero en caer, y el modelo enterarse.
+void AgentToolsTests::runShell_isFirstToDieWithoutMemory()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("usa /proc y sh");
+#else
+    const auto run = [&](const QString &command) {
+        QSignalSpy spy(m_runner, &AgentToolRunner::toolExecuted);
+        m_runner->executeTool("sho", "run_shell", QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"command", command}, {"timeout_s", 10}}).toJson()), m_dir.path());
+        if (!spy.wait(15000)) return QString();
+        return spy.last().first().toMap().value("result").toString();
+    };
+    const QString score = run("cat /proc/self/oom_score_adj; sh -c 'cat /proc/self/oom_score_adj; :'");
+    QCOMPARE(score.count("1000"), 2);
+    QVERIFY(!score.contains("SIGKILL"));
+    for (const char *command : {"kill -9 $$", "sh -c 'kill -9 $$'; exit $?"}) {
+        const QString killed = run(command);
+        QVERIFY2(killed.contains("SIGKILL") && killed.contains("memoria"), qPrintable(killed));
+    }
+    QVERIFY(!run("exit 9").contains("SIGKILL"));
 #endif
 }
 

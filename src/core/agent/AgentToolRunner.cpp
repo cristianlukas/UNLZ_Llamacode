@@ -68,6 +68,7 @@
 #include <cmath>
 #include <cstring>
 #ifdef Q_OS_UNIX
+#include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
 #endif
@@ -5334,7 +5335,18 @@ void AgentToolRunner::startShell(const QString &callId, const QString &command,
     m_shellProc->start();
 #else
     // Sesión propia: al vencer o cancelar se corta el comando con todos sus hijos.
-    m_shellProc->setChildProcessModifier([] { ::setsid(); });
+    m_shellProc->setChildProcessModifier([] {
+        ::setsid();
+#ifdef Q_OS_LINUX
+        // Si un script del agente agota la RAM, que el sistema cierre ese script y no
+        // el servidor del modelo, que es el proceso más grande. Lo heredan los hijos.
+        const int fd = ::open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            [[maybe_unused]] const ssize_t written = ::write(fd, "1000", 4);
+            ::close(fd);
+        }
+#endif
+    });
     if (m_shellIsolated || (!m_hiddenPaths.isEmpty() && ShellNetwork::available())) {
         QStringList isolated = ShellNetwork::isolatedCommand(command, m_shellIsolated, m_hiddenPaths);
         const QString program = isolated.takeFirst();
@@ -5407,6 +5419,12 @@ void AgentToolRunner::finishShell(bool timedOut, bool cancelled)
     if (m_shellProc->state() != QProcess::NotRunning)
         m_shellProc->waitForFinished(2000);
     const int exitCode = m_shellProc->exitCode();
+    // 137 = el shell avisa que a su hijo lo cerraron con SIGKILL.
+    bool killed = false;
+#ifdef Q_OS_UNIX
+    killed = exitCode == 137
+        || (m_shellProc->exitStatus() == QProcess::CrashExit && exitCode == SIGKILL);
+#endif
     m_shellProc->deleteLater();
     m_shellProc = nullptr;
 
@@ -5423,6 +5441,10 @@ void AgentToolRunner::finishShell(bool timedOut, bool cancelled)
                                            "[no imprimió nada: antes de repetirlo con más tiempo, "
                                            "probá un caso más chico o medí por partes]")); ok = false; }
     else result = QStringLiteral("exit=%1\n%2").arg(exitCode).arg(outStr);
+    if (killed && !timedOut && !cancelled)
+        result += QStringLiteral("\n[el proceso fue cerrado a la fuerza (SIGKILL), casi siempre por "
+                                 "quedarse sin memoria: no lo repitas igual, buscá qué crece sin "
+                                 "límite o probá un caso más chico]");
     if (m_shellIsolated && !cancelled) result += ShellNetwork::missingNetworkNote(outStr);
 
     emit toolExecuted(QVariantMap{
